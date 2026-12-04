@@ -164,6 +164,14 @@ export class InMemoryStore implements CollabStore {
   }
 
   insertDecisionsWhileReviewing(collabId: CollabId, rows: readonly Decision[]): Promise<number> {
+    const stray = rows.find((row) => row.collabId !== collabId);
+    if (stray !== undefined) {
+      return Promise.reject(
+        new Error(
+          `decision ${stray.id} belongs to collab ${stray.collabId}, not to the guarded collab ${collabId}`,
+        ),
+      );
+    }
     const collab = this.tables.collab.find((row) => row.id === collabId);
     if (collab?.phase !== 'reviewing') return Promise.resolve(0);
     return this.insert('decision', rows);

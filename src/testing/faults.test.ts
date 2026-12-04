@@ -117,6 +117,20 @@ describe('InMemoryStore', () => {
     expect(await store.update('collab', {}, { phase: 'reviewing' })).toBe(1);
   });
 
+  it('rejects a decision batch with a row of another collab and inserts none of it', async () => {
+    const store = new InMemoryStore();
+    await store.insert('collab', [
+      { ...collab, phase: 'reviewing' },
+      { ...collab, id: 'c2', activeKey: null, phase: 'closed' },
+    ]);
+    const other = { ...decision, id: 'c2:decision:stance', collabId: 'c2' };
+    await expect(store.insertDecisionsWhileReviewing('c1', [decision, other])).rejects.toThrow(
+      'c2',
+    );
+    expect(store.rows('decision')).toEqual([]);
+    expect(await store.insertDecisionsWhileReviewing('c1', [decision])).toBe(1);
+  });
+
   it('moves a collab with no decision under a no-open-decision guard', async () => {
     const store = new InMemoryStore();
     await store.insert('collab', [{ ...collab, phase: 'reviewing' }]);

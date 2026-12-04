@@ -112,7 +112,7 @@ export interface CollabStore {
   readUsage(day: UtcDay): Promise<SiteUsage | null>;
   /** `INSERT IGNORE`: rows whose unique key exists are skipped; returns the rows inserted. */
   insert<T extends TableName>(table: T, rows: readonly Tables[T][]): Promise<number>;
-  /** Inserts decisions only while the collab is `reviewing`; returns the rows inserted. */
+  /** Inserts decisions only while the collab is `reviewing`; returns the rows inserted. Every row must name that collab: a batch with a row of another collab is rejected and inserts nothing. */
   insertDecisionsWhileReviewing(collabId: CollabId, rows: readonly Decision[]): Promise<number>;
   /** One conditional `UPDATE`; returns the rows whose values changed, as MySQL's affected rows. An update that would repeat a unique key changes nothing and fails with Forge SQL's duplicate-key error (`SQL_EXECUTION_ERROR`). */
   update<T extends UpdatableTable>(
