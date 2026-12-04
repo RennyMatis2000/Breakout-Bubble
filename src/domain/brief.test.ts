@@ -96,7 +96,21 @@ describe('buildBrief', () => {
     );
   });
 
-  it("proposes at most eight of the initiator's objects, never the card or memory, each withheld unless both can read it", () => {
+  it("never proposes the invitee's card or memory through the initiator's page row of the same object", () => {
+    const evidence = [
+      workItem,
+      row('A', 'confluence:77', { linkedToWorkItem: true, title: 'Decision: settings sync' }),
+      row('B', 'confluence:77', { kind: 'memory', title: 'Decision: settings sync' }),
+      row('A', 'confluence:88', { title: 'Sam breakout card', excerpt: 'Mentions KAN-1.' }),
+      row('B', 'confluence:88', { kind: 'card', title: 'Sam breakout card' }),
+      row('A', 'confluence:1', { linkedToWorkItem: true }),
+    ];
+    expect(buildBrief({ collab, evidence })).toEqual([
+      { collabId: 'c1', objectId: 'confluence:1', status: 'proposed' },
+    ]);
+  });
+
+  it("proposes at most eight of the initiator's objects, never one either seat holds as card or memory, each withheld unless both can read it", () => {
     const evidenceRow = fc
       .record({
         seat: fc.constantFrom<SeatId>('A', 'B'),
@@ -115,11 +129,9 @@ describe('buildBrief', () => {
         expect(brief.length).toBeLessThanOrEqual(evidenceLimits.briefItems);
         expect(new Set(brief.map((item) => item.objectId)).size).toBe(brief.length);
         for (const item of brief) {
-          const own = state.evidence.filter(
-            (candidate) => candidate.seat === 'A' && candidate.objectId === item.objectId,
-          );
-          expect(own.length).toBeGreaterThan(0);
-          for (const candidate of own) {
+          const rows = state.evidence.filter((candidate) => candidate.objectId === item.objectId);
+          expect(rows.some((candidate) => candidate.seat === 'A')).toBe(true);
+          for (const candidate of rows) {
             expect(candidate.kind).toMatch(/^(work_item|comment|page)$/);
           }
           expect(item.objectId).not.toBe('jira:KAN-1');

@@ -113,18 +113,17 @@ export const workItemTarget = (
 
 /**
  * The initiator's objects that may enter the brief, one row each: never the work item itself, and
- * never an object any of whose initiator rows is a card or memory item, or of an unknown kind.
+ * never an object that either seat holds as a card or memory item, or of an unknown kind (0013:
+ * neither enters the brief), so the brief never takes the other person's card or memory.
  */
 export const briefCandidates = (state: SharingState): readonly EvidenceObject[] => {
   const initiator = state.collab.initiatorSeat;
   if (otherSeat(initiator) === null) return [];
-  const own = state.evidence.filter(
-    (row) => row.collabId === state.collab.id && row.seat === initiator,
-  );
+  const rows = state.evidence.filter((row) => row.collabId === state.collab.id);
   const excluded = new Set<ObjectId>([workItemIdOf(state.collab.workItemKey)]);
-  for (const row of own) if (!isBriefKind(row.kind)) excluded.add(row.objectId);
-  return own.filter((row) => {
-    if (excluded.has(row.objectId)) return false;
+  for (const row of rows) if (!isBriefKind(row.kind)) excluded.add(row.objectId);
+  return rows.filter((row) => {
+    if (row.seat !== initiator || excluded.has(row.objectId)) return false;
     excluded.add(row.objectId);
     return true;
   });
@@ -133,8 +132,8 @@ export const briefCandidates = (state: SharingState): readonly EvidenceObject[] 
 /**
  * Proposes the brief, without a model call (architecture.md, Flow 3): after the work item, which
  * every brief leads with, up to `evidenceLimits.briefItems` of `briefCandidates`, ranked by
- * `rankObjects`: work items, comments and pages from the initiator's lens, never the card or
- * memory. An object needs a link to the work item, a mention of its key or a shared keyword. An
+ * `rankObjects`: work items, comments and pages from the initiator's lens, never an object either
+ * seat holds as its card or memory. An object needs a link to the work item, a mention of its key or a shared keyword. An
  * item that both people cannot read is `withheld`, every other is `proposed`. A collab whose
  * initiator is no seat gets no items.
  */

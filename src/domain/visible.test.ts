@@ -202,7 +202,7 @@ const anyState = fc
   );
 
 describe('visibleSet', () => {
-  it("never lets a removed brief item into either seat's view", () => {
+  it("never lets a removed brief item into either seat's view, beyond the seat's own card and memory", () => {
     fc.assert(
       fc.property(anyState, steps, (state, step) => {
         const removed = state.briefItems
@@ -215,9 +215,121 @@ describe('visibleSet', () => {
         }
         expect(result.ok).toBe(true);
         if (!result.ok) return;
-        for (const objectId of idsOf(result.view)) expect(removed).not.toContain(objectId);
+        const { view } = result;
+        const personal = view.lens
+          .filter((object) => object.kind === 'card' || object.kind === 'memory')
+          .map((object) => object.objectId);
+        for (const objectId of idsOf(view)) {
+          if (!personal.includes(objectId)) expect(removed).not.toContain(objectId);
+        }
       }),
     );
+  });
+
+  it("keeps each seat's own card and memory in its lens and every card or memory out of the brief, whatever the brief rows say", () => {
+    fc.assert(
+      fc.property(anyState, steps, (state, step) => {
+        const result = visibleSet(state, step);
+        if (!result.ok) return;
+        const personal = (seat: SeatId | null) =>
+          state.evidence
+            .filter(
+              (row) =>
+                (seat === null || row.seat === seat) &&
+                (row.kind === 'card' || row.kind === 'memory'),
+            )
+            .map((row) => row.objectId);
+        const lensIds = result.view.lens.map((object) => object.objectId);
+        for (const objectId of personal(step.seat)) expect(lensIds).toContain(objectId);
+        for (const object of result.view.brief) {
+          expect(personal(null)).not.toContain(object.objectId);
+        }
+      }),
+    );
+  });
+
+  it("keeps the invitee's card and memory in the invitee's lens when the initiator holds the same objects as pages", () => {
+    const evidence = [
+      ...workItemRows,
+      row('A', 'confluence:77', { linkedToWorkItem: true, title: 'Decision: settings sync' }),
+      row('B', 'confluence:77', { kind: 'memory', title: 'Decision: settings sync' }),
+      row('A', 'confluence:88', { title: 'Sam breakout card', excerpt: 'Mentions KAN-1.' }),
+      row('B', 'confluence:88', { kind: 'card', title: 'Sam breakout card' }),
+    ];
+    for (const status of ['approved', 'removed'] as const) {
+      const state = stateOf({
+        evidence,
+        briefItems: [brief('confluence:77', status), brief('confluence:88', status)],
+      });
+      const view = viewOf(state, { kind: 'position', seat: 'B' });
+      expect(view.brief).toEqual([]);
+      expect(view.lens.map((object) => [object.objectId, object.kind])).toEqual([
+        ['confluence:88', 'card'],
+        ['confluence:77', 'memory'],
+      ]);
+      expect(viewOf(state, { kind: 'position', seat: 'A' }).brief).toEqual([]);
+    }
+  });
+
+  it('never shows the other side a claim, gap or question tied to a restricted comment, even with shared hold rows', () => {
+    const position: Position = {
+      collabId: 'c1',
+      seat: 'A',
+      stance: 'Hold the release',
+      claims: [claimOf('A', 0, ['jira-comment:501']), claimOf('A', 1, ['jira:KAN-1'])],
+      sealedAt: at,
+      turnId: 'c1:position:A',
+    };
+    const gap: Gap = {
+      id: 'c1:gap:A:0',
+      collabId: 'c1',
+      raisedBy: 'A',
+      targetClaim: 'B:0',
+      text: 'Ignores the logging risk.',
+      citations: ['jira-comment:501'],
+      severity: 'high',
+      needsJudgement: true,
+      status: 'open',
+      dismissedReason: null,
+    };
+    const ask: Ask = {
+      id: 'c1:ask:A:0',
+      collabId: 'c1',
+      fromSeat: 'A',
+      toSeat: 'B',
+      gapId: gap.id,
+      question: 'Who owns the logging pipeline?',
+      status: 'open',
+      answer: null,
+      citations: [],
+    };
+    const shared = (itemKind: Hold['itemKind'], itemId: string): Hold => ({
+      collabId: 'c1',
+      itemKind,
+      itemId,
+      seat: 'A',
+      status: 'shared',
+      changedAt: at,
+    });
+    const restricted = row('A', 'jira-comment:501', {
+      kind: 'comment',
+      restricted: true,
+      parentWorkItemKey: 'KAN-1',
+    });
+    const state = stateOf({
+      evidence: [...workItemRows, restricted],
+      positions: [position],
+      gaps: [gap],
+      asks: [ask],
+      holds: [shared('claim', 'A:0'), shared('gap', gap.id)],
+    });
+    expect(
+      viewOf(state, { kind: 'review', seat: 'B' }).otherClaims.map((claim) => claim.id),
+    ).toEqual(['A:1']);
+    expect(visibleSet(state, { kind: 'answer', seat: 'B', askId: ask.id })).toEqual({
+      ok: false,
+      reason: 'question-withheld',
+    });
   });
 
   it('carries only brief items both can read, from the initiator, approved, at most eight, and only the crossing claims of the other side', () => {
@@ -296,11 +408,22 @@ describe('visibleSet', () => {
   it('drops a removed item from the lens of the seat that did not propose it', () => {
     const state = stateOf({
       evidence: [...workItemRows, row('A', 'confluence:9'), row('B', 'confluence:9')],
-      briefItems: [brief('confluence:9', 'removed')],
+      briefItems: [brief('confluence:9', 'approved'), brief('confluence:9', 'removed')],
     });
     for (const seat of ['A', 'B'] as const) {
       expect(idsOf(viewOf(state, { kind: 'position', seat }))).toEqual(['jira:KAN-1']);
     }
+  });
+
+  it('carries at most eight brief items, however many are approved', () => {
+    const ids = Array.from({ length: 10 }, (_, at): ObjectId => `confluence:${String(at + 100)}`);
+    const state = stateOf({
+      evidence: [...workItemRows, ...ids.map((id) => row('A', id, { linkedToWorkItem: true }))],
+      briefItems: ids.map((id) => brief(id, 'approved')),
+    });
+    expect(viewOf(state, { kind: 'position', seat: 'B' }).brief).toHaveLength(
+      evidenceLimits.briefItems,
+    );
   });
 
   it('refuses an unknown seat, an unreadable or removed work item, and a review before the reveal', () => {
@@ -433,6 +556,7 @@ describe('visibleSet', () => {
     const withheld = { ok: false, reason: 'question-withheld' };
     expect(answerView(ask('Is retention over new features the priority?'))).toEqual(withheld);
     expect(answerView(ask('How do we roll back?', { toSeat: 'A' }))).toEqual(withheld);
+    expect(answerView(ask('How do we roll back?', { fromSeat: 'B' }))).toEqual(withheld);
     expect(answerView(ask('How do we roll back?', { status: 'withheld' }))).toEqual(withheld);
     expect(answerView(ask('How do we roll back?'), [])).toEqual(withheld);
     expect(

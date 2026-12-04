@@ -36,6 +36,7 @@ export {
   overlapLimits,
   paraphraseOverlap,
   paraphraseThreshold,
+  shareableReasons,
   sharedReaders,
 } from './sharing';
 export { visibleLimits, visibleSet } from './visible';

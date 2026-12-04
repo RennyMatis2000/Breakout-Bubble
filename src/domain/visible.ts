@@ -137,13 +137,15 @@ const otherClaimsOf = (state: CollabState, other: SeatId): readonly Claim[] => {
  * (architecture.md, Flows 3 to 5). Fails closed on stored state:
  *
  * - The work item comes from the seat's own row, or from another row the seat can read.
- * - The brief is the initiator's `approved` items that both people can read, never the card or
- *   memory, at most `evidenceLimits.briefItems`, ranked as `rankObjects` ranks them.
+ * - The brief is the initiator's `approved` items that both people can read, never an object
+ *   either seat holds as its card or memory, at most `evidenceLimits.briefItems`, ranked as
+ *   `rankObjects` ranks them.
  * - The lens is the seat's own objects not already in the brief: its card first, then its memory
  *   in stored order (newest first, as the engine stores it), then the other objects ranked best
  *   first, as `budgetPrompt` expects.
  * - An object whose brief item is `removed`, or has a status that is not `proposed`, `approved` or
- *   `withheld`, is dropped from the brief and from both seats' lenses.
+ *   `withheld`, is dropped from the brief and from both seats' lenses, except a seat's own card
+ *   and memory rows, which no brief row touches.
  * - The other side's claims appear only in a review turn after the reveal, each only when
  *   `crosses` says so, and a claim whose id repeats in its position only when `crossing` itself
  *   shares it, so one shared hold row cannot let a second claim through; a position turn never
@@ -201,8 +203,7 @@ export const visibleSet = (state: CollabState, step: VisibleStep): VisibleResult
         row.seat === seat &&
         ownKinds.includes(row.kind) &&
         row.objectId !== workItemId &&
-        !removed.has(row.objectId) &&
-        !inBrief.has(row.objectId),
+        (!isBriefKind(row.kind) || (!removed.has(row.objectId) && !inBrief.has(row.objectId))),
     ),
   );
   const lens = [
