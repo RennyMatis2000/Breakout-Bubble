@@ -70,6 +70,32 @@ const frontendReachesBackEndOnlyThroughResolvers = {
   })),
 };
 
+const promptsAreBuiltOnlyFromAVisibleView = {
+  regex: '(^|/)domain(/index(\\.ts)?)?$',
+  allowImportNames: [
+    'VisibleView',
+    'VisibleObject',
+    'ReviewMode',
+    'Claim',
+    'CollabId',
+    'EvidenceKind',
+    'ModelTurnKind',
+    'ObjectId',
+    'SeatId',
+    'Prompt',
+    'ModelTool',
+    'promptBudget',
+    'evidenceLimits',
+    'trimOrder',
+    'TrimmedPart',
+    'neverTrimmed',
+    'briefKinds',
+    'BriefKind',
+  ],
+  message:
+    'A prompt is built only from a VisibleView: the prompt builder takes VisibleView and the types inside it, never CollabState, stored entities or the unbranded VisibleContent.',
+};
+
 export default defineConfig([
   globalIgnores([
     'docs/decisions/**',
@@ -138,6 +164,19 @@ export default defineConfig([
         'error',
         ...onlyModelCallsProviders.properties,
         ...frontendReachesBackEndOnlyThroughResolvers.properties,
+      ],
+    },
+  },
+  {
+    files: ['src/turns/prompt*.ts', 'src/turns/prompt*/**/*.ts'],
+    ignores: ['**/*.test.ts'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          paths: onlyModelCallsProviders.imports.paths,
+          patterns: [promptsAreBuiltOnlyFromAVisibleView],
+        },
       ],
     },
   },
