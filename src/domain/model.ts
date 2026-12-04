@@ -75,3 +75,10 @@ export interface RoutePing {
   readonly latencyMs: number | null;
   readonly error: string | null;
 }
+
+/** What the model adapter's ping reports for the setup report: each live route's health, and the check set `REPLAY_SET` names, which then answers every turn whatever the routes' health. */
+export interface ModelPing {
+  readonly routes: readonly RoutePing[];
+  /** The active check set's name, as in `held-answer`; null when `REPLAY_SET` is unset, as it must be where judges install. */
+  readonly activeCheckSet: string | null;
+}

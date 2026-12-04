@@ -44,6 +44,7 @@ const App = () => {
         Set up demo
       </Button>
       <Text>{`Confluence: ${view.connectivity?.confluence ?? 'not checked'}`}</Text>
+      <Text>{`Active check set: ${view.connectivity?.activeCheckSet ?? 'none'}`}</Text>
       {(view.connectivity?.routes ?? []).map((ping) => (
         <Inline key={ping.route} space="space.100">
           <Text>{ping.route}</Text>

@@ -25,6 +25,7 @@ import type {
   SeatId,
   SeatView,
   SeenObjectView,
+  SetupView,
   TurnView,
   WaitingDecisionSummary,
 } from '../domain';
@@ -165,6 +166,48 @@ export class FakeEngine implements EngineApi {
 
   constructor(startsPerDay = 3) {
     this.startsPerDay = startsPerDay;
+  }
+
+  /** The admin page's view after one setup run, with both routes answering and the check set `held-answer` active, so the page shows that every turn runs on it. */
+  setup(): Promise<SetupView> {
+    return Promise.resolve({
+      canSetUp: true,
+      lastRun: {
+        ranAt: at(0),
+        scenarios: [
+          {
+            scenarioId: 'settings-sync',
+            title: 'Settings sync',
+            workItemKey: 'KAN-1',
+            created: 9,
+            unchanged: 0,
+          },
+          {
+            scenarioId: 'api-v1-retirement',
+            title: 'Retiring API v1',
+            workItemKey: 'KAN-2',
+            created: 8,
+            unchanged: 0,
+          },
+          {
+            scenarioId: 'release-go-no-go',
+            title: 'Release go/no-go',
+            workItemKey: 'KAN-3',
+            created: 8,
+            unchanged: 0,
+          },
+        ],
+      },
+      connectivity: {
+        confluence: 'connected',
+        routes: [
+          { route: 'cloudflare', ok: true, latencyMs: 820, error: null },
+          { route: 'groq', ok: true, latencyMs: 410, error: null },
+        ],
+        activeCheckSet: 'held-answer',
+        checkedAt: at(1),
+      },
+    });
   }
 
   private base(workItemKey: string, actor: Actor): PanelBase {

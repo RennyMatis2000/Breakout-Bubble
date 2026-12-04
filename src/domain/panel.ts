@@ -391,6 +391,8 @@ export interface RealtimeSubscription {
 export interface ConnectivityView {
   readonly confluence: 'connected' | 'not-installed' | 'error';
   readonly routes: readonly RoutePing[];
+  /** The check set every turn runs on, from the model adapter's ping; the page names it, and null means the live routes answer. */
+  readonly activeCheckSet: string | null;
   readonly checkedAt: IsoTime;
 }
 

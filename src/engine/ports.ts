@@ -13,13 +13,13 @@ import type {
   Hold,
   ModelCall,
   ModelOutcome,
+  ModelPing,
   NewLogEntry,
   ObjectId,
   Position,
   PublishOutcome,
   ReaderCheck,
   Review,
-  RoutePing,
   Seat,
   SeatLens,
   SiteUsage,
@@ -159,7 +159,8 @@ export interface LensSource {
 /** The only way to a model: Cloudflare, Groq or replay. */
 export interface ModelAdapter {
   call(call: ModelCall): Promise<ModelOutcome>;
-  ping(): Promise<readonly RoutePing[]>;
+  /** A one-token ping per live route, and the active check set, for the setup report. */
+  ping(): Promise<ModelPing>;
 }
 
 /** Creates or updates the decision page and links it from the work item. */

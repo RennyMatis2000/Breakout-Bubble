@@ -5,10 +5,10 @@ import type {
   LensObject,
   ModelCall,
   ModelOutcome,
+  ModelPing,
   ObjectId,
   PublishOutcome,
   ReaderCheck,
-  RoutePing,
   SeatLens,
 } from '../domain';
 import type { Clock, DecisionPublisher, LensSource, ModelAdapter, Notifier } from '../engine';
@@ -34,9 +34,12 @@ export class FixedClock implements Clock {
 export class ScriptedModel implements ModelAdapter {
   readonly calls: ModelCall[] = [];
   private readonly script: ModelOutcome[];
-  private readonly pings: readonly RoutePing[];
+  private readonly pings: ModelPing;
 
-  constructor(script: readonly ModelOutcome[], pings: readonly RoutePing[] = []) {
+  constructor(
+    script: readonly ModelOutcome[],
+    pings: ModelPing = { routes: [], activeCheckSet: null },
+  ) {
     this.script = [...script];
     this.pings = pings;
   }
@@ -54,7 +57,7 @@ export class ScriptedModel implements ModelAdapter {
     );
   }
 
-  ping(): Promise<readonly RoutePing[]> {
+  ping(): Promise<ModelPing> {
     return Promise.resolve(this.pings);
   }
 }

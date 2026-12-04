@@ -78,6 +78,17 @@ describe('FakeEngine', () => {
       expect(seen.value.objects.filter((item) => item.kind === 'memory')).toHaveLength(2);
     },
   );
+
+  it('scripts a setup view that names its active check set beside each route ping', async () => {
+    const view = await new FakeEngine().setup();
+    expect(view.connectivity).toMatchObject({
+      activeCheckSet: 'held-answer',
+      routes: [
+        { route: 'cloudflare', ok: true },
+        { route: 'groq', ok: true },
+      ],
+    });
+  });
 });
 
 describe('FakeEngine permissions, as seat A (the initiator) and as seat B', () => {
