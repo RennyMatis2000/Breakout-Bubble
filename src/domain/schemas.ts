@@ -41,14 +41,29 @@ const objectIdPattern = /^(jira|jira-comment|confluence|decision|history):\S+$/;
 export const isObjectId = (value: unknown): value is ObjectId =>
   typeof value === 'string' && objectIdPattern.test(value);
 
+const nonBlank = '\\S';
+
+const textSchema = (description: string) => ({ type: 'string', pattern: nonBlank, description });
+
 const citationsSchema = (description: string, minItems: number) => ({
   type: 'array',
   description,
   minItems,
-  items: { type: 'string', description: 'An object id exactly as the prompt gives it.' },
+  items: {
+    type: 'string',
+    pattern: objectIdPattern.source,
+    description:
+      'An object id exactly as the prompt gives it, prefix included: jira-comment:10001, not 10001.',
+  },
 });
 
-/** The tool each model turn kind answers through, with the JSON schema of its arguments. */
+/**
+ * The tool each model turn kind answers through, with the JSON schema of its arguments. Each schema
+ * states every rule its parser checks, so a reply passes both or neither: object ids match
+ * `isObjectId`, text has a non-space character, and a review gap's `domain` and an ask's
+ * `gapIndex` may be null or left out, both read as none. The one rule JSON Schema cannot state,
+ * that `gapIndex` names a gap of the same review, is in its description.
+ */
 export const modelTools: { readonly [K in ModelTurnKind]: ModelTool } = {
   position: {
     name: 'submit_position',
@@ -56,7 +71,7 @@ export const modelTools: { readonly [K in ModelTurnKind]: ModelTool } = {
     parameters: {
       type: 'object',
       properties: {
-        stance: { type: 'string', description: 'Your answer to the question, in one sentence.' },
+        stance: textSchema('Your answer to the question, in one sentence.'),
         claims: {
           type: 'array',
           description: 'The claims behind the stance.',
@@ -64,7 +79,7 @@ export const modelTools: { readonly [K in ModelTurnKind]: ModelTool } = {
           items: {
             type: 'object',
             properties: {
-              text: { type: 'string', description: 'One claim, in your own words.' },
+              text: textSchema('One claim, in your own words.'),
               citations: citationsSchema('The objects that support the claim.', 1),
             },
             required: ['text', 'citations'],
@@ -86,8 +101,8 @@ export const modelTools: { readonly [K in ModelTurnKind]: ModelTool } = {
           items: {
             type: 'object',
             properties: {
-              targetClaim: { type: 'string', description: 'The id of the claim the gap is in.' },
-              text: { type: 'string', description: 'What the claim misses.' },
+              targetClaim: textSchema('The id of the claim the gap is in.'),
+              text: textSchema('What the claim misses.'),
               citations: citationsSchema('The objects that show the gap.', 1),
               severity: { type: 'string', enum: severities, description: 'How much it matters.' },
               needsJudgement: {
@@ -96,9 +111,10 @@ export const modelTools: { readonly [K in ModelTurnKind]: ModelTool } = {
                   'True when a person must decide it; false when the evidence settles it.',
               },
               domain: {
-                type: 'string',
+                type: ['string', 'null'],
+                pattern: nonBlank,
                 description:
-                  'The area the judgement belongs to, as in product or backend; omit it when none fits.',
+                  'The area the judgement belongs to, as in product or backend; null or left out when none fits.',
               },
             },
             required: ['targetClaim', 'text', 'citations', 'severity', 'needsJudgement'],
@@ -112,11 +128,12 @@ export const modelTools: { readonly [K in ModelTurnKind]: ModelTool } = {
             type: 'object',
             properties: {
               gapIndex: {
-                type: 'integer',
+                type: ['integer', 'null'],
+                minimum: 0,
                 description:
-                  'The index in gaps of the gap the question is about; omit it for a general question.',
+                  'The index in gaps of the gap the question is about; null or left out for a general question.',
               },
-              question: { type: 'string', description: 'The question.' },
+              question: textSchema('The question.'),
             },
             required: ['question'],
           },
@@ -131,7 +148,7 @@ export const modelTools: { readonly [K in ModelTurnKind]: ModelTool } = {
     parameters: {
       type: 'object',
       properties: {
-        answer: { type: 'string', description: 'Your answer.' },
+        answer: textSchema('Your answer.'),
         citations: citationsSchema('The objects the answer relies on.', 0),
       },
       required: ['answer', 'citations'],
