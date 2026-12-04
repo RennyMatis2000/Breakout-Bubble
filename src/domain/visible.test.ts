@@ -1,0 +1,449 @@
+import fc from 'fast-check';
+import { describe, expect, it } from 'vitest';
+import { evidenceLimits } from './budget';
+import { crosses, crossing } from './sharing';
+import type {
+  Ask,
+  BriefItem,
+  BriefItemStatus,
+  Collab,
+  CollabState,
+  EvidenceKind,
+  EvidenceObject,
+  Gap,
+  Hold,
+  ObjectId,
+  Position,
+  SeatId,
+} from './types';
+import { visibleSet } from './visible';
+import type { VisibleStep, VisibleView } from './visible';
+
+const collab: Collab = {
+  id: 'c1',
+  workItemKey: 'KAN-1',
+  activeKey: 'KAN-1:A:B',
+  kind: 'demo',
+  replayed: false,
+  scenarioId: null,
+  assignee: null,
+  initiatorSeat: 'A',
+  phase: 'reviewing',
+  version: 4,
+  echo: false,
+  revealedAt: '2026-12-05T10:00:00.000Z',
+  closedAt: null,
+  pageId: null,
+  pageVersion: null,
+  reopenDecisionId: null,
+  reopenReason: null,
+  createdAt: '2026-12-05T09:00:00.000Z',
+};
+
+const both = { A: true, B: true } as const;
+const at = '2026-12-05T10:00:00.000Z';
+
+const row = (
+  seat: SeatId,
+  objectId: ObjectId,
+  overrides: Partial<EvidenceObject> = {},
+): EvidenceObject => ({
+  collabId: 'c1',
+  seat,
+  objectId,
+  seedKey: null,
+  kind: 'page',
+  title: objectId,
+  excerpt: '',
+  sourceUrl: '',
+  linkedToWorkItem: false,
+  restricted: false,
+  parentWorkItemKey: null,
+  readers: both,
+  fetchedAt: '2026-12-05T09:00:00.000Z',
+  ...overrides,
+});
+
+const workItemRows = [
+  row('A', 'jira:KAN-1', { kind: 'work_item', title: 'Settings sync', excerpt: 'Sync settings.' }),
+  row('B', 'jira:KAN-1', { kind: 'work_item', title: 'Settings sync', excerpt: 'Sync settings.' }),
+];
+
+const seats: CollabState['seats'] = (['A', 'B'] as const).map((seat) => ({
+  collabId: 'c1',
+  seat,
+  kind: 'persona',
+  persona: seat === 'A' ? 'alex' : 'sam',
+  accountId: null,
+  displayName: seat === 'A' ? 'Alex' : 'Sam',
+  domain: seat === 'A' ? 'product' : 'backend',
+  cardStatus: 'present',
+}));
+
+const stateOf = (overrides: Partial<CollabState>): CollabState => ({
+  collab,
+  seats,
+  evidence: workItemRows,
+  briefItems: [],
+  turns: [],
+  positions: [],
+  reviews: [],
+  gaps: [],
+  asks: [],
+  holds: [],
+  decisions: [],
+  log: [],
+  ...overrides,
+});
+
+const brief = (objectId: ObjectId, status: BriefItemStatus): BriefItem => ({
+  collabId: 'c1',
+  objectId,
+  status,
+});
+
+const viewOf = (state: CollabState, step: VisibleStep): VisibleView => {
+  const result = visibleSet(state, step);
+  if (!result.ok) throw new Error(`expected a view, got ${result.reason}`);
+  return result.view;
+};
+
+const idsOf = (view: VisibleView): readonly ObjectId[] => [
+  view.workItem.objectId,
+  ...view.brief.map((object) => object.objectId),
+  ...view.lens.map((object) => object.objectId),
+];
+
+const objectIds: readonly ObjectId[] = [
+  'jira:KAN-1',
+  'jira:KAN-2',
+  'jira-comment:11',
+  'jira-comment:12',
+  'confluence:21',
+  'confluence:22',
+  'confluence:23',
+  'decision:31',
+  'history:alex-1',
+];
+
+const evidenceRow = fc
+  .record({
+    seat: fc.constantFrom<SeatId>('A', 'B'),
+    objectId: fc.constantFrom(...objectIds.slice(1)),
+    kind: fc.constantFrom<EvidenceKind>('work_item', 'comment', 'page', 'card', 'memory'),
+    linkedToWorkItem: fc.boolean(),
+    restricted: fc.boolean(),
+    readers: fc.record({ A: fc.boolean(), B: fc.boolean() }),
+  })
+  .map(({ seat, objectId, ...rest }) => row(seat, objectId, rest));
+
+const briefRow = fc
+  .record({
+    objectId: fc.constantFrom(...objectIds),
+    status: fc.constantFrom<BriefItemStatus>('proposed', 'removed', 'approved', 'withheld'),
+  })
+  .map(({ objectId, status }) => brief(objectId, status));
+
+const claimOf = (seat: SeatId, index: number, citations: readonly ObjectId[]) => ({
+  id: `${seat}:${String(index)}`,
+  text: `claim ${String(index)}`,
+  citations,
+});
+
+const positionRow = (seat: SeatId) =>
+  fc.array(fc.subarray([...objectIds]), { maxLength: 3 }).map((citations): Position => ({
+    collabId: 'c1',
+    seat,
+    stance: `stance ${seat}`,
+    claims: citations.map((cited, index) => claimOf(seat, index, cited)),
+    sealedAt: at,
+    turnId: `c1:position:${seat}`,
+  }));
+
+const holdRow = fc
+  .record({
+    itemId: fc.constantFrom('A:0', 'A:1', 'A:2', 'B:0', 'B:1', 'B:2'),
+    seat: fc.constantFrom<SeatId>('A', 'B'),
+    status: fc.constantFrom<Hold['status']>('held', 'shared', 'declined', 'expired'),
+  })
+  .map(({ itemId, seat, status }): Hold => ({
+    collabId: 'c1',
+    itemKind: 'claim',
+    itemId,
+    seat,
+    status,
+    changedAt: at,
+  }));
+
+const steps = fc.constantFrom<VisibleStep>(
+  { kind: 'position', seat: 'A' },
+  { kind: 'position', seat: 'B' },
+  { kind: 'review', seat: 'A' },
+  { kind: 'review', seat: 'B' },
+);
+
+const anyState = fc
+  .record({
+    evidence: fc.array(evidenceRow, { maxLength: 24 }),
+    briefItems: fc.array(briefRow, { maxLength: 12 }),
+    positionA: positionRow('A'),
+    positionB: positionRow('B'),
+    holds: fc.array(holdRow, { maxLength: 4 }),
+    initiatorSeat: fc.constantFrom<SeatId>('A', 'B'),
+  })
+  .map(({ evidence, briefItems, positionA, positionB, holds, initiatorSeat }) =>
+    stateOf({
+      collab: { ...collab, initiatorSeat },
+      evidence: [...workItemRows, ...evidence],
+      briefItems,
+      positions: [positionA, positionB],
+      holds,
+    }),
+  );
+
+describe('visibleSet', () => {
+  it("never lets a removed brief item into either seat's view", () => {
+    fc.assert(
+      fc.property(anyState, steps, (state, step) => {
+        const removed = state.briefItems
+          .filter((item) => item.status === 'removed')
+          .map((item) => item.objectId);
+        const result = visibleSet(state, step);
+        if (removed.includes('jira:KAN-1')) {
+          expect(result).toEqual({ ok: false, reason: 'missing-work-item' });
+          return;
+        }
+        expect(result.ok).toBe(true);
+        if (!result.ok) return;
+        for (const objectId of idsOf(result.view)) expect(removed).not.toContain(objectId);
+      }),
+    );
+  });
+
+  it('carries only brief items both can read, from the initiator, approved, at most eight, and only the crossing claims of the other side', () => {
+    fc.assert(
+      fc.property(anyState, steps, (state, step) => {
+        const result = visibleSet(state, step);
+        if (!result.ok) return;
+        const { view } = result;
+        expect(view.brief.length).toBeLessThanOrEqual(evidenceLimits.briefItems);
+        for (const object of view.brief) {
+          expect(
+            state.briefItems.some(
+              (item) => item.objectId === object.objectId && item.status === 'approved',
+            ),
+          ).toBe(true);
+          expect(object.kind).toMatch(/^(work_item|comment|page)$/);
+          expect(
+            crossing(state, { author: 'A', text: '', citations: [object.objectId] }).outcome,
+          ).toBe('share');
+        }
+        for (const object of view.lens) {
+          expect(
+            state.evidence.some(
+              (candidate) => candidate.seat === step.seat && candidate.objectId === object.objectId,
+            ),
+          ).toBe(true);
+        }
+        const other: SeatId = step.seat === 'A' ? 'B' : 'A';
+        if (step.kind === 'position') expect(view.otherClaims).toEqual([]);
+        for (const claim of view.otherClaims) {
+          const decision = crossing(state, { author: other, ...claim });
+          const key = {
+            collabId: 'c1',
+            itemKind: 'claim',
+            itemId: claim.id,
+            owner: other,
+          } as const;
+          expect(crosses(decision, state.holds, key)).toBe(true);
+        }
+      }),
+    );
+  });
+
+  it('orders the lens card first, then memory as stored, then the rest best first, without the work item or brief', () => {
+    const state = stateOf({
+      evidence: [
+        ...workItemRows,
+        row('A', 'confluence:30', { title: 'Unrelated page with sync' }),
+        row('A', 'history:alex-2', { kind: 'memory', title: 'Newest decision' }),
+        row('A', 'jira-comment:40', { kind: 'comment', excerpt: 'Waiting on KAN-1.' }),
+        row('A', 'confluence:2001', { kind: 'card', excerpt: 'c'.repeat(2_000) }),
+        row('A', 'history:alex-1', { kind: 'memory', title: 'Older decision' }),
+        row('A', 'jira:KAN-7', { kind: 'work_item', linkedToWorkItem: true }),
+        row('A', 'confluence:50', { linkedToWorkItem: true, excerpt: 'p'.repeat(700) }),
+        row('B', 'confluence:60', { kind: 'card' }),
+      ],
+      briefItems: [brief('confluence:50', 'approved'), brief('jira:KAN-7', 'withheld')],
+    });
+    const view = viewOf(state, { kind: 'position', seat: 'A' });
+    expect(view.lens.map((object) => object.objectId)).toEqual([
+      'confluence:2001',
+      'history:alex-2',
+      'history:alex-1',
+      'jira:KAN-7',
+      'jira-comment:40',
+      'confluence:30',
+    ]);
+    expect(view.lens[0]?.excerpt).toHaveLength(evidenceLimits.cardChars);
+    expect(view.brief.map((object) => object.objectId)).toEqual(['confluence:50']);
+    expect(view.brief[0]?.excerpt).toHaveLength(evidenceLimits.briefExcerptChars);
+    expect(viewOf(state, { kind: 'position', seat: 'B' }).lens.map((o) => o.objectId)).toEqual([
+      'confluence:60',
+    ]);
+  });
+
+  it('drops a removed item from the lens of the seat that did not propose it', () => {
+    const state = stateOf({
+      evidence: [...workItemRows, row('A', 'confluence:9'), row('B', 'confluence:9')],
+      briefItems: [brief('confluence:9', 'removed')],
+    });
+    for (const seat of ['A', 'B'] as const) {
+      expect(idsOf(viewOf(state, { kind: 'position', seat }))).toEqual(['jira:KAN-1']);
+    }
+  });
+
+  it('refuses an unknown seat, an unreadable or removed work item, and a review before the reveal', () => {
+    const state = stateOf({});
+    expect(visibleSet(state, { kind: 'position', seat: 'C' as SeatId })).toEqual({
+      ok: false,
+      reason: 'unknown-seat',
+    });
+    expect(
+      visibleSet(stateOf({ evidence: [workItemRows[0] as EvidenceObject] }), {
+        kind: 'position',
+        seat: 'B',
+      }),
+    ).toEqual({ ok: true, view: expect.anything() as unknown });
+    expect(
+      visibleSet(
+        stateOf({
+          evidence: [{ ...(workItemRows[0] as EvidenceObject), readers: { A: true, B: false } }],
+        }),
+        { kind: 'position', seat: 'B' },
+      ),
+    ).toEqual({ ok: false, reason: 'missing-work-item' });
+    expect(
+      visibleSet(stateOf({ briefItems: [brief('jira:KAN-1', 'removed')] }), {
+        kind: 'position',
+        seat: 'A',
+      }),
+    ).toEqual({ ok: false, reason: 'missing-work-item' });
+    expect(
+      visibleSet(stateOf({ collab: { ...collab, revealedAt: null } }), {
+        kind: 'review',
+        seat: 'A',
+      }),
+    ).toEqual({ ok: false, reason: 'not-revealed' });
+  });
+
+  it('shows the other side a held claim only once its hold row is shared, and never in a position turn', () => {
+    const position: Position = {
+      collabId: 'c1',
+      seat: 'A',
+      stance: 'Ship behind a flag',
+      claims: [claimOf('A', 0, ['jira:KAN-1']), claimOf('A', 1, ['confluence:5'])],
+      sealedAt: at,
+      turnId: 'c1:position:A',
+    };
+    const evidence = [
+      ...workItemRows,
+      row('A', 'confluence:5', { readers: { A: true, B: false } }),
+    ];
+    const hold = (status: Hold['status']): Hold => ({
+      collabId: 'c1',
+      itemKind: 'claim',
+      itemId: 'A:1',
+      seat: 'A',
+      status,
+      changedAt: at,
+    });
+    const claimsFor = (holds: readonly Hold[]) =>
+      viewOf(stateOf({ evidence, positions: [position], holds }), {
+        kind: 'review',
+        seat: 'B',
+      }).otherClaims.map((claim) => claim.id);
+    expect(claimsFor([])).toEqual(['A:0']);
+    expect(claimsFor([hold('held')])).toEqual(['A:0']);
+    expect(claimsFor([hold('shared')])).toEqual(['A:0', 'A:1']);
+    const repeated: Position = {
+      ...position,
+      claims: [
+        claimOf('A', 1, ['jira:KAN-1']),
+        claimOf('A', 1, ['confluence:5']),
+        claimOf('A', 2, ['confluence:5']),
+      ],
+    };
+    const repeatedFor = (holds: readonly Hold[]) =>
+      viewOf(stateOf({ evidence, positions: [repeated], holds }), {
+        kind: 'review',
+        seat: 'B',
+      }).otherClaims.map((claim) => claim.citations);
+    expect(repeatedFor([hold('shared')])).toEqual([['jira:KAN-1']]);
+    expect(
+      viewOf(stateOf({ evidence, positions: [repeated], holds: [] }), { kind: 'review', seat: 'B' })
+        .otherClaims,
+    ).toHaveLength(1);
+    expect(
+      viewOf(stateOf({ evidence, positions: [position], holds: [hold('shared')] }), {
+        kind: 'position',
+        seat: 'B',
+      }).otherClaims,
+    ).toEqual([]);
+  });
+
+  it("gives an answer turn the question only when the ask is the seat's and it and its gap cross", () => {
+    const card = row('A', 'confluence:2001', {
+      kind: 'card',
+      readers: { A: true, B: false },
+      excerpt: 'Priority: retention over new features this quarter.',
+    });
+    const gap: Gap = {
+      id: 'c1:gap:A:0',
+      collabId: 'c1',
+      raisedBy: 'A',
+      targetClaim: 'B:0',
+      text: 'No rollback plan.',
+      citations: ['jira:KAN-1'],
+      severity: 'high',
+      needsJudgement: true,
+      status: 'open',
+      dismissedReason: null,
+    };
+    const ask = (question: string, overrides: Partial<Ask> = {}): Ask => ({
+      id: 'c1:ask:A:0',
+      collabId: 'c1',
+      fromSeat: 'A',
+      toSeat: 'B',
+      gapId: gap.id,
+      question,
+      status: 'open',
+      answer: null,
+      citations: [],
+      ...overrides,
+    });
+    const step = { kind: 'answer', seat: 'B', askId: 'c1:ask:A:0' } as const;
+    const answerView = (asked: Ask, gaps: readonly Gap[] = [gap]) =>
+      visibleSet(stateOf({ evidence: [...workItemRows, card], asks: [asked], gaps }), step);
+
+    expect(answerView(ask('How do we roll back?'))).toMatchObject({
+      ok: true,
+      view: { question: { askId: 'c1:ask:A:0', text: 'How do we roll back?' }, otherClaims: [] },
+    });
+    const withheld = { ok: false, reason: 'question-withheld' };
+    expect(answerView(ask('Is retention over new features the priority?'))).toEqual(withheld);
+    expect(answerView(ask('How do we roll back?', { toSeat: 'A' }))).toEqual(withheld);
+    expect(answerView(ask('How do we roll back?', { status: 'withheld' }))).toEqual(withheld);
+    expect(answerView(ask('How do we roll back?'), [])).toEqual(withheld);
+    expect(
+      answerView(ask('How do we roll back?'), [{ ...gap, citations: ['confluence:2001'] }]),
+    ).toEqual(withheld);
+  });
+
+  it('runs the review in devil’s-advocate mode on an echo, and every other turn in normal mode', () => {
+    const state = stateOf({ collab: { ...collab, echo: true } });
+    expect(viewOf(state, { kind: 'review', seat: 'A' }).mode).toBe('devils-advocate');
+    expect(viewOf(state, { kind: 'position', seat: 'A' }).mode).toBe('normal');
+    expect(Object.isFrozen(viewOf(state, { kind: 'position', seat: 'A' }).lens)).toBe(true);
+  });
+});

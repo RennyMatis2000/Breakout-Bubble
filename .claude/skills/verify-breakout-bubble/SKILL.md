@@ -50,7 +50,11 @@ Not built yet: PR-3 fills this section, PR-8 adds the live spec, and PR-24 exten
 
 #### Track A
 
-Not built yet: PR-2 fills this section, and PR-8 adds the live spec.
+PR-2 (PR-8 adds the live spec at Join 1):
+
+- Unit, the check until Join 1: `npx vitest run src/domain`. It passes when every test passes; `npm run ci` runs the same tests. The property tests in `src/domain/visible.test.ts`, `brief.test.ts` and `sharing.test.ts` prove that no removed brief item enters either seat's `VisibleView`, that a proposed item both people cannot read is `withheld`, that no item citing an object either person cannot read passes `crossing()`, and that a private run rewritten in case, punctuation, spacing or word order within threes overlaps above `paraphraseThreshold` and is held.
+- Live, at Join 1 (`npx playwright test e2e/brief.spec.ts`, with the variables of Before a run and `BB_PROOF_DIR` set to `.claude/proof/PR-8`): open a new demo breakout on a seeded work item; in `briefing`, check the proposed brief lists the work item first and then at most eight items, each with its link, and that the persona's private object shows a **withheld** badge; remove one proposed item and approve. When both position turns are done, open each turn's **What this agent could see** list and check the removed item is in neither, for Alex nor for Sam.
+- Live pass: every test passes, the withheld badge was seen, and the removed item's id appears in neither seat's list. Report the command, the pass count and the proof folder.
 
 ### model-adapter
 

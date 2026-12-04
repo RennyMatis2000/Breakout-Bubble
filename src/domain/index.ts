@@ -11,6 +11,9 @@ export type * from './seed-tag';
 export type * from './replay';
 export type { BudgetedPrompt, DroppedObject, PromptProtocol, PromptTokens } from './prompt';
 export type * from './schemas';
+export type { RankedObject, RankTarget } from './brief';
+export type * from './sharing';
+export { buildBrief, rankObjects } from './brief';
 export { briefKinds, evidenceLimits, neverTrimmed, promptBudget, trimOrder } from './budget';
 export { budgetPrompt } from './prompt';
 export { resolveSeedRefs, seedObjectsOf, seedRefPrefix } from './replay';
@@ -25,3 +28,14 @@ export {
 } from './schemas';
 export { cardLabel, scenarioLimits, scenarioProblems } from './scenario';
 export { seedTagAliases, seedTagKey, seedTags } from './seed-tag';
+export {
+  crosses,
+  crossing,
+  isShared,
+  otherSeat,
+  overlapLimits,
+  paraphraseOverlap,
+  paraphraseThreshold,
+  sharedReaders,
+} from './sharing';
+export { visibleLimits, visibleSet } from './visible';
