@@ -17,5 +17,5 @@
     "skipLibCheck": true,
     "types": ["node"]
   },
-  "include": ["src", "scripts", "e2e", "baseline", "playwright.config.ts"]
+  "include": ["src", "scripts", "e2e", "baseline", "playwright.config.ts", "vitest.config.ts"]
 }

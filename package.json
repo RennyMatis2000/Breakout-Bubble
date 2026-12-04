@@ -17,11 +17,11 @@
     "check:comments": "node scripts/check-comments.ts",
     "check:docs": "node scripts/check-docs.ts",
     "check:manifest": "node scripts/check-manifest.ts",
-    "test": "vitest run --dir src",
+    "test": "vitest run",
     "secrets": "gitleaks dir . --config .gitleaks.toml --redact --no-banner",
     "audit:actions": "uvx zizmor@1.33.1 --offline .",
     "e2e": "playwright test",
-    "baseline": "node baseline/cli.ts"
+    "baseline": "node --import ./scripts/resolve-ts.ts baseline/cli.ts"
   },
   "dependencies": {
     "@forge/api": "^8.5.1",
