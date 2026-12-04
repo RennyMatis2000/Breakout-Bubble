@@ -51,7 +51,7 @@ const holds = (actual: unknown, condition: unknown): boolean => {
 };
 
 const matchesWhere = (row: Row, where: Row): boolean =>
-  Object.entries(where).every(([key, condition]) => key === 'or' || holds(row[key], condition));
+  Object.entries(where).every(([key, condition]) => holds(row[key], condition));
 
 /** The store as rows in memory, with the same unique keys and conditional statements as Forge SQL. */
 export class InMemoryStore implements CollabStore {
@@ -143,14 +143,16 @@ export class InMemoryStore implements CollabStore {
     patch: Patch<Tables[T]>,
   ): Promise<number> {
     const target = asRows(this.tables[table]);
-    const where = asRow(guard) as Row & { or?: readonly Row[]; noOpenDecision?: true };
+    const { or, noOpenDecision, ...columns } = asRow(guard) as Row & {
+      or?: readonly Row[];
+      noOpenDecision?: true;
+    };
     let changed = 0;
     target.forEach((row, index) => {
-      if (!matchesWhere(row, where)) return;
-      if (where.or !== undefined && !where.or.some((alternative) => matchesWhere(row, alternative)))
-        return;
+      if (!matchesWhere(row, columns)) return;
+      if (or !== undefined && !or.some((alternative) => matchesWhere(row, alternative))) return;
       if (
-        where.noOpenDecision === true &&
+        noOpenDecision === true &&
         this.tables.decision.some(
           (decision) => decision.collabId === row['id'] && decision.status !== 'decided',
         )

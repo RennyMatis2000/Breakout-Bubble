@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { Collab, Turn } from '../domain';
+import type { Collab, Decision, Turn } from '../domain';
 import { FaultyStore, InjectedCrash } from './faulty-store';
 import { InlineQueue } from './inline-queue';
 import { InMemoryStore } from './memory-store';
@@ -41,6 +41,30 @@ const turn: Turn = {
   waitingSince: null,
 };
 
+const decision: Decision = {
+  id: 'c1:decision:stance',
+  collabId: 'c1',
+  title: 'Ship settings sync this release?',
+  owner: { seat: 'A' },
+  gapIds: [],
+  positions: { A: 'Ship it', B: 'Hold it' },
+  status: 'open',
+  choice: null,
+  ownText: null,
+  reassignedFrom: null,
+  decidedBy: null,
+  decidedAt: null,
+  decidedVersion: null,
+  reopenReason: null,
+};
+
+const record = (store: InMemoryStore): Promise<number> =>
+  store.update(
+    'collab',
+    { id: 'c1', phase: 'reviewing', noOpenDecision: true },
+    { phase: 'recording', version: { add: 1 } },
+  );
+
 const reveal = (store: FaultyStore | InMemoryStore): Promise<number> =>
   store.update(
     'collab',
@@ -62,6 +86,24 @@ describe('InMemoryStore', () => {
     const changed = await Promise.all([reveal(store), reveal(store)]);
     expect(changed.sort()).toEqual([0, 1]);
     expect(store.rows('collab', { id: 'c1' })[0]).toMatchObject({ phase: 'reviewing', version: 3 });
+  });
+
+  it('moves a collab with no decision under a no-open-decision guard', async () => {
+    const store = new InMemoryStore();
+    await store.insert('collab', [{ ...collab, phase: 'reviewing' }]);
+    expect(await record(store)).toBe(1);
+    expect(store.rows('collab', { id: 'c1' })[0]).toMatchObject({ phase: 'recording', version: 3 });
+  });
+
+  it('holds a collab under a no-open-decision guard until every decision is decided', async () => {
+    const store = new InMemoryStore();
+    await store.insert('collab', [{ ...collab, phase: 'reviewing' }]);
+    await store.insert('decision', [decision]);
+    expect(await record(store)).toBe(0);
+    await store.update('decision', { id: decision.id }, { status: 'reopened' });
+    expect(await record(store)).toBe(0);
+    await store.update('decision', { id: decision.id }, { status: 'decided', choice: 'A' });
+    expect(await record(store)).toBe(1);
   });
 
   it('expires leases so a fenced claim can take the turn over', async () => {
