@@ -1,0 +1,77 @@
+# Breakout Bubble: agent instructions
+
+Breakout Bubble is one Atlassian Forge app for Jira, with Confluence optional, plus a Node baseline harness in `baseline/`. Read `docs/decisions/architecture.md` for the modules, data model and flows, `docs/decisions/guardrails.md` for the rules and their checks, `docs/decisions/plan.md` for the PR plan, and the numbered records in `docs/decisions/` for why. Those files are decisions: do not edit them.
+
+## Prerequisites
+
+- Node 24.22.1 or later (CI uses 24.22.3) and npm.
+- gitleaks 8.30.1 on `PATH`: `npm run ci` scans the working tree with it, and the pre-commit hook refuses every commit without it.
+- uv on `PATH`: `npm run ci` runs zizmor through `uvx`.
+- Google Chrome, for Playwright's `chrome` channel.
+- The Forge CLI, only to deploy and verify on the development site.
+
+## Setup and commands
+
+- `npm ci` installs from the lockfile and points git at `.githooks/` (the `prepare` script).
+- `npm run ci` runs every check below in order and stops at the first failure: `typecheck`, `lint`, `format:check`, `depcruise`, `check:comments`, `check:docs`, `check:manifest`, `test`, `secrets`, `audit:actions`. CI runs the same command. It never runs `e2e/`.
+- `npm run format` formats everything Prettier covers.
+- `npm run e2e` runs the Playwright specs against the deployed app (see Verification).
+- `npm run baseline` runs the comparison harness, `baseline/cli.ts`, which the baseline PR adds.
+- Scripts in `scripts/` run with plain `node` (type stripping): erasable TypeScript only, explicit `.ts` extensions on relative imports, output through `process.stdout` and `process.stderr`.
+
+## Layout and ownership
+
+Each module is a folder under `src/` with one `index.ts`; other modules import only that entry. dependency-cruiser enforces the import table in `docs/decisions/architecture.md` (Modules). Track A owns `src/domain`, `src/engine`, `src/turns`, `src/store`, `src/lens`, `src/model`, `src/log`, `src/testing`, `src/index.ts`, `manifest.yml`, `package.json`, `package-lock.json`, `tsconfig.json`, `scripts/`, `.github/` and `.dependency-cruiser.cjs`. Track B owns `src/frontend`, `src/resolvers`, `src/seed`, `src/confluence`, `src/notify`, `src/rovo`, `skills/breakout-bubble/` and `baseline/`. A change to the other track's files goes through that track.
+
+## The contract
+
+PR-0 fixed the contract both tracks build against. Change it only in a PR that owns it, and keep both sides compiling.
+
+- `src/domain/types.ts`: the stored entities, one per table, and `CollabState`. Times are ISO-8601 UTC strings; object ids are `jira:KEY`, `jira-comment:ID` or `confluence:ID`. `Collab.scenarioId` names a demo collab's scenario so a replay finds its recorded replies.
+- `src/domain/panel.ts`: `PanelView`, one view per phase plus `none`, built for one viewer. Every permission is an explicit `can*` flag the engine computes; the frontend never derives one. Content that crosses is a `CrossingView`: the frontend shows it only when `visibility` is `visible`, and an object the viewer cannot read arrives as `{ kind: 'private' }`. Also `AgentView`, `LogView`, `PhaseSummary`, `WaitingDecisionSummary`, `SetupView`, `MeasuredComparisonView`, `CollabNotice` and `RealtimeSubscription`.
+- `src/domain/calls.ts`: `PanelCalls` and `AdminCalls`, the resolver calls typed for both ends: the resolvers implement them with `makeResolver` and the frontend calls them with `makeInvoke`. The work item and the account always come from Forge's context, never from a payload.
+- `src/domain/lens.ts`: the lens reads of Flow 2 (`LensReads`). Engine commands that need a read take that one function (`readLenses`), so a resolver or Rovo action passes `lensReads.readForOpen`, `readForAccept` or `readForApprove` and the engine calls it while the person is present.
+- `src/domain/visible.ts`: `VisibleView`, branded by a symbol no other file can name. Only `visibleSet()` in that file may construct one; ESLint bans `as VisibleView` everywhere else.
+- `src/domain/model.ts`, `page.ts`, `scenario.ts`: the model call and its outcomes, the decision page, and the scenario and recorded-run format.
+- `src/engine/api.ts`: `EngineApi`, the commands and read queries for resolvers and Rovo actions. Every command returns a `CommandResult`; a refusal is a value, not a throw.
+- `src/engine/ports.ts`: the ports. `CollabStore` is statement-level: `insert` is `INSERT IGNORE` on the keys in `uniqueKeys`, `update` is one conditional `UPDATE` with a typed guard and patch, `position` and `review` are insert-only, and the log is append-only through `appendLog`.
+- `src/testing`: `FakeEngine` (a scripted `PanelView` for every phase and a replayed run), `InMemoryStore`, `FaultyStore` (crashes before or after any statement), `InlineQueue` (drops pushes, repeats and parallelises deliveries, redelivers after a crash or retry), `ScriptedModel`, `FixtureLensSource`, `FixedClock` and recording fakes for the notifier and publisher. `src/index.ts` wires `FakeEngine` until the PR that wires the real engine removes it and adds the rule that `src/index.ts` never imports `src/testing`.
+
+## Guardrails
+
+Each rule in `docs/decisions/guardrails.md` has a check in `npm run ci`:
+
+- Layout: `.dependency-cruiser.cjs` (module import table, only `src/store` imports `@forge/sql`, only `src/notify` imports `@forge/realtime`, the frontend reaches the back end only through resolvers and imports `src/domain` for types only, the prompt builder imports only `src/domain`, no app code imports a dev dependency, nothing imports `src/index.ts`).
+- Domain purity, no `fetch` outside `src/model`, `publishGlobal` with a signed token, no `console` outside `src/log/logger.ts`, no `any`, no `@ts-ignore` or `@ts-expect-error` without a reason, no `as VisibleView`: `eslint.config.mjs`.
+- Strict types: `tsconfig.json`. Formatting: Prettier.
+- Comments: `scripts/check-comments.ts` (below).
+- Docs: `scripts/check-docs.ts` (below).
+- $0 billing: `scripts/check-manifest.ts` fails on an `llm` or container module, a remote, egress outside `api.cloudflare.com` and `api.groq.com`, or any `allowImpersonation`.
+- Secrets: gitleaks in `npm run ci` and in `.githooks/pre-commit`, which also refuses to commit a git-ignored path. Model API keys live in Forge encrypted variables (`forge variables set --encrypt`); developer keys for the baseline live in a local `.env`, which git ignores.
+- CI supply chain: zizmor over `.github/`, actions pinned to full commit SHAs, `contents: read`, installs from the lockfile, stale runs cancelled, and a Dependabot cooldown of 7 days (zizmor flags anything shorter).
+
+## Comments
+
+Code carries no comments except these, which `scripts/check-comments.ts` recognises through the TypeScript scanner:
+
+- A licence header: the file's first comment, containing `SPDX-License-Identifier:` or `Copyright`.
+- A gotcha forced by an outside dependency: `// GOTCHA(<dependency>): <what and why>`, continued on directly following `//` lines at the same column.
+- Formatter and lint pragmas: `prettier-ignore`, `eslint-disable…`, `eslint-enable`, `@ts-expect-error <reason>`, and `/// <reference …>`.
+- A `/** … */` doc comment directly before an exported declaration, or before a public member of an exported interface, type or class.
+- A bare issue link: `// https://github.com/<owner>/<repo>/issues/<n>` (or `/pull/<n>`) or `// https://<site>.atlassian.net/browse/<KEY-n>`, optionally after `See`, `Issue:` or `Tracked in`.
+
+## Docs
+
+Markdown lives only in `docs/decisions/`, `docs/feature-map.md`, `README.md`, `AGENTS.md`, `CLAUDE.md`, `.claude/skills/*/SKILL.md`, `skills/*/SKILL.md` and `skills/*/references/*.md`. `scripts/check-docs.ts` fails on any other tracked or untracked `*.md`. `docs/feature-map.md` is fixed by PR-0; each PR edits only its own section of `.claude/skills/verify-breakout-bubble/SKILL.md`.
+
+## Verification
+
+Each feature in `docs/feature-map.md` is proven by `e2e/<slug>.spec.ts`, Playwright on the development site through the Chrome channel, as `.claude/skills/verify-breakout-bubble/SKILL.md` describes. The specs read these variables, with example values for the development site:
+
+- `BB_SITE_URL`, as in `https://breakoutbubble.atlassian.net`
+- `BB_WORK_ITEM_KEY`, as in `KAN-1`
+- `BB_ADMIN_PAGE_URL`: the setup page's full address from Jira settings -> Apps
+- `BB_STORAGE_STATE`: a signed-in browser state saved by hand, as in `e2e/.auth/state.json` (git-ignored)
+- `BB_PROOF_DIR`: where screenshots, failure traces and `results.json` go, as in `.claude/proof/PR-0` (git-ignored)
+
+Unit and property tests sit next to the code as `*.test.ts` and run with Vitest; the domain core's rules get fast-check property tests.

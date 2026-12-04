@@ -1,0 +1,153 @@
+---
+name: verify-breakout-bubble
+description: Verify a Breakout Bubble feature live on the development site by driving the deployed app with Playwright and saving the proof. Use when a PR is ready for its live verification, when asked whether a feature works on the site, or before marking a feature-map row done.
+---
+
+# Verify Breakout Bubble
+
+Every feature is proven on the development site by driving the real app, as `docs/feature-map.md` lists. Each feature has one section below, split by track; a PR edits only its own track's section of its own feature.
+
+## Before a run
+
+1. Deploy the branch under test to the development environment and install it on the development site (`forge deploy`, then `forge install --upgrade` when scopes or egress changed).
+2. Save a signed-in browser state once, signing in by hand in the window it opens, for example `npx playwright codegen --channel chrome --save-storage=e2e/.auth/state.json https://breakoutbubble.atlassian.net`. The file stays local: `e2e/.auth/` is git-ignored and the pre-commit hook refuses ignored paths.
+3. Set the environment, with values like these:
+   - `BB_SITE_URL`: the site, as in `https://breakoutbubble.atlassian.net`
+   - `BB_WORK_ITEM_KEY`: a work item to open, as in `KAN-1`
+   - `BB_ADMIN_PAGE_URL`: the Breakout Bubble setup page's full address, copied from Jira settings -> Apps
+   - `BB_STORAGE_STATE`: the saved sign-in state, as in `e2e/.auth/state.json`
+   - `BB_PROOF_DIR`: where the proof goes, as in `.claude/proof/PR-0`
+
+## Run
+
+Run the feature's proof command from `docs/feature-map.md`. Playwright writes screenshots, traces of failures and `results.json` into `BB_PROOF_DIR`. A run passes only when every test passes; report the command, the pass count and the proof folder.
+
+## Features
+
+### foundation
+
+#### Track A
+
+Run `npx playwright test e2e/smoke.spec.ts`. It opens `BB_WORK_ITEM_KEY`, opens the Breakout Bubble issue panel if it is closed, checks the scripted `briefing` and `escalated` breakouts from `FakeEngine`, then opens `BB_ADMIN_PAGE_URL` and checks the setup page and its **Set up demo** button. Both tests fail on any console or bridge error from Forge. Then confirm with `forge sql` that the `sql` module is provisioned for the installation.
+
+### site-setup
+
+#### Track B
+
+Not built yet: PR-4 fills this section.
+
+### collab-panel
+
+#### Track B
+
+Not built yet: PR-6 fills this section.
+
+### personal-lens
+
+#### Track A
+
+Not built yet: PR-3 fills this section, and PR-8 adds the live spec.
+
+### brief
+
+#### Track A
+
+Not built yet: PR-2 fills this section, and PR-8 adds the live spec.
+
+### model-adapter
+
+#### Track A
+
+Not built yet: PR-1 fills this section, and PR-5 and PR-23 extend it.
+
+### sealed-round
+
+#### Track A
+
+Not built yet: PR-5 fills this section, and PR-8 adds the live spec.
+
+### cross-review
+
+#### Track A
+
+Not built yet: PR-7 fills this section, and PR-8 adds the live spec.
+
+### ask-agent
+
+#### Track A
+
+Not built yet: PR-10 fills this section.
+
+#### Track B
+
+Not built yet: PR-15 fills this section.
+
+### owner-decision
+
+#### Track A
+
+Not built yet: PR-8 fills this section.
+
+#### Track B
+
+Not built yet: PR-9 fills this section.
+
+### review-reopen
+
+#### Track A
+
+Not built yet: PR-13 fills this section.
+
+#### Track B
+
+Not built yet: PR-17 fills this section.
+
+### collab-log
+
+#### Track A
+
+Not built yet: PR-12 fills this section.
+
+#### Track B
+
+Not built yet: PR-16 fills this section.
+
+### echo-check
+
+#### Track A
+
+Not built yet: PR-11 fills this section.
+
+### baseline
+
+#### Track B
+
+Not built yet: PR-18 fills this section.
+
+### rovo-front-door
+
+#### Track B
+
+Not built yet: PR-14 fills this section.
+
+### teamwork-graph-lens
+
+#### Track A
+
+Not built yet: PR-19 fills this section (stretch).
+
+### assignable-agent
+
+#### Track A
+
+Not built yet: PR-22 fills this section (stretch, blocked on an outside host).
+
+### mcp-seat
+
+#### Track A
+
+Not built yet: PR-20 fills this section (stretch).
+
+#### Track B
+
+Not built yet: PR-21 fills this section (stretch).
