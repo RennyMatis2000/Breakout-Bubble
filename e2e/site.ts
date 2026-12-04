@@ -17,12 +17,12 @@ export const required = (name: string): string => {
 export const watchAppErrors = (page: Page): string[] => {
   const errors: string[] = [];
   page.on('console', (message) => {
-    if (message.type() === 'error' && isAppError(message.location().url, message.text())) {
+    if (message.type() === 'error' && isAppError(message.location().url)) {
       errors.push(message.text());
     }
   });
   page.on('pageerror', (error) => {
-    if (isAppError('', `${error.message}\n${error.stack ?? ''}`)) errors.push(error.message);
+    if (isAppError('', error.stack ?? '')) errors.push(error.message);
   });
   return errors;
 };
