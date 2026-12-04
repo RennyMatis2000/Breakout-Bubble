@@ -36,8 +36,9 @@ export interface CrashPlan {
 }
 
 /**
- * Wraps the in-memory store and counts every statement, reads included, so a test can crash
- * between any two statements and check that a redelivery converges. A crash fires once.
+ * Wraps the in-memory store and numbers every statement as it starts, reads included, so a test can
+ * crash between any two statements and check that a redelivery converges. A crash fires once, at
+ * the statement with its number, even when statements overlap.
  */
 export class FaultyStore implements CollabStore {
   readonly inner: InMemoryStore;
@@ -68,17 +69,17 @@ export class FaultyStore implements CollabStore {
 
   private async run<R>(statement: () => Promise<R>): Promise<R> {
     this.count += 1;
-    const plan = this.plan;
-    if (plan !== null && plan.statement === this.count && plan.when === 'before') {
-      this.plan = null;
-      throw new InjectedCrash(this.count);
-    }
+    const number = this.count;
+    if (this.takeCrash(number, 'before')) throw new InjectedCrash(number);
     const result = await statement();
-    if (plan !== null && plan.statement === this.count && plan.when === 'after') {
-      this.plan = null;
-      throw new InjectedCrash(this.count);
-    }
+    if (this.takeCrash(number, 'after')) throw new InjectedCrash(number);
     return result;
+  }
+
+  private takeCrash(statement: number, when: CrashPlan['when']): boolean {
+    if (this.plan?.statement !== statement || this.plan.when !== when) return false;
+    this.plan = null;
+    return true;
   }
 
   load(collabId: CollabId): Promise<CollabState | null> {

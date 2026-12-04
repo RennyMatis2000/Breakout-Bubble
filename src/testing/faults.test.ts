@@ -187,6 +187,19 @@ describe('FaultyStore', () => {
     expect(store.inner.rows('collab')[0]).toMatchObject({ phase: 'reviewing', version: 3 });
     expect(store.statements).toBe(3);
   });
+
+  it.each([
+    [1, ['rejected', 'fulfilled']],
+    [2, ['fulfilled', 'rejected']],
+  ] as const)(
+    'crashes after statement %i of two overlapping loads, and after that one only',
+    async (statement, outcomes) => {
+      const store = new FaultyStore(new InMemoryStore());
+      store.crashAt({ statement, when: 'after' });
+      const settled = await Promise.allSettled([store.load('c1'), store.load('c1')]);
+      expect(settled.map((result) => result.status)).toEqual(outcomes);
+    },
+  );
 });
 
 describe('InlineQueue', () => {
