@@ -13,7 +13,7 @@ Breakout Bubble is one Atlassian Forge app for Jira, with Confluence optional, p
 ## Setup and commands
 
 - `npm ci` installs from the lockfile and points git at `.githooks/` (the `prepare` script).
-- `npm run ci` runs every check below in order and stops at the first failure: `typecheck`, `lint`, `format:check`, `depcruise`, `check:comments`, `check:docs`, `check:manifest`, `test`, `secrets`, `audit:actions`. CI runs the same command. It never runs `e2e/`.
+- `npm run ci` runs every check below in order and stops at the first failure: `typecheck`, `lint`, `format:check`, `depcruise`, `check:comments`, `check:docs`, `check:manifest`, `check:supply-chain`, `test`, `secrets`, `audit:actions`. CI runs the same command. It never runs `e2e/`.
 - `npm run format` formats everything Prettier covers.
 - `npm run e2e` runs the Playwright specs against the deployed app (see Verification).
 - `npm run test` runs Vitest over the files `vitest.config.mts` includes: `src/**/*.test.{ts,tsx}`, `baseline/**/*.test.ts`, `e2e/**/*.test.ts` and `scripts/**/*.test.ts`; Playwright runs only `e2e/**/*.spec.ts`. The config is `.mts` because `package.json` sets no `type`, so a `.ts` config would load as CommonJS.
@@ -52,7 +52,7 @@ Each rule in `docs/decisions/guardrails.md` has a check in `npm run ci`:
 - Docs: `scripts/check-docs.ts` (below).
 - $0 billing: `scripts/check-manifest.ts` fails on an `llm` or container module, a remote, egress outside `api.cloudflare.com` and `api.groq.com`, or any `allowImpersonation`. It also fails when `permissions.scopes` cannot authorise a REST call the records give the app (`scopesForCalls`, read from Atlassian's spec with the Forge MCP tool `get-api-required-scopes`). The app is on granular Confluence scopes, so labelling an agent card (`POST /wiki/rest/api/content/{id}/label`, since the v2 create-page body takes no labels) needs `read:label:confluence` and `write:label:confluence`. Add a row there when a PR adds a REST call, and run `forge lint --non-interactive` after any scope change: a scope change makes the next deploy a major version.
 - Secrets: gitleaks in `npm run ci` and in `.githooks/pre-commit`, which also refuses to commit a git-ignored path. gitleaks never scans the paths `.gitleaks.toml` allowlists (`.env`, `e2e/.auth/`, `.claude/proof/` and the rest), so `scripts/check-secret-paths.ts` reads that list and fails `npm run secrets` and the hook when any of those paths is tracked or staged; an untracked local `.env` passes. Write each allowlisted path as a `'''…'''` literal the script can read. Model API keys live in Forge encrypted variables (`forge variables set --encrypt`); developer keys for the baseline live in a local `.env`, which git ignores.
-- CI supply chain: zizmor over `.github/`, actions pinned to full commit SHAs, `contents: read`, installs from the lockfile, stale runs cancelled, and a Dependabot cooldown of 7 days (zizmor flags anything shorter).
+- CI supply chain: zizmor over `.github/` (actions pinned to full commit SHAs, `contents: read` and its other audits), and `scripts/check-supply-chain.ts` for what zizmor accepts: a workflow step that runs an npm install command other than `npm ci` (`npm install` and its aliases, `npm update`) or turns the lockfile off (`--package-lock=false`, `--no-package-lock`), a workflow triggered by `pull_request` or `pull_request_target` without a top-level `concurrency` whose `cancel-in-progress` is `true`, and a Dependabot update whose `cooldown.default-days` is missing or, like any `semver-*-days`, outside 3 to 7 days.
 
 ## Comments
 
