@@ -1,6 +1,7 @@
 import type {
   AccountId,
   AgentView,
+  AnswerView,
   AskView,
   BreakoutSummary,
   BriefItemView,
@@ -9,6 +10,7 @@ import type {
   CollabId,
   CommandError,
   CommandResult,
+  CrossingView,
   DecisionView,
   EvidenceKind,
   GapView,
@@ -119,11 +121,20 @@ const privateObject: ObjectRefView = { kind: 'private' };
 const privateTo = (owner: SeatId, acting: SeatId | null): ObjectRefView =>
   acting === owner ? retro : privateObject;
 
-const heldBy = (owner: SeatId, acting: SeatId | null): HoldView => ({
-  status: 'held',
-  canShare: acting === owner,
-  canDecline: acting === owner,
+const holdOn = (owner: SeatId, acting: SeatId | null, open: boolean): HoldView => ({
+  status: open ? 'held' : 'expired',
+  canShare: open && acting === owner,
+  canDecline: open && acting === owner,
 });
+
+const ownerOnly = <T extends object>(
+  owner: SeatId,
+  acting: SeatId | null,
+  content: T,
+): CrossingView<T> =>
+  acting === owner ? { visibility: 'visible', ...content } : { visibility: 'withheld' };
+
+const sharedStance = 'Ship settings sync this release behind a flag';
 
 const seen = (object: ObjectRefView): SeenObjectView => ({
   kind: object.kind === 'object' ? object.objectKind : 'page',
@@ -335,166 +346,210 @@ export class FakeEngine implements EngineApi {
 
   private revealed(key: ScriptedKey, workItemKey: string, actor: Actor): RevealedBase {
     const acting = actingSeat(key, actor);
+    const id = scriptedCollabs[key];
     const route = key === 'replay' ? 'replay' : 'cloudflare';
-    const ownerSees = acting === 'A';
+    const echoed = key === 'replay';
+    const bReviewed = key !== 'reviewing';
+    const hold = holdOn('A', acting, key !== 'closed');
+    const done = (seat: SeatId, kind: 'position' | 'review' | 'answer', suffix: string) =>
+      turn(acting, { turnId: `${id}:${kind}:${suffix}`, seat, kind, status: 'done', route });
+    const workItem = workItemRef(workItemKey);
+
+    const positions: Record<SeatId, PositionView> = echoed
+      ? {
+          A: {
+            seat: 'A',
+            stance: sharedStance,
+            sealedAt: at(4),
+            claims: [
+              sharedClaim('A:0', 'The requirements ask for sync in this release.', [prd]),
+              sharedClaim('A:1', 'The conflict notes already settle on last write wins.', [
+                conflictNotes,
+              ]),
+            ],
+          },
+          B: {
+            seat: 'B',
+            stance: sharedStance,
+            sealedAt: at(5),
+            claims: [
+              sharedClaim('B:0', 'A last-write-wins rule covers two devices editing at once.', [
+                conflictNotes,
+              ]),
+              sharedClaim('B:1', 'The requirements put sync in this release.', [prd]),
+            ],
+          },
+        }
+      : {
+          A: {
+            seat: 'A',
+            stance: sharedStance,
+            sealedAt: at(4),
+            claims: [
+              sharedClaim('A:0', 'The requirements ask for sync in this release.', [prd]),
+              {
+                id: 'A:1',
+                hold,
+                ...ownerOnly('A', acting, {
+                  text: 'Two sync incidents last quarter came from silent overwrites.',
+                  citations: [retro],
+                }),
+              },
+            ],
+          },
+          B: {
+            seat: 'B',
+            stance: 'Hold sync until a conflict policy exists',
+            sealedAt: at(5),
+            claims: [
+              sharedClaim(
+                'B:0',
+                'Two devices editing at once overwrite each other without a policy.',
+                [conflictNotes],
+              ),
+              sharedClaim('B:1', 'The settings endpoint has no load test yet.', [workItem]),
+            ],
+          },
+        };
+
+    const gapA: GapView = {
+      id: `${id}:gap:A:0`,
+      raisedBy: 'A',
+      status: 'open',
+      dismissedReason: null,
+      canDismiss: false,
+      hold,
+      answers: [],
+      ...ownerOnly('A', acting, {
+        targetClaimId: 'B:1',
+        text: 'The load test plan ignores the peak sync traffic the retro measured.',
+        citations: [retro],
+        severity: 'medium' as const,
+        needsJudgement: false,
+      }),
+    };
+    const askA: AskView = {
+      id: `${id}:ask:A:0`,
+      fromSeat: 'A',
+      toSeat: 'B',
+      gapId: gapA.id,
+      status: 'withheld',
+      question: ownerOnly('A', acting, {
+        text: 'Was the endpoint load-tested at the peak the retro saw?',
+      }),
+    };
+    const askB = (index: number, text: string): AskView => ({
+      id: `${id}:ask:B:${index}`,
+      fromSeat: 'B',
+      toSeat: 'A',
+      gapId: `${id}:gap:B:0`,
+      status: 'answered',
+      question: { visibility: 'visible', text },
+    });
+    const gapB = (
+      fields: Pick<GapView & { visibility: 'visible' }, 'targetClaimId' | 'text' | 'citations'>,
+      answers: readonly AnswerView[],
+    ): GapView => ({
+      id: `${id}:gap:B:0`,
+      raisedBy: 'B',
+      status: 'open',
+      dismissedReason: null,
+      canDismiss: key === 'escalated' && acting === 'B',
+      hold: null,
+      answers,
+      visibility: 'visible',
+      severity: 'high',
+      needsJudgement: true,
+      ...fields,
+    });
+
+    const fromB: { gaps: GapView[]; asks: AskView[]; answerTurns: TurnView[] } = !bReviewed
+      ? { gaps: [], asks: [], answerTurns: [] }
+      : echoed
+        ? {
+            gaps: [
+              gapB(
+                {
+                  targetClaimId: 'A:0',
+                  text: 'Shipping this release skips the load test the work item still lists.',
+                  citations: [workItem],
+                },
+                [
+                  {
+                    askId: `${id}:ask:B:0`,
+                    hold: null,
+                    visibility: 'visible',
+                    text: 'The work item plans the load test before the flag is turned on.',
+                    citations: [workItem],
+                  },
+                ],
+              ),
+            ],
+            asks: [askB(0, 'Is the load test planned before the flag is turned on?')],
+            answerTurns: [done('A', 'answer', 'A:0')],
+          }
+        : {
+            gaps: [
+              gapB(
+                {
+                  targetClaimId: 'A:0',
+                  text: 'The plan says nothing about two devices editing the same setting.',
+                  citations: [conflictNotes],
+                },
+                [
+                  {
+                    askId: `${id}:ask:B:0`,
+                    hold: null,
+                    visibility: 'visible',
+                    text: 'A last-write-wins rule is in the notes, but nobody signed it off.',
+                    citations: [conflictNotes],
+                  },
+                  {
+                    askId: `${id}:ask:B:1`,
+                    hold,
+                    ...ownerOnly('A', acting, {
+                      text: 'Both incidents were two devices overwriting one setting.',
+                      citations: [retro],
+                    }),
+                  },
+                ],
+              ),
+            ],
+            asks: [
+              askB(0, 'Which conflict rule does the product plan assume?'),
+              askB(1, 'Did either sync incident come from two devices editing one setting?'),
+            ],
+            answerTurns: [done('A', 'answer', 'A:0'), done('A', 'answer', 'A:1')],
+          };
+
     const turns: TurnView[] = [
-      turn(acting, {
-        turnId: `${scriptedCollabs[key]}:position:A`,
-        seat: 'A',
-        kind: 'position',
-        status: 'done',
-        route,
-      }),
-      turn(acting, {
-        turnId: `${scriptedCollabs[key]}:position:B`,
-        seat: 'B',
-        kind: 'position',
-        status: 'done',
-        route,
-      }),
-      turn(acting, {
-        turnId: `${scriptedCollabs[key]}:review:A`,
-        seat: 'A',
-        kind: 'review',
-        status: 'done',
-        route,
-      }),
-      key === 'reviewing'
-        ? turn(acting, {
-            turnId: `${scriptedCollabs[key]}:review:B`,
+      done('A', 'position', 'A'),
+      done('B', 'position', 'B'),
+      done('A', 'review', 'A'),
+      bReviewed
+        ? done('B', 'review', 'B')
+        : turn(acting, {
+            turnId: `${id}:review:B`,
             seat: 'B',
             kind: 'review',
             status: 'failed',
             attempts: 2,
             errorCode: 'invalid-output',
             retry: { allowed: acting !== null, availableAt: null },
-          })
-        : turn(acting, {
-            turnId: `${scriptedCollabs[key]}:review:B`,
-            seat: 'B',
-            kind: 'review',
-            status: 'done',
-            route,
           }),
-      turn(acting, {
-        turnId: `${scriptedCollabs[key]}:answer:A:0`,
-        seat: 'A',
-        kind: 'answer',
-        status: 'done',
-        route,
-      }),
-    ];
-    const positions: Record<SeatId, PositionView> = {
-      A: {
-        seat: 'A',
-        stance: 'Ship settings sync this release behind a flag',
-        sealedAt: at(4),
-        claims: [
-          sharedClaim('A:0', 'The requirements ask for sync in this release.', [prd]),
-          ownerSees
-            ? {
-                id: 'A:1',
-                hold: heldBy('A', acting),
-                visibility: 'visible',
-                text: 'Two sync incidents last quarter came from silent overwrites.',
-                citations: [retro],
-              }
-            : { id: 'A:1', hold: heldBy('A', acting), visibility: 'withheld' },
-        ],
-      },
-      B: {
-        seat: 'B',
-        stance: 'Hold sync until a conflict policy exists',
-        sealedAt: at(5),
-        claims: [
-          sharedClaim('B:0', 'Two devices editing at once overwrite each other without a policy.', [
-            conflictNotes,
-          ]),
-          sharedClaim('B:1', 'The settings endpoint has no load test yet.', [
-            workItemRef(workItemKey),
-          ]),
-        ],
-      },
-    };
-    const gaps: GapView[] = [
-      {
-        id: `${scriptedCollabs[key]}:gap:B:0`,
-        raisedBy: 'B',
-        status: 'open',
-        dismissedReason: null,
-        canDismiss: key === 'escalated' && acting === 'B',
-        hold: null,
-        answers: [
-          {
-            askId: `${scriptedCollabs[key]}:ask:B:0`,
-            hold: null,
-            visibility: 'visible',
-            text: 'A last-write-wins rule is in the notes, but nobody signed it off.',
-            citations: [conflictNotes],
-          },
-        ],
-        visibility: 'visible',
-        targetClaimId: 'A:0',
-        text: 'The plan says nothing about two devices editing the same setting.',
-        citations: [conflictNotes],
-        severity: 'high',
-        needsJudgement: true,
-      },
-      {
-        id: `${scriptedCollabs[key]}:gap:A:0`,
-        raisedBy: 'A',
-        status: 'open',
-        dismissedReason: null,
-        canDismiss: false,
-        hold: heldBy('A', acting),
-        answers: [],
-        ...(ownerSees
-          ? {
-              visibility: 'visible',
-              targetClaimId: 'B:1',
-              text: 'The load test plan ignores the peak sync traffic the retro measured.',
-              citations: [retro],
-              severity: 'medium',
-              needsJudgement: false,
-            }
-          : { visibility: 'withheld' }),
-      },
-    ];
-    const asks: AskView[] = [
-      {
-        id: `${scriptedCollabs[key]}:ask:B:0`,
-        fromSeat: 'B',
-        toSeat: 'A',
-        gapId: `${scriptedCollabs[key]}:gap:B:0`,
-        status: 'answered',
-        question: {
-          visibility: 'visible',
-          text: 'Which conflict rule does the product plan assume?',
-        },
-      },
-      {
-        id: `${scriptedCollabs[key]}:ask:A:0`,
-        fromSeat: 'A',
-        toSeat: 'B',
-        gapId: null,
-        status: 'withheld',
-        question: ownerSees
-          ? {
-              visibility: 'visible',
-              text: 'Was the endpoint load-tested at the peak the retro saw?',
-            }
-          : { visibility: 'withheld' },
-      },
+      ...fromB.answerTurns,
     ];
     return {
       ...this.collabBase(key, workItemKey, actor, turns),
-      workItem: workItemRef(workItemKey),
+      workItem,
       brief: this.brief('approved', acting),
       revealedAt: at(6),
-      echo: { detected: key === 'replay', mode: key === 'replay' ? 'devils-advocate' : 'normal' },
+      echo: echoed
+        ? { detected: true, mode: 'devils-advocate' }
+        : { detected: false, mode: 'normal' },
       positions,
-      gaps,
-      asks,
+      gaps: [...fromB.gaps, gapA],
+      asks: [...fromB.asks, askA],
     };
   }
 

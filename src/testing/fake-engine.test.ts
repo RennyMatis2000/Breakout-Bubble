@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { Phase, SeatId } from '../domain';
+import type { Phase, RevealedBase, SeatId } from '../domain';
 import type { EngineApi } from '../engine';
 import { FakeEngine, scriptedAccounts, scriptedCollabs } from './fake-engine';
 
@@ -214,5 +214,104 @@ describe('FakeEngine permissions, as seat A (the initiator) and as seat B', () =
     expect(b.gap).toMatchObject({ visibility: 'withheld', hold: other });
     expect(b.gap).not.toHaveProperty('text');
     expect(b.ask).toEqual({ visibility: 'withheld' });
+  });
+});
+
+describe('FakeEngine revealed scripts', () => {
+  const revealedKeys = ['reviewing', 'escalated', 'recording', 'closed', 'replay'] as const;
+  const revealedAs = async (key: (typeof revealedKeys)[number], actAs: SeatId) => {
+    const view = await new FakeEngine().panel({
+      workItemKey: 'KAN-1',
+      collabId: scriptedCollabs[key],
+      actor: { accountId: 'account-1', actAs },
+    });
+    if (!('gaps' in view)) throw new Error(`expected a revealed view, got ${view.phase}`);
+    return view;
+  };
+  const holdsOf = (view: RevealedBase) =>
+    [
+      ...view.positions.A.claims,
+      ...view.positions.B.claims,
+      ...view.gaps,
+      ...view.gaps.flatMap((gap) => gap.answers),
+    ].flatMap((item) => (item.hold === null ? [] : [{ item, hold: item.hold }]));
+
+  it('expires every hold still held at close, withheld from the other seat, with no share or decline', async () => {
+    const expired = { status: 'expired', canShare: false, canDecline: false };
+    const owner = holdsOf(await revealedAs('closed', 'A'));
+    expect(owner.length).toBeGreaterThan(0);
+    for (const { item, hold } of owner) {
+      expect(hold).toEqual(expired);
+      expect(item.visibility).toBe('visible');
+    }
+    for (const { item, hold } of holdsOf(await revealedAs('closed', 'B'))) {
+      expect(hold).toEqual(expired);
+      expect(item).not.toHaveProperty('text');
+    }
+    const share = await new FakeEngine().share({
+      collabId: scriptedCollabs.closed,
+      actor: { accountId: 'account-1', actAs: 'A' },
+      itemKind: 'claim',
+      itemId: 'A:1',
+    });
+    expect(share).toMatchObject({ ok: false, error: { code: 'not-allowed' } });
+  });
+
+  it.each(revealedKeys)(
+    'flags echo on the %s script exactly when both stances match and their citations overlap by half',
+    async (key) => {
+      const view = await revealedAs(key, 'A');
+      const cited = (seat: SeatId) =>
+        new Set(
+          view.positions[seat].claims
+            .flatMap((claim) => (claim.visibility === 'visible' ? claim.citations : []))
+            .flatMap((object) => (object.kind === 'object' ? [object.objectId] : [])),
+        );
+      const [a, b] = [cited('A'), cited('B')];
+      const jaccard = [...a].filter((id) => b.has(id)).length / new Set([...a, ...b]).size;
+      const echo = view.positions.A.stance === view.positions.B.stance && jaccard >= 0.5;
+      expect(view.echo).toEqual({ detected: echo, mode: echo ? 'devils-advocate' : 'normal' });
+      expect(echo).toBe(key === 'replay');
+    },
+  );
+
+  it.each(revealedKeys)(
+    'derives gaps and asks on the %s script only from a review that is done',
+    async (key) => {
+      const view = await revealedAs(key, 'A');
+      for (const seat of ['A', 'B'] as const) {
+        const review = view.turns.find((turn) => turn.seat === seat && turn.kind === 'review');
+        if (review?.status === 'done') continue;
+        expect(view.gaps.filter((gap) => gap.raisedBy === seat)).toEqual([]);
+        expect(view.asks.filter((ask) => ask.fromSeat === seat)).toEqual([]);
+      }
+    },
+  );
+
+  it('scripts a held answer that its owner may share or decline and the other seat sees withheld', async () => {
+    const heldAnswer = async (actAs: SeatId) =>
+      (await revealedAs('escalated', actAs)).gaps
+        .flatMap((gap) => gap.answers)
+        .find((answer) => answer.hold !== null);
+    const owner = await heldAnswer('A');
+    expect(owner).toMatchObject({
+      visibility: 'visible',
+      hold: { status: 'held', canShare: true, canDecline: true },
+    });
+    const other = await heldAnswer('B');
+    expect(other).toMatchObject({
+      visibility: 'withheld',
+      hold: { status: 'held', canShare: false, canDecline: false },
+    });
+    expect(other).not.toHaveProperty('text');
+    const shareAs = (actAs: SeatId) =>
+      new FakeEngine().share({
+        collabId: scriptedCollabs.escalated,
+        actor: { accountId: 'account-1', actAs },
+        itemKind: 'answer',
+        itemId: owner?.askId ?? '',
+      });
+    expect(await shareAs('A')).toMatchObject({ ok: true, phase: 'escalated' });
+    expect(await shareAs('B')).toMatchObject({ ok: false, error: { code: 'not-allowed' } });
   });
 });
