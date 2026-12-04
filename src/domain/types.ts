@@ -113,6 +113,8 @@ export interface EvidenceObject {
   readonly title: string;
   readonly excerpt: string;
   readonly sourceUrl: string;
+  /** The lens object's `linkedToWorkItem`, kept so the brief ranks linked objects first and `panel()` fills `BriefItemView.linkedToWorkItem` from stored state alone. */
+  readonly linkedToWorkItem: boolean;
   readonly readers: Readers;
   readonly fetchedAt: IsoTime;
 }
