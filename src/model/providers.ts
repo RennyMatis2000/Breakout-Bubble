@@ -1,4 +1,5 @@
 import type { LiveRoute, ModelCall } from '../domain';
+import { promptBudget } from '../domain';
 
 /** The response fields the routes read; Forge's egress fetch and Node's fetch both return one. */
 export interface HttpResponse {
@@ -63,14 +64,20 @@ export const retryDelays = {
   missingSecret: 3_600,
 } as const;
 
-/** What one live route returned for one request. */
+/** What one live route returned for one request; `classifyReply` gives every reply exactly one kind. */
 export type RouteResult =
   | {
+      /** The model answered, with a completion or with a tool call the provider refused as malformed; either uses up an attempt. */
       readonly kind: 'answered';
       readonly route: LiveRoute;
+      /** The arguments of the requested tool's call, unparsed; null when the reply holds no such call or the provider refused the model's call. */
       readonly output: unknown;
       readonly tokensIn: number;
       readonly tokensOut: number;
+      /** True when the provider reported no usage for a count, which is then estimated from the bodies sent and received at `promptBudget.charsPerToken`. */
+      readonly usageEstimated: boolean;
+      /** The code of a refused tool call, as in `http-400:tool_use_failed`; null for a completion. */
+      readonly code: string | null;
       readonly latencyMs: number;
     }
   | { readonly kind: 'quota-spent'; readonly route: LiveRoute; readonly latencyMs: number }
@@ -83,10 +90,62 @@ export type RouteResult =
   | {
       readonly kind: 'provider-error';
       readonly route: LiveRoute;
+      /** Built from the HTTP status and the provider codes in `knownCodes` only, never from provider text, as in `http-503` or `http-429:3040`. */
       readonly code: string;
       readonly retryAfterSeconds: number;
-      readonly latencyMs: number | null;
+      readonly latencyMs: number;
+    }
+  | {
+      /** A route whose key or account is not set: nothing was sent, and a call skips it. */
+      readonly kind: 'absent';
+      readonly route: LiveRoute;
+      /** The environment variables it lacks. */
+      readonly missing: readonly string[];
     };
+
+/** What arrived from a provider for one request: its status and headers, and its body unless reading it failed. */
+export interface ProviderReply {
+  readonly status: number;
+  readonly headers: { get(name: string): string | null };
+  readonly body: string | null;
+}
+
+/** The request a reply answers: the body sent, the tool its call must use (null for a ping), and when it was sent and answered, in epoch milliseconds. */
+export interface SentRequest {
+  readonly body: string;
+  readonly toolName: string | null;
+  readonly sentAt: number;
+  readonly receivedAt: number;
+}
+
+/**
+ * The provider error codes an error code may carry: every code on Workers AI's errors page
+ * (https://developers.cloudflare.com/workers-ai/platform/errors/), and Groq's code for a refused
+ * tool call. Any other provider code is dropped, so no provider text reaches a code.
+ */
+export const knownCodes: { readonly [R in LiveRoute]: ReadonlySet<string> } = {
+  cloudflare: new Set([
+    '3003',
+    '3006',
+    '3007',
+    '3008',
+    '3023',
+    '3036',
+    '3039',
+    '3040',
+    '3041',
+    '3042',
+    '5004',
+    '5005',
+    '5007',
+    '5016',
+    '5018',
+    '5019',
+    '5028',
+    '5035',
+  ]),
+  groq: new Set(['tool_use_failed']),
+};
 
 type Fields = Readonly<Record<string, unknown>>;
 
@@ -117,9 +176,9 @@ const durationText = /^(\d+(\.\d+)?(ms|us|µs|ns|h|m|s))+$/;
 const durationPart = /(\d+(?:\.\d+)?)(ms|us|µs|ns|h|m|s)/g;
 
 /**
- * Reads a reset time as Groq's headers write it, such as `7.66s`, `2m59.56s` or `450ms`
- * (https://console.groq.com/docs/rate-limits), or a plain number of seconds as `retry-after` does;
- * null when it is neither.
+ * Reads a reset time as Groq's `x-ratelimit-reset-tokens` and `x-ratelimit-reset-requests` write it,
+ * a Go duration such as `7.66s`, `2m59.56s` or `450ms` (https://console.groq.com/docs/rate-limits),
+ * or a plain number of seconds; null when it is neither.
  */
 export const parseResetSeconds = (value: string | null): number | null => {
   const text = value?.trim() ?? '';
@@ -133,6 +192,20 @@ export const parseResetSeconds = (value: string | null): number | null => {
   );
 };
 
+const httpDate = /^[A-Z][a-z]{2}, \d{2} [A-Z][a-z]{2} \d{4} \d{2}:\d{2}:\d{2} GMT$/;
+
+/**
+ * Reads a `retry-after` header as seconds from `now`, in epoch milliseconds: a number of seconds or
+ * an HTTP-date (https://www.rfc-editor.org/rfc/rfc9110#field.retry-after), a date already past
+ * being 0; null when it is neither.
+ */
+export const parseRetryAfter = (value: string | null, now: number): number | null => {
+  const text = value?.trim() ?? '';
+  if (/^\d+(\.\d+)?$/.test(text)) return Number(text);
+  const at = httpDate.test(text) ? Date.parse(text) : Number.NaN;
+  return Number.isNaN(at) ? null : Math.max(0, (at - now) / 1_000);
+};
+
 const wholeSeconds = (seconds: number): number => Math.max(1, Math.ceil(seconds));
 
 const errorOf = (body: unknown): Fields | null => {
@@ -140,42 +213,44 @@ const errorOf = (body: unknown): Fields | null => {
   return fieldsOf(firstOf(fields?.['errors'])) ?? fieldsOf(fields?.['error']);
 };
 
-const errorCodeOf = (body: unknown): string | null => {
-  const code = errorOf(body)?.['code'];
+const knownCodeOf = (route: LiveRoute, error: Fields | null): string | null => {
+  const code = error?.['code'];
   const text = typeof code === 'number' || typeof code === 'string' ? String(code) : '';
-  return /^[\w.-]{1,40}$/.test(text) ? text : null;
+  return knownCodes[route].has(text) ? text : null;
 };
 
-const errorMessageOf = (body: unknown): string => {
-  const message = errorOf(body)?.['message'];
+const errorCode = (status: number, known: string | null): string =>
+  `http-${String(status)}${known === null ? '' : `:${known}`}`;
+
+const messageOf = (error: Fields | null): string => {
+  const message = error?.['message'];
   return typeof message === 'string' ? message : '';
 };
 
 // GOTCHA(Workers AI): a spent daily free allocation is HTTP 429 with error code 3036, "You have
 // used up your daily free allocation of 10,000 neurons", while 429 with 3040 is only busy capacity
 // (https://developers.cloudflare.com/workers-ai/platform/errors/).
-const cloudflareQuotaSpent = (body: unknown): boolean =>
-  errorCodeOf(body) === '3036' || /daily free allocation/i.test(errorMessageOf(body));
+const cloudflareDaySpent = (error: Fields | null): boolean =>
+  knownCodeOf('cloudflare', error) === '3036' || /daily free allocation/i.test(messageOf(error));
 
-// GOTCHA(Groq): every limit answers 429 and the body's shape for a daily one is undocumented, but
-// x-ratelimit-remaining-requests always counts requests per day and only a daily limit asks for a
-// wait past a minute (https://console.groq.com/docs/rate-limits); the message names "per day" too.
-const groqQuotaSpent = (response: HttpResponse, body: unknown): boolean =>
-  response.headers.get('x-ratelimit-remaining-requests')?.trim() === '0' ||
-  (parseResetSeconds(response.headers.get('retry-after')) ?? 0) > 60 ||
-  /per day/i.test(errorMessageOf(body));
+// GOTCHA(Groq): every limit answers 429. x-ratelimit-remaining-requests always counts requests per
+// day and x-ratelimit-reset-tokens always times tokens per minute
+// (https://console.groq.com/docs/rate-limits), and the message names the limit it hit, as "tokens
+// per minute (TPM)" or "tokens per day (TPD)": only a per-day limit spends the day's quota.
+const groqDaySpent = (reply: ProviderReply, error: Fields | null): boolean =>
+  reply.headers.get('x-ratelimit-remaining-requests')?.trim() === '0' ||
+  /\bper day\b|\b(TPD|RPD)\b/i.test(messageOf(error));
 
-const groqRetrySeconds = (response: HttpResponse): number => {
-  const waits = [
-    parseResetSeconds(response.headers.get('retry-after')),
-    parseResetSeconds(response.headers.get('x-ratelimit-reset-tokens')),
-  ].filter((wait): wait is number => wait !== null);
-  return waits.length === 0 ? retryDelays.rateLimited : wholeSeconds(Math.max(...waits));
-};
+// GOTCHA(Groq): Groq checks the tool call the model generates and refuses a malformed one, or none
+// under tool_choice "required", with HTTP 400 and the attempt in failed_generation
+// (https://console.groq.com/docs/tool-use/local-tool-calling), sent with code tool_use_failed.
+const refusedToolCall = (reply: ProviderReply, error: Fields | null): boolean =>
+  reply.status === 400 &&
+  error !== null &&
+  (error['code'] === 'tool_use_failed' || Object.hasOwn(error, 'failed_generation'));
 
-const toolArguments = (completion: Fields, toolName: string): unknown => {
-  const message = fieldsOf(fieldsOf(firstOf(completion['choices']))?.['message']);
-  const calls: unknown = message?.['tool_calls'];
+const toolArguments = (message: Fields, toolName: string): unknown => {
+  const calls: unknown = message['tool_calls'];
   const call = (Array.isArray(calls) ? (calls as readonly unknown[]) : [])
     .map((item) => fieldsOf(fieldsOf(item)?.['function']))
     .find((fn) => fn?.['name'] === toolName);
@@ -185,25 +260,105 @@ const toolArguments = (completion: Fields, toolName: string): unknown => {
   return parsed === undefined ? args : parsed;
 };
 
-const tokenCount = (usage: Fields | null, key: string): number => {
+const tokenCount = (usage: Fields | null, key: string): number | null => {
   const value = usage?.[key];
-  return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : 0;
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null;
 };
 
-/** The URL of a route with its environment variables filled in, or the first one it lacks. */
-export const urlOf = (
-  config: LiveRouteConfig,
-  env: ModelEnv,
-): { readonly url: string } | { readonly missing: string } => {
-  const names = [...config.url.matchAll(/\{([A-Z0-9_]+)\}/g)].map(([, name = '']) => name);
-  const missing = names.find((name) => (env[name]?.trim() ?? '') === '');
-  if (missing !== undefined) return { missing };
-  return {
-    url: config.url.replace(/\{([A-Z0-9_]+)\}/g, (_, name: string) =>
-      encodeURIComponent(env[name]?.trim() ?? ''),
-    ),
+const estimatedTokens = (text: string): number =>
+  Math.ceil(text.length / promptBudget.charsPerToken);
+
+/**
+ * Classifies one provider reply by what the provider reported, into exactly one kind:
+ * - `answered`: HTTP 200 whose first choice holds a message, with the requested tool's arguments
+ *   or null without that call; or HTTP 400 refusing the model's own tool call (Groq's
+ *   `tool_use_failed`), with null. Both use up an attempt. A count the reply's `usage` lacks is
+ *   estimated from the request and reply bodies.
+ * - `quota-spent`: a 429 naming a per-day limit: Cloudflare's 3036, or Groq's tokens or requests
+ *   per day or `x-ratelimit-remaining-requests` 0.
+ * - `rate-limited`: any other Groq 429, after the later of `retry-after` and
+ *   `x-ratelimit-reset-tokens`, whatever the length.
+ * - `provider-error`: anything else, an HTTP 200 without a message included, after `retry-after`
+ *   (seconds or an HTTP-date) or `retryDelays.providerError`.
+ * A reply whose body could not be read is classified by its status and headers alone.
+ */
+export const classifyReply = (
+  route: LiveRoute,
+  reply: ProviderReply,
+  request: SentRequest,
+): RouteResult => {
+  const latencyMs = request.receivedAt - request.sentAt;
+  const body = reply.body === null ? undefined : parseJson(reply.body);
+  const error = errorOf(body);
+  const providerWait = parseRetryAfter(reply.headers.get('retry-after'), request.receivedAt);
+  const answered = (output: unknown, code: string | null): RouteResult => {
+    const usage = fieldsOf(fieldsOf(body)?.['usage']);
+    const tokensIn = tokenCount(usage, 'prompt_tokens');
+    const tokensOut = tokenCount(usage, 'completion_tokens');
+    return {
+      kind: 'answered',
+      route,
+      output,
+      tokensIn: tokensIn ?? estimatedTokens(request.body),
+      tokensOut: tokensOut ?? estimatedTokens(reply.body ?? ''),
+      usageEstimated: tokensIn === null || tokensOut === null,
+      code,
+      latencyMs,
+    };
   };
+  const providerError = (code: string): RouteResult => ({
+    kind: 'provider-error',
+    route,
+    code,
+    retryAfterSeconds: wholeSeconds(providerWait ?? retryDelays.providerError),
+    latencyMs,
+  });
+
+  if (reply.status === 200) {
+    const choice = fieldsOf(firstOf(fieldsOf(body)?.['choices']));
+    const message = error === null ? fieldsOf(choice?.['message']) : null;
+    if (message === null) {
+      return providerError(errorCode(200, knownCodeOf(route, error) ?? 'no-completion'));
+    }
+    return answered(
+      request.toolName === null ? null : toolArguments(message, request.toolName),
+      null,
+    );
+  }
+  if (request.toolName !== null && refusedToolCall(reply, error)) {
+    return answered(null, errorCode(400, 'tool_use_failed'));
+  }
+  if (reply.status === 429 && route === 'cloudflare' && cloudflareDaySpent(error)) {
+    return { kind: 'quota-spent', route, latencyMs };
+  }
+  if (reply.status === 429 && route === 'groq') {
+    if (groqDaySpent(reply, error)) return { kind: 'quota-spent', route, latencyMs };
+    const waits = [
+      providerWait,
+      parseResetSeconds(reply.headers.get('x-ratelimit-reset-tokens')),
+    ].filter((wait): wait is number => wait !== null);
+    return {
+      kind: 'rate-limited',
+      route,
+      retryAfterSeconds:
+        waits.length === 0 ? retryDelays.rateLimited : wholeSeconds(Math.max(...waits)),
+      latencyMs,
+    };
+  }
+  return providerError(errorCode(reply.status, knownCodeOf(route, error)));
 };
+
+/** The environment variables a route needs and lacks: those its URL names, then its key's. */
+export const missingSecrets = (config: LiveRouteConfig, env: ModelEnv): readonly string[] =>
+  [
+    ...[...config.url.matchAll(/\{([A-Z0-9_]+)\}/g)].map(([, name = '']) => name),
+    config.keyVar,
+  ].filter((name) => (env[name]?.trim() ?? '') === '');
+
+const urlOf = (config: LiveRouteConfig, env: ModelEnv): string =>
+  config.url.replace(/\{([A-Z0-9_]+)\}/g, (_, name: string) =>
+    encodeURIComponent(env[name]?.trim() ?? ''),
+  );
 
 /** The chat completions body for one call: its prompt and tool, low reasoning effort and its completion cap. */
 export const requestBody = (config: LiveRouteConfig, call: ModelCall): string =>
@@ -237,19 +392,10 @@ export const pingBody = (config: LiveRouteConfig): string =>
     [config.maxTokensField]: 1,
   });
 
-const missingSecret = (route: LiveRoute, name: string): RouteResult => ({
-  kind: 'provider-error',
-  route,
-  code: `missing-secret:${name}`,
-  retryAfterSeconds: retryDelays.missingSecret,
-  latencyMs: null,
-});
-
 /**
- * Sends one request to one live route and reads the reply. A completion is `answered` with the
- * arguments of the call of `toolName`, unparsed, and the provider's usage counts; the model's
- * reasoning is never read. A completion without that tool call is answered with null, so the
- * domain's parser fails it and the attempt counts. A missing key or account sends nothing.
+ * Sends one request to one live route and classifies the reply with `classifyReply`; the model's
+ * reasoning is never read. A route without its key or account is `absent` and sent nothing. A
+ * request that never got a reply is a `provider-error` coded `fetch-failed`.
  */
 export const sendToRoute = async (options: {
   readonly config: LiveRouteConfig;
@@ -261,67 +407,37 @@ export const sendToRoute = async (options: {
 }): Promise<RouteResult> => {
   const { config, env } = options;
   const route = config.route;
-  const target = urlOf(config, env);
-  if ('missing' in target) return missingSecret(route, target.missing);
-  const key = env[config.keyVar]?.trim() ?? '';
-  if (key === '') return missingSecret(route, config.keyVar);
-  const started = options.now();
+  const missing = missingSecrets(config, env);
+  if (missing.length > 0) return { kind: 'absent', route, missing };
+  const sentAt = options.now();
   let response: HttpResponse;
-  let text: string;
   try {
-    response = await options.fetch(target.url, {
+    response = await options.fetch(urlOf(config, env), {
       method: 'POST',
-      headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' },
+      headers: {
+        authorization: `Bearer ${env[config.keyVar]?.trim() ?? ''}`,
+        'content-type': 'application/json',
+      },
       body: options.body,
     });
-    text = await response.text();
   } catch {
     return {
       kind: 'provider-error',
       route,
       code: 'fetch-failed',
       retryAfterSeconds: retryDelays.providerError,
-      latencyMs: options.now() - started,
+      latencyMs: options.now() - sentAt,
     };
   }
-  const latencyMs = options.now() - started;
-  const body = parseJson(text);
-  const completion = fieldsOf(body);
-  if (response.status === 200 && Array.isArray(completion?.['choices'])) {
-    const usage = fieldsOf(completion['usage']);
-    return {
-      kind: 'answered',
-      route,
-      output: options.toolName === null ? null : toolArguments(completion, options.toolName),
-      tokensIn: tokenCount(usage, 'prompt_tokens'),
-      tokensOut: tokenCount(usage, 'completion_tokens'),
-      latencyMs,
-    };
+  let text: string | null;
+  try {
+    text = await response.text();
+  } catch {
+    text = null;
   }
-  if (response.status === 429) {
-    if (route === 'cloudflare' ? cloudflareQuotaSpent(body) : groqQuotaSpent(response, body)) {
-      return { kind: 'quota-spent', route, latencyMs };
-    }
-    if (route === 'groq') {
-      return {
-        kind: 'rate-limited',
-        route,
-        retryAfterSeconds: groqRetrySeconds(response),
-        latencyMs,
-      };
-    }
-  }
-  const providerCode = errorCodeOf(body);
-  return {
-    kind: 'provider-error',
+  return classifyReply(
     route,
-    code:
-      response.status === 200
-        ? 'bad-response'
-        : `http-${String(response.status)}${providerCode === null ? '' : `:${providerCode}`}`,
-    retryAfterSeconds: wholeSeconds(
-      parseResetSeconds(response.headers.get('retry-after')) ?? retryDelays.providerError,
-    ),
-    latencyMs,
-  };
+    { status: response.status, headers: response.headers, body: text },
+    { body: options.body, toolName: options.toolName, sentAt, receivedAt: options.now() },
+  );
 };

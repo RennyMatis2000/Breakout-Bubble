@@ -10,7 +10,7 @@ import { resolveSeedRefs } from '../domain';
 import type { Logger } from '../log';
 import { checkSetFiles, parseCheckSet, replyKey } from './check-sets';
 import type { HttpFetch, LiveRouteConfig, ModelEnv, RouteResult } from './providers';
-import { liveRouteConfigs, pingBody, requestBody, sendToRoute } from './providers';
+import { liveRouteConfigs, pingBody, requestBody, retryDelays, sendToRoute } from './providers';
 
 /** The model routes, which implement the engine's `ModelAdapter` port. */
 export interface ModelRoutes {
@@ -43,19 +43,32 @@ export const activeCheckSet = (env: ModelEnv): string | null => {
   return name === '' ? null : name;
 };
 
-type Failure = Exclude<RouteResult, { readonly kind: 'answered' }>;
+type Absent = Extract<RouteResult, { readonly kind: 'absent' }>;
+
+type Failure = Exclude<RouteResult, { readonly kind: 'answered' | 'absent' }>;
 
 type Wait = Exclude<Failure, { readonly kind: 'quota-spent' }>;
 
-const routePing = (result: RouteResult): RoutePing =>
-  result.kind === 'answered'
-    ? { route: result.route, ok: true, latencyMs: result.latencyMs, error: null }
-    : {
+const missingSecretCode = (missing: readonly string[]): string =>
+  `missing-secret:${missing.join(':')}`;
+
+const routePing = (result: RouteResult): RoutePing => {
+  switch (result.kind) {
+    case 'answered':
+      return { route: result.route, ok: true, latencyMs: result.latencyMs, error: null };
+    case 'absent':
+      return {
         route: result.route,
         ok: false,
-        latencyMs: result.latencyMs,
-        error: result.kind === 'provider-error' ? result.code : result.kind,
+        latencyMs: null,
+        error: missingSecretCode(result.missing),
       };
+    case 'provider-error':
+      return { route: result.route, ok: false, latencyMs: result.latencyMs, error: result.code };
+    default:
+      return { route: result.route, ok: false, latencyMs: result.latencyMs, error: result.kind };
+  }
+};
 
 const waitOutcome = (wait: Wait): ModelOutcome =>
   wait.kind === 'rate-limited'
@@ -68,14 +81,14 @@ const waitOutcome = (wait: Wait): ModelOutcome =>
       };
 
 const combineFailures = (failures: readonly Failure[]): ModelOutcome => {
-  const soonest = failures
+  const latest = failures
     .filter((failure): failure is Wait => failure.kind !== 'quota-spent')
     .reduce<Wait | undefined>(
-      (best, wait) =>
-        best === undefined || wait.retryAfterSeconds < best.retryAfterSeconds ? wait : best,
+      (last, wait) =>
+        last === undefined || wait.retryAfterSeconds > last.retryAfterSeconds ? wait : last,
       undefined,
     );
-  return soonest === undefined ? { status: 'quota-spent' } : waitOutcome(soonest);
+  return latest === undefined ? { status: 'quota-spent' } : waitOutcome(latest);
 };
 
 /**
@@ -85,10 +98,14 @@ const combineFailures = (failures: readonly Failure[]): ModelOutcome => {
  * request, finds no reply. A replay call that finds no reply, or names no valid check set, returns
  * the output null, which no reply parser accepts, so the turn fails after its one retry as Flow 9
  * fails invalid output, and the log names the cause. Otherwise the live routes answer in order,
- * each tried when the one before it fails. When none answers, the call reports quota spent only
- * when every route spent it, otherwise the failure that may retry soonest, the earlier route on a
- * tie. A replay answer's citations go through `resolveSeedRefs`. No provider is called for a
- * replay answer or miss, and nothing but route, status, latency and token counts is logged.
+ * each tried when the one before it fails; a route without its key or account is absent, so a call
+ * skips it and sends it nothing, and ping reports it with its missing-secret code. When no route
+ * answers, the call reports quota spent when every route that has its secrets spent it, otherwise
+ * the wait of the route that resets last, the earlier route on a tie, so a retry after that wait
+ * reaches no route before the reset it reported; a route that spent its daily quota sets no wait.
+ * When every route lacks its secrets, the call is a provider error naming them. A replay answer's
+ * citations go through `resolveSeedRefs`. No provider is called for a replay answer or miss, and
+ * nothing but route, status, latency, token counts and codes is logged.
  */
 export const createModelRoutes = (options: ModelRoutesOptions): ModelRoutes => {
   const { io, logger, recordedRuns } = options;
@@ -97,17 +114,32 @@ export const createModelRoutes = (options: ModelRoutesOptions): ModelRoutes => {
   const now = (): number => io.clock.now().getTime();
 
   const logRoute = (event: string, result: RouteResult, turnId?: string): void => {
+    if (result.kind === 'absent') {
+      logger.warn(event, {
+        turnId,
+        route: result.route,
+        status: result.kind,
+        errorCode: missingSecretCode(result.missing),
+      });
+      return;
+    }
+    const code =
+      result.kind === 'answered'
+        ? (result.code ?? (result.usageEstimated ? 'usage-estimated' : undefined))
+        : result.kind === 'provider-error'
+          ? result.code
+          : undefined;
     const fields = {
       turnId,
       route: result.route,
       status: result.kind === 'answered' ? 'output' : result.kind,
-      durationMs: result.latencyMs ?? undefined,
+      durationMs: result.latencyMs,
       ...(result.kind === 'answered'
         ? { tokensIn: result.tokensIn, tokensOut: result.tokensOut }
         : {}),
-      ...(result.kind === 'provider-error' ? { errorCode: result.code } : {}),
+      ...(code === undefined ? {} : { errorCode: code }),
     };
-    if (result.kind === 'answered') logger.info(event, fields);
+    if (result.kind === 'answered' && result.code === null) logger.info(event, fields);
     else logger.warn(event, fields);
   };
 
@@ -161,6 +193,7 @@ export const createModelRoutes = (options: ModelRoutesOptions): ModelRoutes => {
 
   const fromLiveRoutes = async (call: ModelCall): Promise<ModelOutcome> => {
     const failures: Failure[] = [];
+    const absent: Absent[] = [];
     for (const config of liveRoutes) {
       const result = await sendToRoute({
         config,
@@ -170,6 +203,10 @@ export const createModelRoutes = (options: ModelRoutesOptions): ModelRoutes => {
         body: requestBody(config, call),
         toolName: call.tool.name,
       });
+      if (result.kind === 'absent') {
+        absent.push(result);
+        continue;
+      }
       logRoute('model.call', result, call.turnId);
       if (result.kind === 'answered') {
         return {
@@ -182,7 +219,20 @@ export const createModelRoutes = (options: ModelRoutesOptions): ModelRoutes => {
       }
       failures.push(result);
     }
-    return combineFailures(failures);
+    if (failures.length > 0) return combineFailures(failures);
+    const code = missingSecretCode(absent.flatMap((route) => route.missing));
+    logger.warn('model.call', {
+      turnId: call.turnId,
+      route: liveRoutes[0].route,
+      status: 'provider-error',
+      errorCode: code,
+    });
+    return {
+      status: 'provider-error',
+      route: liveRoutes[0].route,
+      code,
+      retryAfterSeconds: retryDelays.missingSecret,
+    };
   };
 
   return {

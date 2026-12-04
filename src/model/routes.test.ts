@@ -4,19 +4,24 @@ import type { ModelCall, RecordedRun, ReplayKey } from '../domain';
 import { modelTools, replyParsers } from '../domain';
 import { createLogger } from '../log';
 import type { HttpFetch, HttpRequest, ModelEnv } from './providers';
-import { parseResetSeconds } from './providers';
-import type { ModelRoutesOptions } from './routes';
+import { parseResetSeconds, parseRetryAfter } from './providers';
+import type { ModelIo, ModelRoutesOptions } from './routes';
 import { createModelRoutes } from './routes';
 
 const cloudflareUrl = 'https://api.cloudflare.com/client/v4/accounts/acct-1/ai/v1/chat/completions';
 const groqUrl = 'https://api.groq.com/openai/v1/chat/completions';
 const keys = { CLOUDFLARE_API_TOKEN: 'cf-token-value', GROQ_API_KEY: 'groq-key-value' };
 const liveEnv: ModelEnv = { CLOUDFLARE_ACCOUNT_ID: 'acct-1', ...keys };
+const cloudflareOnly: ModelEnv = {
+  CLOUDFLARE_ACCOUNT_ID: 'acct-1',
+  CLOUDFLARE_API_TOKEN: 'cf-token-value',
+};
 
 interface Reply {
   readonly status: number;
   readonly body: unknown;
   readonly headers?: Readonly<Record<string, string>>;
+  readonly unreadable?: true;
 }
 
 const fakeNetwork = (replies: Readonly<Record<string, Reply | 'offline'>>) => {
@@ -29,7 +34,11 @@ const fakeNetwork = (replies: Readonly<Record<string, Reply | 'offline'>>) => {
       status: reply.status,
       headers: { get: (name: string) => reply.headers?.[name.toLowerCase()] ?? null },
       text: () =>
-        Promise.resolve(typeof reply.body === 'string' ? reply.body : JSON.stringify(reply.body)),
+        reply.unreadable === true
+          ? Promise.reject(new Error('interrupted body'))
+          : Promise.resolve(
+              typeof reply.body === 'string' ? reply.body : JSON.stringify(reply.body),
+            ),
     });
   };
   return { fetch, sent };
@@ -38,19 +47,26 @@ const fakeNetwork = (replies: Readonly<Record<string, Reply | 'offline'>>) => {
 const routesWith = (
   replies: Readonly<Record<string, Reply | 'offline'>>,
   env: ModelEnv = liveEnv,
-  options: Partial<Pick<ModelRoutesOptions, 'recordedRuns' | 'checkSets'>> = {},
+  options: Partial<Pick<ModelRoutesOptions, 'recordedRuns' | 'checkSets'>> &
+    Partial<Pick<ModelIo, 'clock'>> = {},
 ) => {
   const network = fakeNetwork(replies);
   const lines: string[] = [];
   let ms = 0;
   const routes = createModelRoutes({
-    io: { fetch: network.fetch, clock: { now: () => new Date((ms += 250)) }, env },
+    io: {
+      fetch: network.fetch,
+      clock: options.clock ?? { now: () => new Date((ms += 250)) },
+      env,
+    },
     logger: createLogger((_level, line) => lines.push(line)),
     recordedRuns: options.recordedRuns ?? [],
     ...(options.checkSets === undefined ? {} : { checkSets: options.checkSets }),
   });
   return { routes, sent: network.sent, lines };
 };
+
+const logged = (lines: readonly string[]) => lines.map((line) => JSON.parse(line) as unknown);
 
 const position = {
   stance: 'Ship behind a flag',
@@ -97,14 +113,34 @@ const cloudflareSpent: Reply = {
   },
 };
 
-const groqTokensPerMinute: Reply = {
+const groqLimit = (limit: string, headers: Readonly<Record<string, string>> = {}): Reply => ({
   status: 429,
-  headers: {
-    'retry-after': '8',
-    'x-ratelimit-remaining-requests': '14370',
-    'x-ratelimit-reset-tokens': '7.66s',
+  headers,
+  body: {
+    error: {
+      message: `Rate limit reached for model \`openai/gpt-oss-120b\` in organization \`org_1\` service tier \`on_demand\` on ${limit}: Limit 8000, Used 6500, Requested 6500. Please try again in 37.5s.`,
+      type: 'tokens',
+      code: 'rate_limit_exceeded',
+    },
   },
-  body: { error: { message: 'Rate limit reached on tokens per minute (TPM).', type: 'tokens' } },
+});
+
+const groqTokensPerMinute = groqLimit('tokens per minute (TPM)', {
+  'retry-after': '8',
+  'x-ratelimit-remaining-requests': '14370',
+  'x-ratelimit-reset-tokens': '7.66s',
+});
+
+const groqRefusedCall: Reply = {
+  status: 400,
+  body: {
+    error: {
+      message: 'Failed to call a function. Please adjust your prompt.',
+      type: 'invalid_request_error',
+      code: 'tool_use_failed',
+      failed_generation: '<function=submit_position>{"stance":',
+    },
+  },
 };
 
 const key: ReplayKey = {
@@ -168,6 +204,12 @@ describe('the live routes', () => {
     ['no connection', 'offline'],
     ['its capacity being exceeded (3040)', { status: 429, body: { errors: [{ code: 3040 }] } }],
     ['its daily free allocation being spent (3036)', cloudflareSpent],
+    [
+      'an HTTP 200 with no choice and an error object',
+      { status: 200, body: { choices: [], error: { code: 'upstream_error' } } },
+    ],
+    ['an HTTP 200 whose body is not JSON', { status: 200, body: 'upstream failed' }],
+    ['an HTTP 200 whose body cannot be read', { status: 200, body: '', unreadable: true }],
   ] as const)('fall back to Groq on Cloudflare %s', async (_name, failure) => {
     const { routes, sent } = routesWith({ [cloudflareUrl]: failure, [groqUrl]: answered });
     await expect(routes.call(callOf())).resolves.toMatchObject({ status: 'output', route: 'groq' });
@@ -190,18 +232,87 @@ describe('the live routes', () => {
   });
 
   it.each([
+    ["Cloudflare's daily quota spent is quota spent", cloudflareSpent, { status: 'quota-spent' }],
     [
-      'its tokens per minute, after the later of retry-after and the token reset',
+      "a Cloudflare 503 is Cloudflare's own wait",
+      { status: 503, headers: { 'retry-after': '120' }, body: {} },
+      { status: 'provider-error', route: 'cloudflare', code: 'http-503', retryAfterSeconds: 120 },
+    ],
+  ] as const)(
+    'count a route without its key as absent, so with no Groq key %s and Groq gets no request',
+    async (_name, cloudflare, outcome) => {
+      const { routes, sent } = routesWith(
+        { [cloudflareUrl]: cloudflare, [groqUrl]: answered },
+        cloudflareOnly,
+      );
+      await expect(routes.call(callOf())).resolves.toEqual(outcome);
+      expect(sent.map(({ url }) => url)).toEqual([cloudflareUrl]);
+    },
+  );
+
+  it('report a provider error naming the missing secrets when no route has its key, sending nothing', async () => {
+    const { routes, sent, lines } = routesWith({ [cloudflareUrl]: answered }, {});
+    await expect(routes.call(callOf())).resolves.toEqual({
+      status: 'provider-error',
+      route: 'cloudflare',
+      code: 'missing-secret:CLOUDFLARE_ACCOUNT_ID:CLOUDFLARE_API_TOKEN:GROQ_API_KEY',
+      retryAfterSeconds: 3_600,
+    });
+    expect(sent).toEqual([]);
+    expect(logged(lines)).toContainEqual(
+      expect.objectContaining({
+        errorCode: 'missing-secret:CLOUDFLARE_ACCOUNT_ID:CLOUDFLARE_API_TOKEN:GROQ_API_KEY',
+      }),
+    );
+  });
+
+  it.each([
+    [
+      'tokens per minute (TPM), rate-limited after the later of retry-after and x-ratelimit-reset-tokens',
       groqTokensPerMinute,
       { status: 'rate-limited', route: 'groq', retryAfterSeconds: 8 },
     ],
     [
-      'its tokens per minute, after the token reset alone (https://console.groq.com/docs/rate-limits)',
-      { ...groqTokensPerMinute, headers: { 'x-ratelimit-reset-tokens': '7.66s' } },
-      { status: 'rate-limited', route: 'groq', retryAfterSeconds: 8 },
+      'tokens per minute (TPM) with a 75 s wait and 14,000 requests left today, rate-limited after the wait however long',
+      groqLimit('tokens per minute (TPM)', {
+        'retry-after': '75',
+        'x-ratelimit-remaining-requests': '14000',
+        'x-ratelimit-reset-tokens': '1m15s',
+      }),
+      { status: 'rate-limited', route: 'groq', retryAfterSeconds: 75 },
     ],
     [
-      'its requests per day, by x-ratelimit-remaining-requests 0',
+      'requests per minute (RPM) asking for 431 s, rate-limited after them',
+      groqLimit('requests per minute (RPM)', { 'retry-after': '431' }),
+      { status: 'rate-limited', route: 'groq', retryAfterSeconds: 431 },
+    ],
+    [
+      'no readable body, rate-limited after x-ratelimit-reset-tokens alone',
+      {
+        status: 429,
+        headers: { 'x-ratelimit-reset-tokens': '2m59.56s' },
+        body: '',
+        unreadable: true,
+      },
+      { status: 'rate-limited', route: 'groq', retryAfterSeconds: 180 },
+    ],
+    [
+      'no message and no reset, rate-limited after the default wait',
+      { status: 429, body: {} },
+      { status: 'rate-limited', route: 'groq', retryAfterSeconds: 60 },
+    ],
+    [
+      'tokens per day (TPD), quota spent',
+      groqLimit('tokens per day (TPD)', { 'retry-after': '113' }),
+      { status: 'quota-spent' },
+    ],
+    [
+      'requests per day (RPD), quota spent',
+      groqLimit('requests per day (RPD)'),
+      { status: 'quota-spent' },
+    ],
+    [
+      'x-ratelimit-remaining-requests 0, which always counts requests per day, quota spent',
       {
         status: 429,
         headers: { 'x-ratelimit-remaining-requests': '0', 'retry-after': '30' },
@@ -210,51 +321,150 @@ describe('the live routes', () => {
       { status: 'quota-spent' },
     ],
     [
-      'a daily limit, by a retry-after past a minute',
-      { status: 429, headers: { 'retry-after': '431' }, body: {} },
-      { status: 'quota-spent' },
-    ],
-    [
-      'its tokens per day, by the limit its message names',
-      {
-        status: 429,
-        body: {
-          error: {
-            message:
-              'Rate limit reached for model `openai/gpt-oss-120b` on tokens per day (TPD): Limit 200000, Used 199000, Requested 6500.',
-            code: 'rate_limit_exceeded',
-          },
-        },
-      },
-      { status: 'quota-spent' },
-    ],
-    [
-      'a server error, as a provider error',
+      'a server error, a provider error',
       { status: 503, body: {} },
       { status: 'provider-error', route: 'groq', code: 'http-503', retryAfterSeconds: 60 },
     ],
   ] as const)(
-    'report quota spent on both routes only when Groq too spends %s',
+    "read Groq's 429 by the limit it names, the error object's message (https://console.groq.com/docs/errors) and the headers that always count RPD and TPM (https://console.groq.com/docs/rate-limits), with Cloudflare's quota spent: %s",
     async (_name, groq, outcome) => {
       const { routes } = routesWith({ [cloudflareUrl]: cloudflareSpent, [groqUrl]: groq });
       await expect(routes.call(callOf())).resolves.toEqual(outcome);
     },
   );
 
-  it('report the route that may answer soonest when only one has spent its quota', async () => {
-    const { routes } = routesWith({
-      [cloudflareUrl]: {
-        status: 500,
-        body: { errors: [{ code: 3007, message: 'Request timeout' }] },
+  it.each([
+    [
+      'Cloudflare 503 and a Groq per-minute limit resetting in 2m59.56s',
+      { status: 503, body: {} },
+      groqLimit('tokens per minute (TPM)', { 'x-ratelimit-reset-tokens': '2m59.56s' }),
+      { status: 'rate-limited', route: 'groq', retryAfterSeconds: 180 },
+    ],
+    [
+      'Cloudflare asking for 300 s and Groq for 8 s',
+      { status: 503, headers: { 'retry-after': '300' }, body: {} },
+      groqTokensPerMinute,
+      { status: 'provider-error', route: 'cloudflare', code: 'http-503', retryAfterSeconds: 300 },
+    ],
+    [
+      'Cloudflare timing out and Groq having spent its day, which sets no wait',
+      { status: 500, body: { errors: [{ code: 3007, message: 'Request timeout' }] } },
+      { status: 429, headers: { 'x-ratelimit-remaining-requests': '0' }, body: {} },
+      {
+        status: 'provider-error',
+        route: 'cloudflare',
+        code: 'http-500:3007',
+        retryAfterSeconds: 60,
       },
-      [groqUrl]: { status: 429, headers: { 'x-ratelimit-remaining-requests': '0' }, body: {} },
-    });
+    ],
+  ] as const)(
+    'wait for the route that resets last, so a retry reaches no route before its reset: %s',
+    async (_name, cloudflare, groq, outcome) => {
+      const { routes } = routesWith({ [cloudflareUrl]: cloudflare, [groqUrl]: groq });
+      await expect(routes.call(callOf())).resolves.toEqual(outcome);
+    },
+  );
+
+  it('wait until a retry-after HTTP-date, counted from the clock (https://www.rfc-editor.org/rfc/rfc9110#field.retry-after)', async () => {
+    const now = Date.UTC(2026, 11, 5, 12);
+    const { routes } = routesWith(
+      {
+        [cloudflareUrl]: {
+          status: 503,
+          headers: { 'retry-after': new Date(now + 600_000).toUTCString() },
+          body: {},
+        },
+        [groqUrl]: groqLimit('tokens per day (TPD)'),
+      },
+      liveEnv,
+      { clock: { now: () => new Date(now) } },
+    );
     await expect(routes.call(callOf())).resolves.toEqual({
       status: 'provider-error',
       route: 'cloudflare',
-      code: 'http-500:3007',
+      code: 'http-503',
+      retryAfterSeconds: 600,
+    });
+  });
+
+  it.each([
+    ['the refusal Groq sends', groqRefusedCall],
+    [
+      'the refusal its tool-use docs show, without a code (https://console.groq.com/docs/tool-use/local-tool-calling)',
+      {
+        status: 400,
+        body: {
+          error: {
+            message: 'Invalid tool call generated',
+            type: 'invalid_request_error',
+            failed_generation: {
+              reason: 'Tool call arguments are not valid JSON',
+              tool_call_id: 'call_abc123',
+              attempted_arguments: "{'location': 'New York'}",
+            },
+          },
+        },
+      },
+    ],
+  ] as const)(
+    "spend an attempt on a tool call Groq refuses as the model's own malformed generation (HTTP 400 with failed_generation): %s",
+    async (_name, refusal) => {
+      const { routes, sent, lines } = routesWith({
+        [cloudflareUrl]: cloudflareSpent,
+        [groqUrl]: refusal,
+      });
+      const outcomes = [await routes.call(callOf()), await routes.call(callOf())];
+      expect(outcomes.map((outcome) => outcome.status)).toEqual(['output', 'output']);
+      expect(outcomes[0]).toMatchObject({ route: 'groq', output: null });
+      expect(replyParsers.position(null).ok).toBe(false);
+      expect(sent.filter(({ url }) => url === groqUrl)).toHaveLength(2);
+      expect(logged(lines)).toContainEqual(
+        expect.objectContaining({
+          level: 'warn',
+          route: 'groq',
+          status: 'output',
+          errorCode: 'http-400:tool_use_failed',
+        }),
+      );
+    },
+  );
+
+  it('estimate the tokens of a completion that reports no usage from the bodies sent and received, at three characters a token, and log them as estimated', async () => {
+    const body = { ...completion(JSON.stringify(position)), usage: undefined };
+    const { routes, sent, lines } = routesWith({ [cloudflareUrl]: { status: 200, body } });
+    const outcome = await routes.call(callOf());
+    expect(outcome).toEqual({
+      status: 'output',
+      route: 'cloudflare',
+      output: position,
+      tokensIn: Math.ceil((sent[0]?.request.body.length ?? 0) / 3),
+      tokensOut: Math.ceil(JSON.stringify(body).length / 3),
+    });
+    expect(outcome).not.toMatchObject({ tokensIn: 0 });
+    expect(outcome).not.toMatchObject({ tokensOut: 0 });
+    expect(logged(lines)).toContainEqual(
+      expect.objectContaining({ status: 'output', errorCode: 'usage-estimated' }),
+    );
+  });
+
+  it('build an error code only from the HTTP status and the provider codes it knows, so no provider text reaches the log, the outcome or ping', async () => {
+    const canary = 'ProviderEchoOfACredential'.padEnd(40, 'x');
+    const { routes, lines } = routesWith({
+      [cloudflareUrl]: { status: 401, body: { errors: [{ code: canary, message: canary }] } },
+      [groqUrl]: { status: 503, body: { error: { code: canary, message: canary } } },
+    });
+    const outcome = await routes.call(callOf());
+    const ping = await routes.ping();
+    expect(outcome).toEqual({
+      status: 'provider-error',
+      route: 'cloudflare',
+      code: 'http-401',
       retryAfterSeconds: 60,
     });
+    expect(ping.routes.map((route) => route.error)).toEqual(['http-401', 'http-503']);
+    expect([...lines, JSON.stringify(outcome), JSON.stringify(ping)].join('\n')).not.toContain(
+      'ProviderEcho',
+    );
   });
 
   it('return the tool arguments as the model gave them, and null for a reply without the tool call', async () => {
@@ -347,6 +557,28 @@ describe('parseResetSeconds', () => {
       ),
     );
   });
+});
+
+describe('parseRetryAfter', () => {
+  const now = Date.UTC(2026, 11, 5, 12);
+
+  it.each([
+    ['120', 120],
+    ['Sat, 05 Dec 2026 12:10:00 GMT', 600],
+    ['Sat, 05 Dec 2026 11:00:00 GMT', 0],
+  ])(
+    'reads %s as seconds or an HTTP-date from the clock (https://www.rfc-editor.org/rfc/rfc9110#field.retry-after)',
+    (text, seconds) => {
+      expect(parseRetryAfter(text, now)).toBe(seconds);
+    },
+  );
+
+  it.each([null, '', 'soon', '2m', 'Sat, 05 Dec 2026 12:10:00', '-5'])(
+    'reads %j as no time',
+    (text) => {
+      expect(parseRetryAfter(text, now)).toBeNull();
+    },
+  );
 });
 
 describe('the replay route', () => {
@@ -497,5 +729,21 @@ describe('ping', () => {
       activeCheckSet: null,
     });
     expect(sent.map(({ url }) => url)).toEqual([cloudflareUrl]);
+  });
+
+  it('reports a route that answers HTTP 200 without a completion as failed', async () => {
+    const { routes } = routesWith({
+      [cloudflareUrl]: { status: 200, body: { choices: [], error: { code: 'upstream_error' } } },
+      [groqUrl]: {
+        status: 200,
+        body: { choices: [{ message: { role: 'assistant', content: '' } }] },
+      },
+    });
+    await expect(routes.ping()).resolves.toMatchObject({
+      routes: [
+        { route: 'cloudflare', ok: false, error: 'http-200:no-completion' },
+        { route: 'groq', ok: true, error: null },
+      ],
+    });
   });
 });
