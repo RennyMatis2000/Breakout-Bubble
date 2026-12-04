@@ -1,0 +1,33 @@
+# 0002. The collab engine is the only writer of collab state, stored in Forge SQL, with the guarantees in a pure TypeScript domain core
+
+- Status: Accepted (the recommendation)
+- Area: Data model and database · Reversibility: hard · Call: technical
+- Date: 2026-12-04
+
+## Context
+
+The sealed round, the citation check, the permission intersection and the echo check are rules over collab data; they are the delete-the-AI test. Two developers and their coding agents write the modules, and the two sealed positions arrive from parallel background jobs.
+
+## Options
+
+| Option | Tradeoff |
+|---|---|
+| **Engine-owned, Forge SQL** (chosen, recommended) | One owner for every rule and plain SQL queries; no foreign keys or multi-statement transactions, so each write is one row plus one conditional phase update. |
+| Engine-owned, KVS documents | Atomic conditional transactions of up to 25 operations and no migrations; at most 7 indexes per entity and a Forge-specific query API. |
+| Table per feature, Forge SQL | Easy to split between developers; the sealing and sharing rules spread across modules. |
+
+## Decision
+
+Engine-owned, Forge SQL. Each piece of state has one owner and callers know only the engine's commands, so the rules cannot be bypassed; SQL answers cross-collab queries plainly and is familiar to the team and its agents.
+
+Prototype to settle it: PR-0: run the schema migration on install on a demo site, then fire two concurrent position submissions and confirm exactly one reveal.
+
+## Consequences
+
+- Entities: EvidenceObject (snapshot: id, kind, title, excerpt, source_url, readers, fetched_at), Lens, Collab, Seat (participant, real or persona), Brief, Position (claims and citations as JSON), Gap, Ask (answered, held, shared or declined), Decision (status, dismissed gaps with reasons), LogEntry (insert only).
+- Engine commands: openCollab, approveBrief, submitPosition, raiseGap, ask, answer, decide, reassign, reopen; each checks the phase, runs the guarantees, writes, appends to the log and publishes a Realtime event.
+- The domain core (visibleSet, checkCitations, sharedReaders, jaccard) is pure TypeScript with no Forge imports and is unit-tested.
+- Phase changes are single conditional UPDATE statements; the log has a unique (collab_id, seq) key so appends are idempotent.
+- The sql module is declared from the first deploy, since adding it later is a major version.
+- No Confluence module reads app storage until a spike shows whether one install across Jira and Confluence shares it; decision pages are written through Confluence REST.
+- Refined 4 Dec 2026 in architecture.md, which holds the schema: a turn table as the outbox and a unique active_key so concurrent opens converge on one collab.

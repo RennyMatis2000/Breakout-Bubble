@@ -1,0 +1,660 @@
+{
+  "project": "breakout-bubble",
+  "goal": "Breakout Bubble, a Forge app for Jira and Confluence, gives each person's AI agent its own frank, independent voice: two people's agents each form a sealed position from their own person's context, then cross-review and question each other, escalate judgement calls to the owner and record the decision in Confluence, so that a shared company brain does not become groupthink at machine speed.",
+  "tier": "harder",
+  "constraints": {
+    "users": "Codegeist judges, each with one account on a Forge demo development site, playing both seats through seeded personas; the real product serves small software teams, two real accounts per collab",
+    "scale": "tiny: a few collabs per site, two seats each, tens of evidence objects per lens (assumed)",
+    "budget": "$0: no Forge LLMs or paid APIs; compute and storage stay inside Forge's free allowances (assumed, being checked)",
+    "deploy": "one Forge app on Atlassian hosting, Jira required and Confluence optional, installed by unlisted sharing link on a demo site with Rovo",
+    "team": "two developers, both full time; one works in Python, Java, C#, React/TypeScript, FastAPI and SQL, the other through AI coding agents and needs modules with clear contracts",
+    "timeline": "build 5 to 17 Dec 2026 (about 26 developer-days), end-to-end slice built by 9 Dec and verified live by 10 Dec noon; 18 to 22 Dec for the video, write-up and buffer; deadline 22 Dec 2026 12:00 PT"
+  },
+  "features_status": "accepted",
+  "plan_status": "accepted",
+  "features": [
+    {
+      "slug": "site-setup",
+      "name": "An admin seeds a fresh site with the demo scenarios",
+      "done_means": "On a fresh demo site, one setup run creates the three scenarios' Jira work items, Confluence pages and persona attributions, and reports whether Confluence is connected and the model provider is reachable; a second run changes nothing."
+    },
+    {
+      "slug": "collab-panel",
+      "name": "Open and follow a collab from a Jira work item",
+      "done_means": "On a seeded work item a user opens a collab between two seats and sees each phase change without reloading; one account can switch between the Alex and Sam seats, and with two real accounts each sees only their own seat's actions."
+    },
+    {
+      "slug": "personal-lens",
+      "name": "Each seat gets its own lens from Jira and Confluence",
+      "done_means": "For each persona the lens holds exactly the objects seeded for it; for a real account it holds the work items and pages linked to that person and nothing that person cannot read."
+    },
+    {
+      "slug": "brief",
+      "name": "The initiator sees and trims what is shared",
+      "done_means": "The initiator sees the proposed brief with links and removes an item; the log shows the removed item in neither agent's prompt."
+    },
+    {
+      "slug": "model-adapter",
+      "name": "Agent turns run on models that cost the developer nothing, behind one interface",
+      "done_means": "Every agent turn goes through one interface to a model route that bills the developer nothing, with a fallback route; output that fails the schema is retried once, then marked failed; the log shows no paid API call."
+    },
+    {
+      "slug": "sealed-round",
+      "name": "Each agent writes a sealed position from its own lens",
+      "done_means": "Both positions are stored with sealed_at before the reveal; before the reveal neither agent's prompt holds the other's position or any object only in the other's lens; a citation outside the agent's visible set is rejected."
+    },
+    {
+      "slug": "cross-review",
+      "name": "Each agent reviews the other's position",
+      "done_means": "After the reveal each agent lists gaps in the other's position, each citing evidence and shown as caught by its raiser; contested points become decisions carrying both positions."
+    },
+    {
+      "slug": "ask-agent",
+      "name": "One agent asks the other for help",
+      "done_means": "During review one agent asks the other a question; the answer cites only objects both people can read; an answer that needs a private object is held and its owner is asked whether to share; each side has a capped number of asks."
+    },
+    {
+      "slug": "owner-decision",
+      "name": "Judgement calls go to their owner and land in Confluence",
+      "done_means": "Each decision reaches its owner, who picks a position or writes their own, may dismiss a gap with a reason or reassign the decision; a Confluence decision page with both positions is created and linked from the Jira work item."
+    },
+    {
+      "slug": "review-reopen",
+      "name": "The other participant can review and reopen a decision",
+      "done_means": "The other participant sees the decision afterwards and can mark 'I disagree' with a reason, which reopens it to the owner and is logged."
+    },
+    {
+      "slug": "collab-log",
+      "name": "An append-only log of every read, share, ask and decision",
+      "done_means": "The log lists every read, share, ask and decide in order, a view shows what each agent could see, and an attempt to edit or delete an entry fails."
+    },
+    {
+      "slug": "echo-check",
+      "name": "Code flags agents that agree on the same evidence",
+      "done_means": "When both positions take the same stance and their citation sets overlap above the threshold, computed in code with no model call, the collab shows an echo warning and runs a devil's-advocate round."
+    },
+    {
+      "slug": "baseline",
+      "name": "A harness compares Breakout Bubble with one shared-context agent",
+      "done_means": "For each of three scenarios, several runs of one agent given both lenses and of a Breakout Bubble collab are compared by the gaps' cited IDs, and the results table is written as measured."
+    },
+    {
+      "slug": "rovo-front-door",
+      "name": "Rovo chat opens collabs and lists decisions waiting on you, and other agents can invoke the protocol as a skill",
+      "done_means": "In Rovo chat a user asks the Breakout Bubble agent to open a collab on a work item, check its phase and list decisions waiting on them, each action answering within Rovo's time limit; another Rovo agent invokes the Breakout Bubble skill on a work item and gets a queued collab back."
+    },
+    {
+      "slug": "teamwork-graph-lens",
+      "name": "Teamwork Graph adds to the present user's lens",
+      "done_means": "For the present user, objects from Teamwork Graph join the lens beside the REST ones; when Teamwork Graph is unavailable the lens falls back to REST without an error."
+    },
+    {
+      "slug": "assignable-agent",
+      "name": "Assigning a Jira work item to the Breakout Bubble agent opens a collab",
+      "done_means": "Assigning a seeded work item to the Breakout Bubble agent opens a collab on it and posts the outcome back to the work item."
+    },
+    {
+      "slug": "mcp-seat",
+      "name": "An outside coding agent joins a collab as a seat",
+      "done_means": "With the site's MCP access enabled, an outside client such as Claude Code fills one seat through rovo:mcp and its position passes the same citation check."
+    }
+  ],
+  "guardrails": [
+    {
+      "kind": "layout",
+      "rule": "domain imports nothing; only engine writes collab tables; only store imports @forge/sql; only notify imports @forge/realtime; only model calls the model providers; frontend reaches the back end only through resolvers.",
+      "enforcer": "dependency-cruiser rules in npm run ci"
+    },
+    {
+      "kind": "other",
+      "rule": "Prompts are built only from a VisibleView, a branded type that only domain's visibleSet() constructs.",
+      "enforcer": "TypeScript branded type checked by tsc --noEmit, plus a dependency-cruiser rule that the prompt builder imports VisibleView only from domain"
+    },
+    {
+      "kind": "banned-api",
+      "rule": "The domain core stays pure: no fetch, Date.now or Math.random in src/domain.",
+      "enforcer": "ESLint no-restricted-globals and no-restricted-properties scoped to src/domain"
+    },
+    {
+      "kind": "banned-api",
+      "rule": "Every publishGlobal call passes a signed token.",
+      "enforcer": "ESLint no-restricted-syntax selector for publishGlobal calls with fewer than three arguments"
+    },
+    {
+      "kind": "banned-api",
+      "rule": "No console output except through the app logger, which drops evidence text and prompts.",
+      "enforcer": "ESLint no-console with src/log/logger.ts exempt"
+    },
+    {
+      "kind": "other",
+      "rule": "Strict types, no any, no ts-ignore without a reason, formatted code.",
+      "enforcer": "tsconfig strict: true, @typescript-eslint/no-explicit-any, @typescript-eslint/ban-ts-comment, prettier --check"
+    },
+    {
+      "kind": "comments",
+      "rule": "No comments except licence headers, gotchas forced by an outside dependency, formatter pragmas, public API doc comments and issue links.",
+      "enforcer": "a CI script over the TypeScript AST with that allowlist"
+    },
+    {
+      "kind": "secrets",
+      "rule": "No keys, tokens or passwords in the repo; model API keys live in Forge encrypted environment variables.",
+      "enforcer": "gitleaks in npm run ci and as a pre-commit hook"
+    },
+    {
+      "kind": "docs",
+      "rule": "Markdown only in docs/decisions/, docs/feature-map.md, README.md, .claude/skills/*/SKILL.md, skills/*/SKILL.md and skills/*/references/*.md (the rovo:skill layout Forge requires), AGENTS.md and CLAUDE.md.",
+      "enforcer": "a CI script that fails on a new *.md elsewhere"
+    },
+    {
+      "kind": "ci-supply-chain",
+      "rule": "Actions pinned to full commit SHAs, top-level contents: read, installs from the lockfile, stale runs cancelled, Dependabot cooldown of 3 to 7 days.",
+      "enforcer": "zizmor in CI plus .github/dependabot.yml"
+    },
+    {
+      "kind": "verification",
+      "rule": "docs/feature-map.md lists each feature, how a user reaches it and the command that proves its done_means by driving the real app; each PR saves that proof.",
+      "enforcer": "Playwright per feature-map entry on the development site, plus fast-check property tests for the domain core"
+    },
+    {
+      "kind": "formal",
+      "rule": "The reveal happens exactly once and no position is visible to the other side before both are sealed, under parallel and repeated queue deliveries; owned by the engine's phase machine.",
+      "enforcer": "a TLA+ model of the collab flow checked by TLC in CI, built by the PR that builds the engine with pstack's create-formal-verification-skill"
+    },
+    {
+      "kind": "other",
+      "rule": "The app bills its developer nothing: the manifest declares no llm module and no container services, and egress goes only to the two free model providers.",
+      "enforcer": "a CI script that parses manifest.yml and fails on an llm or containers module or on an egress domain outside the allowlist"
+    }
+  ],
+  "decisions": [
+    {
+      "slug": "stack-ui",
+      "title": "Build on Forge in TypeScript with UI Kit screens",
+      "area": "Language and framework",
+      "reversibility": "hard",
+      "call": "technical",
+      "status": "accepted",
+      "context": "Forge runs back-end functions on Node.js, so the back end is TypeScript; the choice is how the Jira panel, Confluence byline and any global page are built. Design is 20% of the judging, and the second developer builds the screens through coding agents.",
+      "options": [
+        {
+          "name": "UI Kit",
+          "tradeoff": "Native Atlassian components with no styling work and one toolchain; limited to its component set, and agents need the Forge docs tools."
+        },
+        {
+          "name": "Custom UI",
+          "tradeoff": "Full control in a familiar React iframe; a build per screen, a strict content-security policy and more styling work."
+        },
+        {
+          "name": "Mixed",
+          "tradeoff": "UI Kit for the panel, Custom UI for one large page; two toolchains."
+        }
+      ],
+      "recommended": "UI Kit",
+      "chosen": "UI Kit",
+      "reason": "The screens are forms, lists, badges and tables that UI Kit covers; the native look serves the Design criterion without design work, and two developers share one toolchain.",
+      "prototype": "Day 1: build the collab panel skeleton in UI Kit with a live Realtime subscription; any view UI Kit cannot express goes in a Frame.",
+      "consequences": [
+        "Front ends use @forge/react and @forge/bridge (invoke, realtime).",
+        "Coding agents get the Forge docs MCP tools for exact UI Kit component references.",
+        "A view UI Kit cannot express uses the Frame component rather than a second toolchain."
+      ],
+      "library": [],
+      "number": 1,
+      "date": "2026-12-04"
+    },
+    {
+      "slug": "data-model-storage",
+      "title": "The collab engine is the only writer of collab state, stored in Forge SQL, with the guarantees in a pure TypeScript domain core",
+      "area": "Data model and database",
+      "reversibility": "hard",
+      "call": "technical",
+      "status": "accepted",
+      "context": "The sealed round, the citation check, the permission intersection and the echo check are rules over collab data; they are the delete-the-AI test. Two developers and their coding agents write the modules, and the two sealed positions arrive from parallel background jobs.",
+      "options": [
+        {
+          "name": "Engine-owned, Forge SQL",
+          "tradeoff": "One owner for every rule and plain SQL queries; no foreign keys or multi-statement transactions, so each write is one row plus one conditional phase update."
+        },
+        {
+          "name": "Engine-owned, KVS documents",
+          "tradeoff": "Atomic conditional transactions of up to 25 operations and no migrations; at most 7 indexes per entity and a Forge-specific query API."
+        },
+        {
+          "name": "Table per feature, Forge SQL",
+          "tradeoff": "Easy to split between developers; the sealing and sharing rules spread across modules."
+        }
+      ],
+      "recommended": "Engine-owned, Forge SQL",
+      "chosen": "Engine-owned, Forge SQL",
+      "reason": "Each piece of state has one owner and callers know only the engine's commands, so the rules cannot be bypassed; SQL answers cross-collab queries plainly and is familiar to the team and its agents.",
+      "prototype": "PR-0: run the schema migration on install on a demo site, then fire two concurrent position submissions and confirm exactly one reveal.",
+      "consequences": [
+        "Entities: EvidenceObject (snapshot: id, kind, title, excerpt, source_url, readers, fetched_at), Lens, Collab, Seat (participant, real or persona), Brief, Position (claims and citations as JSON), Gap, Ask (answered, held, shared or declined), Decision (status, dismissed gaps with reasons), LogEntry (insert only).",
+        "Engine commands: openCollab, approveBrief, submitPosition, raiseGap, ask, answer, decide, reassign, reopen; each checks the phase, runs the guarantees, writes, appends to the log and publishes a Realtime event.",
+        "The domain core (visibleSet, checkCitations, sharedReaders, jaccard) is pure TypeScript with no Forge imports and is unit-tested.",
+        "Phase changes are single conditional UPDATE statements; the log has a unique (collab_id, seq) key so appends are idempotent.",
+        "The sql module is declared from the first deploy, since adding it later is a major version.",
+        "No Confluence module reads app storage until a spike shows whether one install across Jira and Confluence shares it; decision pages are written through Confluence REST.",
+        "Refined 4 Dec 2026 in architecture.md, which holds the schema: a turn table as the outbox and a unique active_key so concurrent opens converge on one collab."
+      ],
+      "library": [],
+      "number": 2,
+      "date": "2026-12-04"
+    },
+    {
+      "slug": "seats-identity",
+      "title": "Persona seats read seeded, tagged objects as the app; a real seat's lens is read as that person while they are present, when they open or accept a breakout",
+      "area": "Auth and identity",
+      "reversibility": "hard",
+      "call": "technical",
+      "status": "accepted",
+      "context": "A judge plays both seats from one account. Reading an absent person's data needs offline impersonation (Preview; site admins may be ineligible), and checking another person's access needs Jira or Confluence admin rights (the bulk and content permission checks). Revised 4 Dec 2026 at the owner's request, to simplify the architecture.",
+      "options": [
+        {
+          "name": "Read while present",
+          "tradeoff": "No impersonation, snapshots or admin rights; each real invitee accepts each breakout, so an agent never joins while its person is away."
+        },
+        {
+          "name": "Two sources, one interface",
+          "tradeoff": "Agents can join while their person is away; needs offline impersonation (Preview), a snapshot fallback and lens turns in the queue."
+        },
+        {
+          "name": "App reads plus permission checks",
+          "tradeoff": "No impersonation; checking another user's access needs Administer Jira and Confluence Administrator rights (bulk and content permission checks), which the app may lack."
+        }
+      ],
+      "recommended": "Read while present",
+      "chosen": "Read while present",
+      "reason": "It removes offline impersonation, the snapshot fallback and the lens turns, and needs no admin rights; consent per breakout is clearer, and the judge path, which uses personas, is unchanged.",
+      "prototype": "Day 1: inside a resolver, time a real-seat lens read plus the visibility search (JQL key in, CQL id in) as the present user, against the resolver's 25 s and a Rovo action's 20 s.",
+      "consequences": [
+        "A LensSource interface has two implementations: PersonaLensSource (seeded, tagged objects read as the app, readers from the tags) and AccountLensSource (read as the present user with asUser(), plus which of the other seat's objects that user can read).",
+        "The initiator's lens is read when they open the breakout; the invitee's lens, and which of the initiator's objects they can read, when they accept; which of the invitee's objects the initiator can read, when the initiator approves the brief. Each read runs in that person's own resolver call or Rovo action.",
+        "A real collab waits as invited until the invitee accepts or declines; the initiator may withdraw. Accepting is consent for that breakout only. Revised 4 Dec 2026: this replaces the standing opt-in and offline impersonation, and no scope needs allowImpersonation.",
+        "The acting account always comes from Forge's request context, never from the client payload.",
+        "A collab is either a demo collab (two personas; one account may act for both) or a real collab (two real accounts; each acts only for its own seat).",
+        "For two-account testing before link sharing, the second account is added as an app contributor."
+      ],
+      "library": [],
+      "number": 3,
+      "date": "2026-12-04"
+    },
+    {
+      "slug": "sharing-rules",
+      "title": "Agents read their whole lens, but anything that crosses sides must cite only objects both people can read",
+      "area": "Security: data sharing between seats",
+      "reversibility": "hard",
+      "call": "technical",
+      "status": "accepted",
+      "context": "Content crosses sides in the brief, revealed positions, gaps, answers to asks, the Confluence decision page and the log view. Separate lenses are the point of the entry, the other person need not be present, and some of a lens may be unreadable to the other person.",
+      "options": [
+        {
+          "name": "Share only what both can read",
+          "tradeoff": "Keeps separate minds and the absent owner; needs a hold-and-ask flow and an overlap check for paraphrased private text."
+        },
+        {
+          "name": "Intersection lenses",
+          "tradeoff": "Leak-proof by construction; the lenses barely differ."
+        },
+        {
+          "name": "Author approves before reveal",
+          "tradeoff": "A human safety net; needs the person present and slows every collab."
+        }
+      ],
+      "recommended": "Share only what both can read",
+      "chosen": "Share only what both can read",
+      "reason": "It preserves the different contexts the entry depends on and the absent-owner flow, while code, not the model, decides what crosses.",
+      "prototype": "",
+      "consequences": [
+        "Every crossing item (brief item, revealed claim, gap, ask answer) must cite only objects whose readers include both participants; otherwise the engine holds it, shows it as withheld and asks the owner to share or decline; a share is logged with effect share.",
+        "A deterministic overlap check compares crossing claim text with the author's private excerpts and holds claims above a threshold; the write-up states this is defence in depth, not proof.",
+        "Lens text is untrusted model input; the sharing rules run after the model answers, so a manipulated model cannot push a private object across.",
+        "The Confluence decision page carries links rather than excerpts for cited objects and shows withheld claims only as withheld.",
+        "The log view shows each person only the objects they can read; others appear as a private object.",
+        "The baseline agent, which sees both lenses, runs only on demo collabs.",
+        "The seeder adds one private object per persona so a judge sees a held item.",
+        "Refined 4 Dec 2026 after the architecture review: a Jira comment with a role or group visibility restriction counts as readable by its own seat only; held claims, gaps and answers share one hold table (held, shared, declined, expired); a gap still held or declined takes no part in resolution and reaches the other side and the page only as withheld; an item the initiator removes from the brief is dropped from both agents' views.",
+        "Refined 4 Dec 2026 after the Claude review: an ask's question crosses like a claim, so an ask whose question overlaps the asker's private excerpts, or whose gap is held, is withheld, logged as hold and never sent to the other agent; and since hold rows are written after the item becomes visible, crossing fails closed: views and prompts recompute it from the stored item, and an item whose hold row is missing stays withheld until the row is written."
+      ],
+      "library": [],
+      "number": 4,
+      "date": "2026-12-04"
+    },
+    {
+      "slug": "scope-order",
+      "title": "Build the core first, then the Rovo front door and Teamwork Graph lens; the assignable agent and MCP seat are stretch",
+      "area": "Scope",
+      "reversibility": "medium",
+      "call": "product",
+      "status": "accepted",
+      "context": "The 13 core features come to about 28 developer-days against about 26 available (5 to 17 Dec, two developers); the four flagged extras add 8.5.",
+      "options": [
+        {
+          "name": "Core, then two extras",
+          "tradeoff": "Keeps two bonus cases open at low risk; the assignable agent and MCP seat start only if ahead on 14 Dec."
+        },
+        {
+          "name": "Core plus all four extras",
+          "tradeoff": "About 10 days over capacity; something slips into the video and buffer days."
+        },
+        {
+          "name": "Core only",
+          "tradeoff": "Closest to capacity; no bonus-specific feature."
+        }
+      ],
+      "recommended": "Core, then two extras",
+      "chosen": "Core, then two extras",
+      "reason": "The core proves the entry's claim; the two small extras each carry a bonus case; the two larger ones need an outside host or judge-side admin setup.",
+      "prototype": "",
+      "consequences": [
+        "A thin end-to-end slice is built by 9 Dec and verified live by 10 Dec noon.",
+        "rovo-front-door and teamwork-graph-lens start after the slice lands on time.",
+        "assignable-agent and mcp-seat start only if the build is ahead on 14 Dec; otherwise they are the write-up's roadmap.",
+        "Revised 4 Dec 2026 by decision category-bonus: rovo-front-door (with a rovo:skill, about 4 days) follows the slice; teamwork-graph-lens joins the stretch features.",
+        "Found 4 Dec 2026 in the architecture review: a rovo:agentConnector's transport is a Forge Remote endpoint, not a Forge function, so assignable-agent needs an outside host that the $0 budget and the egress guardrail rule out; it stays roadmap unless the owner approves a host.",
+        "Revised 4 Dec 2026 by the owner after the Claude review: both tracks were full up to the 9 Dec join, leaving no time for the joint live run, so the slice is verified in a named half-day box on 10 Dec AM; the later Track A PRs move half a day, Join 2 moves to 14 Dec AM, and D1's committed work rises from 9.5 to 10.0 days."
+      ],
+      "library": [],
+      "number": 5,
+      "date": "2026-12-04"
+    },
+    {
+      "slug": "collab-runtime",
+      "title": "Run each agent turn as one async event and notify screens with a content-free Realtime message they answer by re-reading",
+      "area": "Background jobs and live updates",
+      "reversibility": "medium",
+      "call": "technical",
+      "status": "accepted",
+      "context": "Model calls are slow and a collab needs several; it must run with nobody watching. UI-invoked functions stop at 25 s; async consumers run up to 900 s with at-least-once delivery; background functions can only use publishGlobal, which does not enforce product permissions unless the channel is token-locked.",
+      "options": [
+        {
+          "name": "Event per turn, notify then pull",
+          "tradeoff": "Runs unattended, parallel sealed round, one place for sharing rules; needs idempotent turns and token-locked channels."
+        },
+        {
+          "name": "One long job per collab",
+          "tradeoff": "Simple orchestration; one failure loses the run, no parallel seal, no pause for human steps, 900 s cap."
+        },
+        {
+          "name": "Driven from the screen",
+          "tradeoff": "No queue; 25 s per model call and the collab stops when the tab closes."
+        }
+      ],
+      "recommended": "Event per turn, notify then pull",
+      "chosen": "Event per turn, notify then pull",
+      "reason": "Only this option runs a collab with nobody watching, seals both positions in parallel and keeps every sharing decision inside the resolver that serves each viewer.",
+      "prototype": "",
+      "consequences": [
+        "Each agent turn (position, review, ask answer, devil's-advocate round) is one queue event carrying a turn id; a repeated delivery of a finished turn re-runs only the idempotent follow-up step, never the model call.",
+        "The consumer calls the model, then the engine command, which validates, writes, logs and publishes.",
+        "Notices go out with publishGlobal on a channel locked by signRealtimeToken claims (collab id, participants); the panel gets a subscribe-only token from a resolver that checks the viewer belongs to the collab.",
+        "Notices carry only the collab id, phase and version; the panel re-reads through a resolver that applies the sharing rules for that viewer.",
+        "A concurrency key per model provider bounds parallel calls to its free-tier rate limit; a rate-limited turn is re-queued with a delay; a turn that fails twice is marked failed with a Retry action.",
+        "Consumers declare timeoutSeconds high enough for the slowest model call, at most 900.",
+        "Refined 4 Dec 2026 in architecture.md (Flows 9 and 10): one concurrency key of 2 per install, since a turn's route is chosen when it calls; a rate-limit or provider error gives its attempt back, so only replies with output count toward the two attempts; every write after a claim is fenced by a lease token; a turn waiting for quota resumes after 00:00 UTC.",
+        "Refined 4 Dec 2026 after the Claude review: the publish turn is idempotent (a fixed page title looked up before create, a remote link keyed by the collab id, a version-checked page update, and a turn id carrying the collab version at which recording began); a turn whose result is stored when its second attempt's lease expires is taken over without spending an attempt; and decisions are inserted only while the collab is reviewing, with no move to recording while a decision is open."
+      ],
+      "library": [],
+      "number": 6,
+      "date": "2026-12-04"
+    },
+    {
+      "slug": "repo-layout",
+      "title": "Keep the code outside OneDrive as one Forge app split into module folders with CI-checked import rules",
+      "area": "Repo layout",
+      "reversibility": "medium",
+      "call": "technical",
+      "status": "accepted",
+      "context": "The planning folder syncs to OneDrive, whose file locks break npm installs. Two developers, one working through coding agents, need modules with typed contracts that do not collide.",
+      "options": [
+        {
+          "name": "Module folders with import rules",
+          "tradeoff": "Small typed contracts and one build; boundaries rely on a CI import check."
+        },
+        {
+          "name": "npm workspaces",
+          "tradeoff": "Stronger package boundaries; more build setup and Forge bundling risk."
+        },
+        {
+          "name": "Layered folders",
+          "tradeoff": "Familiar; each feature spans three folders and the developers collide."
+        }
+      ],
+      "recommended": "Module folders with import rules",
+      "chosen": "Module folders with import rules",
+      "reason": "Each module has one owner and one public entry, the guarantees sit in domain and engine where nothing can bypass them, and the app stays one Forge build.",
+      "prototype": "",
+      "consequences": [
+        "The code lives in the private GitHub repository Breakout-Bubble (created 4 Dec 2026 with only a README). PR-0 works in a clone at ~/projects/breakout-bubble, outside OneDrive, and copies docs/decisions into it.",
+        "Folders: src/domain, engine, turns, store, lens, model, log and testing (first developer: rules and machinery); src/frontend, resolvers, seed, confluence, notify, rovo, skills/ and baseline/ (second developer, the creative one: screens, scenarios, the decision page, the Rovo agent and skill). Revised 4 Dec 2026 at the owner's request: the two tracks run in parallel from a contract PR-0, so neither waits on the other.",
+        "Each folder exposes one index.ts; domain types are the shared contract.",
+        "A CI import check enforces the rules: domain imports nothing; only engine writes collab tables; frontend reaches the back end only through resolvers; only store imports the SQL client."
+      ],
+      "library": [],
+      "number": 7,
+      "date": "2026-12-04"
+    },
+    {
+      "slug": "ai-engine",
+      "title": "Run agent turns on free open-weight models through Forge egress: Cloudflare Workers AI first, Groq as fallback; Rovo is the chat front door",
+      "area": "AI engine",
+      "reversibility": "medium",
+      "call": "technical",
+      "status": "accepted",
+      "context": "The budget is $0: Forge LLMs bill the developer for every token. A 4 Dec 2026 lookup (docs/research/free-ai-routes-2026-12-04.md) found only Cloudflare Workers AI and Groq still offer cardless free APIs permitted in apps others use, with no training on prompts and with tool calling and JSON output. Forge apps cannot create automation rules, and agents started by automation may only call GET actions. Codegeist rules permit third-party APIs.",
+      "options": [
+        {
+          "name": "Free open models via egress",
+          "tradeoff": "$0 and unattended; one shared daily quota across all judges, and free tiers changed often in 2026."
+        },
+        {
+          "name": "Rovo via Jira Automation",
+          "tradeoff": "Each site pays its own credits; each judge's admin builds a rule by hand, results return by web request, identity undocumented."
+        },
+        {
+          "name": "Forge LLMs (Claude Haiku)",
+          "tradeoff": "Simplest and most reliable; about 3 cents per collab billed to the developer."
+        }
+      ],
+      "recommended": "Free open models via egress",
+      "chosen": "Free open models via egress",
+      "reason": "It is the only route that costs nothing and works on a fresh judge site without setup by the team or the judge.",
+      "prototype": "Day 1: from a Forge async consumer, call Cloudflare Workers AI gpt-oss-120b and Groq gpt-oss-120b with a tool-call schema for a position, and measure latency and tokens per turn.",
+      "consequences": [
+        "The model adapter calls Cloudflare Workers AI (gpt-oss-120b) first and Groq (gpt-oss-120b or qwen3.8-27b) on failure or quota; switching provider or model is configuration.",
+        "Both seats use the same model; diversity comes from context and protocol, and the write-up says so.",
+        "API keys are encrypted Forge environment variables; the manifest declares both providers as backend egress.",
+        "Prompts stay compact: lens excerpts are capped so one call fits Groq's 8,000 tokens per minute.",
+        "A per-site daily model budget is enforced, with a plain message when the shared free quota is used up.",
+        "Demo collabs for the video are recorded early; the baseline harness's many runs must not exhaust the shared quota (settled in the architecture).",
+        "Structured output uses tool calling with a JSON schema, validated by the domain core; output that fails validation is retried once.",
+        "Refined 4 Dec 2026 after the Claude review: a Retry takes one of the site's daily breakout starts, so the cap of 3 a day also bounds retried turns, and one site takes at most about 228k tokens a day."
+      ],
+      "library": [],
+      "number": 8,
+      "date": "2026-12-04"
+    },
+    {
+      "slug": "testing",
+      "title": "Test the engine through ports with fakes and a scripted model, prove the rules on the domain core, and verify end to end on the developer site",
+      "area": "Testing",
+      "reversibility": "medium",
+      "call": "technical",
+      "status": "accepted",
+      "context": "Model output varies between runs and real calls spend the shared free quota; the guarantees must be proven in code; two developers merge often over two weeks.",
+      "options": [
+        {
+          "name": "Ports and fakes",
+          "tradeoff": "Fast, repeatable tests with no network; needs the engine written against interfaces from the start."
+        },
+        {
+          "name": "Mostly on the developer site",
+          "tradeoff": "Most realistic; slow, flaky and spends quota."
+        },
+        {
+          "name": "Mock Forge modules",
+          "tradeoff": "Familiar; tests bind to Forge call shapes and break on refactors."
+        }
+      ],
+      "recommended": "Ports and fakes",
+      "chosen": "Ports and fakes",
+      "reason": "Most tests run in seconds without network or quota, and the delete-the-AI guarantees are proven by tests on pure functions rather than by model behaviour.",
+      "prototype": "",
+      "consequences": [
+        "The engine depends on ports: CollabStore, LensSource, ModelAdapter, Notifier, DecisionPublisher; Forge-backed adapters live in store, lens, model, notify and confluence.",
+        "Tests use an in-memory store, a scripted model that replays recorded replies and seeded lenses.",
+        "The domain core gets unit tests and generated-input property tests for the rules (no citation outside the visible set passes; nothing crosses without both readers; the reveal happens once).",
+        "A live smoke test against the real providers runs by hand, not in CI.",
+        "End-to-end checks run on the developer site through the project's verification skill.",
+        "Test runner: Vitest."
+      ],
+      "library": [],
+      "number": 9,
+      "date": "2026-12-04"
+    },
+    {
+      "slug": "guardrails",
+      "title": "Enforce the module boundaries, the visible-set type, content-free logging, secrets, docs, CI supply chain, verification and the collab model by tooling from PR-0",
+      "area": "Guardrails",
+      "reversibility": "medium",
+      "call": "technical",
+      "status": "accepted",
+      "context": "Two developers build through coding agents, which copy the nearest example; the entry's guarantees must not depend on every agent remembering a rule.",
+      "options": [
+        {
+          "name": "Checks from day one",
+          "tradeoff": "About a day in PR-0; every later PR is held to the rules automatically."
+        },
+        {
+          "name": "Review only",
+          "tradeoff": "Faster start; the rules drift once one workaround is copied."
+        }
+      ],
+      "recommended": "Checks from day one",
+      "chosen": "Checks from day one",
+      "reason": "The guarantees are the entry's claim, so they sit in types, lint and checks rather than in prose.",
+      "prototype": "",
+      "consequences": [
+        "PR-0 builds every check in guardrails.md except the formal one, which the engine PR builds.",
+        "CI is npm run ci, run locally and on GitHub once the repository is pushed.",
+        "Threat model: the checks catch a builder's accidental mistakes, not a determined evader; reviewers rate a bypass nobody would write by accident as low.",
+        "AGENTS.md holds the agent instructions; CLAUDE.md imports it with @AGENTS.md.",
+        "Added 4 Dec 2026 at the owner's request to keep billing at $0: a manifest check bans the billable llm and container modules and unlisted egress."
+      ],
+      "library": [],
+      "number": 10,
+      "date": "2026-12-04"
+    },
+    {
+      "slug": "demo-scenarios",
+      "title": "Seed three scenarios with the same two personas, led by the settings-sync story",
+      "area": "Scope",
+      "reversibility": "easy",
+      "call": "product",
+      "status": "accepted",
+      "context": "The seeder's data is what makes the lenses differ, and the baseline comparison measures every seeded scenario.",
+      "options": [
+        {
+          "name": "Settings sync plus two more",
+          "tradeoff": "Three measured cases with personas a judge learns once."
+        },
+        {
+          "name": "Settings sync only",
+          "tradeoff": "About a day less seeding; one case may look hand-picked."
+        },
+        {
+          "name": "Three different persona pairs",
+          "tradeoff": "Shows range across roles; more seeding and six personas to learn."
+        }
+      ],
+      "recommended": "Settings sync plus two more",
+      "chosen": "Settings sync plus two more",
+      "reason": "The baseline needs more than one case to be credible, and two personas keep a judge's setup short.",
+      "prototype": "",
+      "consequences": [
+        "Scenarios: sidebar settings sync (main), retiring an API's version 1, a release go/no-go with a known bug.",
+        "Alex is the product manager and Sam the back-end lead in all three."
+      ],
+      "library": [],
+      "number": 11,
+      "date": "2026-12-04"
+    },
+    {
+      "slug": "category-bonus",
+      "title": "Enter Apps for Software Teams and aim for Best Agents, with a reusable rovo:skill and fast Rovo actions",
+      "area": "Category and bonus prize",
+      "reversibility": "easy",
+      "call": "product",
+      "status": "accepted",
+      "context": "A submission names one category and can win at most one bonus. All three scenarios are software decisions. The app must work on a fresh judge demo site, which includes Rovo.",
+      "options": [
+        {
+          "name": "Best Agents",
+          "tradeoff": "GA modules, works on demo sites, central to the idea; probably the most crowded bonus."
+        },
+        {
+          "name": "Best Agents with changes",
+          "tradeoff": "Adds a rovo:skill (Preview) so other agents can really invoke the protocol and keeps actions under Rovo chat's ~20 s; about +0.5 developer-day net after moving the Teamwork Graph lens to stretch."
+        },
+        {
+          "name": "Best Teamwork Graph",
+          "tradeoff": "Most on-theme and likely fewer entrants; the planned use is a small Preview add-on that needs an org admin."
+        }
+      ],
+      "recommended": "Best Agents with changes",
+      "chosen": "Best Agents with changes",
+      "reason": "A Gemini critique (docs/research/bonus-critique-2026-12-04.md) found plain actions are callable only by the app's own agent and Rovo chat gives up after about 20 s; a rovo:skill carrying the protocol makes the Best Agents claim true and less of a thin wrapper, while Teamwork Graph shows Preview problems on demo sites.",
+      "prototype": "Day 1: confirm a rovo:skill declared with app.rovo is invocable by another Rovo agent on a demo site, and measure Rovo chat's action timeout.",
+      "consequences": [
+        "rovo-front-door is the bonus case and comes first after the end-to-end slice; it gains a rovo:skill carrying the protocol rules (separate-lens citations, echo flags, owner routing).",
+        "Rovo actions answer fast: reads return status, and start actions queue the work rather than waiting for a collab.",
+        "The manifest carries app.rovo (tag, description, keywords) from the first deploy, since deployments without it are blocked from 5 Jan 2027.",
+        "teamwork-graph-lens moves to stretch with assignable-agent and mcp-seat; the write-up presents Teamwork Graph as the shared base."
+      ],
+      "library": [],
+      "number": 12,
+      "date": "2026-12-04"
+    }
+  ],
+  "skipped": [
+    {
+      "area": "Sign-in",
+      "why": "Forge handles Atlassian sign-in; who may act is settled in seats-identity and sharing-rules."
+    },
+    {
+      "area": "API style",
+      "why": "Forge fixes how screens call functions (resolvers through the bridge); there is no public API."
+    },
+    {
+      "area": "Hosting and deploy",
+      "why": "Codegeist requires Forge; distribution is the unlisted sharing link."
+    },
+    {
+      "area": "Payments",
+      "why": "The app charges nothing."
+    },
+    {
+      "area": "Observability",
+      "why": "Forge's logs and developer console; the logging rule is a guardrail."
+    },
+    {
+      "area": "Guardrail: naming",
+      "why": "The layout rules already fix which folder may import what."
+    }
+  ],
+  "open_questions": [
+    {
+      "question": "On 2 Dec 2026 developers reported Atlassian's billing console asking $0 developer spaces for a payment method before 1 Jan 2027 or the subscription will be deactivated; judging starts 5 Jan 2027. If deactivation stops the app's functions, every install, judges' sites included, stops working. Watch community thread 77402 and decide by 28 Dec whether to add a payment method; projected usage stays well inside the free allowances, so the bill would be $0.",
+      "affects": []
+    },
+    {
+      "question": "Does one install across Jira and Confluence (app.compatibility) share Forge storage between the products, and does the sharing link connect Confluence in the same install? Spike before any Confluence module reads app storage.",
+      "affects": []
+    }
+  ],
+  "library_note": "The library had no blocks when planning ran (4 Dec 2026); decisions cite the official Forge docs instead.",
+  "build": {
+    "mode": "one-session",
+    "publish_prs": true
+  }
+}
