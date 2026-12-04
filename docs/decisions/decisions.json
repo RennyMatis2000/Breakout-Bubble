@@ -236,7 +236,9 @@
         "The sql module is declared from the first deploy, since adding it later is a major version.",
         "No Confluence module reads app storage until a spike shows whether one install across Jira and Confluence shares it; decision pages are written through Confluence REST.",
         "Refined 4 Dec 2026 in architecture.md, which holds the schema: a turn table as the outbox and a unique active_key so concurrent opens converge on one collab.",
-        "Revised 4 Dec 2026 at the owner's request: collab gains scenario_id, the demo scenario a demo collab belongs to (NULL for a real collab), so the replay route and the measured comparison read it from the collab; the store PR adds the column."
+        "Revised 4 Dec 2026 at the owner's request: collab gains scenario_id, the demo scenario a demo collab belongs to (NULL for a real collab), so the replay route and the measured comparison read it from the collab; the store PR adds the column.",
+        "Settled 5 Dec 2026 by PR-0's spike, run in a throwaway app on the development site: the migration ran from the install trigger, and in 30 trials of two concurrent position submissions (separate Forge invocations, 14 of them overlapping in time) exactly one conditional reveal changed a row every time, with no errors. Forge SQL is TiDB 8.5 at READ-COMMITTED in pessimistic mode with autocommit and the ANSI SQL mode (double quotes name identifiers, `||` concatenates). `position` is a reserved word, quoted with backticks. Count rows with `affectedRows`, since `changedRows` read 0 on every update. The install trigger arrived about 50 s after the install, a failed migration is redelivered and resumes from its last successful step, and the migration runner takes no lock, so every step must be safe to run twice (`IF NOT EXISTS`).",
+        "Extended 5 Dec 2026 by PR-0's contract: collab carries the work item's assignee, seat its card status, and evidence its seed key, link to the work item, restriction and parent issue; architecture.md's data model lists the columns."
       ],
       "library": [],
       "number": 2,
@@ -469,7 +471,8 @@
         "A per-site daily model budget is enforced, with a plain message when the shared free quota is used up.",
         "Demo collabs for the video are recorded early; the baseline harness's many runs must not exhaust the shared quota (settled in the architecture).",
         "Structured output uses tool calling with a JSON schema, validated by the domain core; output that fails validation is retried once.",
-        "Refined 4 Dec 2026 after the Claude review: a Retry takes one of the site's daily breakout starts, so the cap of 3 a day also bounds retried turns, and one site takes at most about 228k tokens a day."
+        "Refined 4 Dec 2026 after the Claude review: a Retry takes one of the site's daily breakout starts, so the cap of 3 a day also bounds retried turns, and one site takes at most about 228k tokens a day.",
+        "Refined 5 Dec 2026 when building PR-1: Cloudflare runs alone until a Groq key exists. A route whose key is unset is absent: calls skip it and send it nothing, the setup report lists it as not configured, and Cloudflare's daily quota spent alone moves a turn to waiting_quota. Setting GROQ_API_KEY turns the fallback on with no code change."
       ],
       "library": [],
       "number": 8,
