@@ -95,11 +95,12 @@ export type Patch<R> = {
   readonly [K in keyof R]?: R[K] | (R[K] extends number ? { readonly add: number } : never);
 };
 
-/** Which collabs to find. */
+/** Which collabs to find: `participant`, where the account holds a seat; `decisionOwner`, where a decision is owned by the account itself, not by a seat, as when `routeOwner` falls back to the assignee or a decision is reassigned to a teammate. `waitingDecisions` reads both. */
 export type CollabFilter =
   | { readonly workItemKey: string }
   | { readonly activeKey: string }
-  | { readonly participant: AccountId };
+  | { readonly participant: AccountId }
+  | { readonly decisionOwner: AccountId };
 
 /**
  * Forge SQL behind single statements, each safe to repeat. Only the engine calls the write methods.

@@ -64,6 +64,12 @@ export type CardStatus = 'present' | 'missing' | 'no_confluence';
 /** Whether each seat can read an object: the owner always, the other seat as checked while that person was present. */
 export type Readers = Readonly<Record<SeatId, boolean>>;
 
+/** The work item's assignee, whom `routeOwner` falls back to for a real seat with no matching domain. */
+export interface Assignee {
+  readonly accountId: AccountId;
+  readonly displayName: string;
+}
+
 /** One breakout. */
 export interface Collab {
   readonly id: CollabId;
@@ -74,6 +80,8 @@ export interface Collab {
   readonly replayed: boolean;
   /** The seeded scenario of a demo collab, so a replay finds its recorded replies; null for a real collab. */
   readonly scenarioId: ScenarioId | null;
+  /** The work item's assignee as the open read found it; null when it had none. */
+  readonly assignee: Assignee | null;
   readonly initiatorSeat: SeatId;
   readonly phase: Phase;
   /** Rises by one on every phase change; notices carry it. */

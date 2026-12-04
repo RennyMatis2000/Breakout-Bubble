@@ -1,4 +1,12 @@
-import type { AccountId, CardStatus, EvidenceKind, ObjectId, PersonaId, ScenarioId } from './types';
+import type {
+  AccountId,
+  Assignee,
+  CardStatus,
+  EvidenceKind,
+  ObjectId,
+  PersonaId,
+  ScenarioId,
+} from './types';
 
 /** One object a lens read returned, before it is stored as evidence. */
 export interface LensObject {
@@ -43,18 +51,20 @@ export interface PersonaLens {
   readonly readableByOther: readonly ObjectId[];
 }
 
-/** The reads for opening a collab: both persona lenses for a demo, the initiator's lens for a real collab. */
+/** The reads for opening a collab: both persona lenses for a demo, the initiator's lens for a real collab, and in both the work item with its assignee, which `openCollab` stores on the collab. */
 export type OpenLenses =
   | {
       readonly kind: 'demo';
       readonly scenarioId: ScenarioId;
       readonly workItem: LensObject;
+      readonly assignee: Assignee | null;
       readonly initiator: PersonaLens;
       readonly other: PersonaLens;
     }
   | {
       readonly kind: 'real';
       readonly workItem: LensObject;
+      readonly assignee: Assignee | null;
       readonly initiator: { readonly displayName: string; readonly lens: SeatLens };
       readonly other: { readonly accountId: AccountId; readonly displayName: string };
     };

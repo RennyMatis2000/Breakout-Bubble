@@ -101,6 +101,14 @@ export class InMemoryStore implements CollabStore {
     const found = this.tables.collab.filter((collab) => {
       if ('workItemKey' in filter) return collab.workItemKey === filter.workItemKey;
       if ('activeKey' in filter) return collab.activeKey === filter.activeKey;
+      if ('decisionOwner' in filter) {
+        return this.tables.decision.some(
+          (decision) =>
+            decision.collabId === collab.id &&
+            'accountId' in decision.owner &&
+            decision.owner.accountId === filter.decisionOwner,
+        );
+      }
       return this.tables.seat.some(
         (seat) => seat.collabId === collab.id && seat.accountId === filter.participant,
       );

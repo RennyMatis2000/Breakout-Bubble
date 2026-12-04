@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { Collab, Decision, Turn } from '../domain';
+import type { AccountId, Collab, Decision, Seat, SeatId, Turn } from '../domain';
 import { FaultyStore, InjectedCrash } from './faulty-store';
 import { InlineQueue } from './inline-queue';
 import { InMemoryStore } from './memory-store';
@@ -11,6 +11,7 @@ const collab: Collab = {
   kind: 'demo',
   replayed: false,
   scenarioId: 'settings-sync',
+  assignee: null,
   initiatorSeat: 'A',
   phase: 'sealing',
   version: 2,
@@ -104,6 +105,32 @@ describe('InMemoryStore', () => {
     expect(await record(store)).toBe(0);
     await store.update('decision', { id: decision.id }, { status: 'decided', choice: 'A' });
     expect(await record(store)).toBe(1);
+  });
+
+  it('finds a decision routed to an assignee who holds no seat by its owner, not as a participant', async () => {
+    const store = new InMemoryStore();
+    const real: Collab = {
+      ...collab,
+      kind: 'real',
+      scenarioId: null,
+      assignee: { accountId: 'assignee-1', displayName: 'Jordan' },
+    };
+    const seat = (id: SeatId, accountId: AccountId): Seat => ({
+      collabId: 'c1',
+      seat: id,
+      kind: 'account',
+      persona: null,
+      accountId,
+      displayName: accountId,
+      domain: null,
+      cardStatus: 'present',
+    });
+    await store.insert('collab', [real]);
+    await store.insert('seat', [seat('A', 'initiator-1'), seat('B', 'invitee-1')]);
+    await store.insert('decision', [{ ...decision, owner: { accountId: 'assignee-1' } }]);
+    expect(await store.findCollabs({ participant: 'assignee-1' })).toEqual([]);
+    expect(await store.findCollabs({ decisionOwner: 'assignee-1' })).toEqual([real]);
+    expect(await store.findCollabs({ decisionOwner: 'initiator-1' })).toEqual([]);
   });
 
   it('expires leases so a fenced claim can take the turn over', async () => {
