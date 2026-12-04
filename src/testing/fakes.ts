@@ -28,6 +28,12 @@ export class FixedClock implements Clock {
   advance(milliseconds: number): void {
     this.current += milliseconds;
   }
+
+  /** Passes a wait at once by moving the clock, so a queue on this clock redelivers after a delay without real time. */
+  sleep(milliseconds: number): Promise<void> {
+    this.advance(milliseconds);
+    return Promise.resolve();
+  }
 }
 
 /** A model that answers from a script and records every call; a spent script reports a provider error. */

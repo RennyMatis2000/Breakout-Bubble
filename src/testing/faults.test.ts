@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { AccountId, Collab, Decision, Seat, SeatId, Turn } from '../domain';
 import { FaultyStore, InjectedCrash } from './faulty-store';
+import { FixedClock } from './fakes';
 import { InlineQueue } from './inline-queue';
 import { InMemoryStore } from './memory-store';
 
@@ -215,7 +216,7 @@ describe('InlineQueue', () => {
   });
 
   it('redelivers an event whose consumer crashed or asked for a retry', async () => {
-    const queue = new InlineQueue();
+    const queue = new InlineQueue(new FixedClock());
     await queue.push([{ collabId: 'c1', turnId: 't1' }]);
     let calls = 0;
     const report = await queue.drain(() => {
@@ -226,6 +227,28 @@ describe('InlineQueue', () => {
     });
     expect(report).toEqual({ deliveries: 3, crashed: 1, retried: 1 });
     expect(queue.waiting).toHaveLength(0);
+  });
+
+  it('holds a retried event for its delay, so a retry after a 60-second reset takes two calls', async () => {
+    const clock = new FixedClock();
+    const resetAt = clock.now().getTime() + 60_000;
+    const queue = new InlineQueue(clock);
+    await queue.push([{ collabId: 'c1', turnId: 't1' }]);
+    let calls = 0;
+    const report = await queue.drain(
+      () => {
+        calls += 1;
+        return Promise.resolve(
+          clock.now().getTime() < resetAt
+            ? { status: 'retry', afterSeconds: 60 }
+            : { status: 'done' },
+        );
+      },
+      { maxDeliveries: 5 },
+    );
+    expect(calls).toBe(2);
+    expect(report).toEqual({ deliveries: 2, crashed: 0, retried: 1 });
+    expect(clock.now().getTime()).toBe(resetAt);
   });
 
   it('delivers copies of one event at the same time', async () => {
