@@ -3,17 +3,37 @@ import { parse } from 'yaml';
 
 const allowedEgress = new Set(['api.cloudflare.com', 'api.groq.com']);
 
+/** The REST calls the records give the app, each with the scope sets Atlassian's spec accepts for it; the manifest must declare one whole set. */
+export const scopesForCalls: readonly {
+  readonly call: string;
+  readonly anyOf: readonly (readonly string[])[];
+}[] = [
+  {
+    call: 'POST /wiki/rest/api/content/{id}/label, which labels each agent card',
+    anyOf: [['write:confluence-content'], ['read:label:confluence', 'write:label:confluence']],
+  },
+  {
+    call: 'the v2 page reads, creates, updates and content properties',
+    anyOf: [['read:page:confluence', 'write:page:confluence']],
+  },
+  { call: 'GET /wiki/rest/api/search, the CQL searches', anyOf: [['search:confluence']] },
+  { call: 'GET /wiki/api/v2/spaces', anyOf: [['read:space:confluence']] },
+  {
+    call: 'the work item, comment, entity property, issue link and remote link writes',
+    anyOf: [['write:jira-work']],
+  },
+  { call: 'GET /rest/api/3/search/jql and the work item reads', anyOf: [['read:jira-work']] },
+];
+
 type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
 
 const isRecord = (value: Json | undefined): value is { [key: string]: Json } =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 
-const manifest = parse(readFileSync('manifest.yml', 'utf8')) as Json;
-const violations: string[] = [];
-
-if (!isRecord(manifest)) {
-  violations.push('manifest.yml does not hold a YAML mapping.');
-} else {
+/** Every way the manifest breaks the $0 billing rule or leaves a call the app makes without its scopes. */
+export const manifestProblems = (manifest: Json): string[] => {
+  if (!isRecord(manifest)) return ['manifest.yml does not hold a YAML mapping.'];
+  const violations: string[] = [];
   const modules = manifest['modules'];
   if (isRecord(modules)) {
     for (const moduleType of Object.keys(modules)) {
@@ -67,6 +87,16 @@ if (!isRecord(manifest)) {
     }
   }
 
+  const scopes = isRecord(permissions) ? permissions['scopes'] : undefined;
+  const declared = new Set(Array.isArray(scopes) ? scopes : []);
+  for (const { call, anyOf } of scopesForCalls) {
+    if (!anyOf.some((set) => set.every((scope) => declared.has(scope)))) {
+      violations.push(
+        `permissions.scopes cannot authorise ${call}: declare ${anyOf.map((set) => set.join(' and ')).join(', or ')}.`,
+      );
+    }
+  }
+
   const findImpersonation = (value: Json, path: string): void => {
     if (Array.isArray(value)) {
       value.forEach((item, index) => findImpersonation(item, `${path}[${index}]`));
@@ -82,19 +112,23 @@ if (!isRecord(manifest)) {
     }
   };
   findImpersonation(manifest, 'manifest');
-}
+  return violations;
+};
 
-if (violations.length > 0) {
-  process.stderr.write(
-    [
-      `check-manifest: ${violations.length} violation(s):`,
-      ...violations.map((v) => `  ${v}`),
-      '',
-    ].join('\n'),
-  );
-  process.exitCode = 1;
-} else {
-  process.stdout.write(
-    'check-manifest: no llm or container module, no remote, egress only to the two model providers, no impersonation.\n',
-  );
+if (import.meta.main) {
+  const violations = manifestProblems(parse(readFileSync('manifest.yml', 'utf8')) as Json);
+  if (violations.length > 0) {
+    process.stderr.write(
+      [
+        `check-manifest: ${violations.length} violation(s):`,
+        ...violations.map((v) => `  ${v}`),
+        '',
+      ].join('\n'),
+    );
+    process.exitCode = 1;
+  } else {
+    process.stdout.write(
+      'check-manifest: no llm or container module, no remote, egress only to the two model providers, no impersonation, and the scopes of every call the app makes.\n',
+    );
+  }
 }

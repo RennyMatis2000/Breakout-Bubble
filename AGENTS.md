@@ -16,9 +16,9 @@ Breakout Bubble is one Atlassian Forge app for Jira, with Confluence optional, p
 - `npm run ci` runs every check below in order and stops at the first failure: `typecheck`, `lint`, `format:check`, `depcruise`, `check:comments`, `check:docs`, `check:manifest`, `test`, `secrets`, `audit:actions`. CI runs the same command. It never runs `e2e/`.
 - `npm run format` formats everything Prettier covers.
 - `npm run e2e` runs the Playwright specs against the deployed app (see Verification).
-- `npm run test` runs Vitest over the files `vitest.config.mts` includes: `src/**/*.test.{ts,tsx}`, `baseline/**/*.test.ts` and `e2e/**/*.test.ts`; Playwright runs only `e2e/**/*.spec.ts`. The config is `.mts` because `package.json` sets no `type`, so a `.ts` config would load as CommonJS.
+- `npm run test` runs Vitest over the files `vitest.config.mts` includes: `src/**/*.test.{ts,tsx}`, `baseline/**/*.test.ts`, `e2e/**/*.test.ts` and `scripts/**/*.test.ts`; Playwright runs only `e2e/**/*.spec.ts`. The config is `.mts` because `package.json` sets no `type`, so a `.ts` config would load as CommonJS.
 - `npm run baseline` runs the comparison harness, `baseline/cli.ts`, which the baseline PR adds, under `node --import ./scripts/resolve-ts.ts`. That hook resolves the extensionless and directory imports src uses, gives a JSON import its type attribute and runs every `.ts` as ESM, so `baseline/` imports `src/domain`, `src/testing` and the rest exactly as src does, and `tsc` checks it with the same settings.
-- Scripts in `scripts/` run with plain `node` (type stripping): erasable TypeScript only, explicit `.ts` extensions on relative imports, output through `process.stdout` and `process.stderr`.
+- Scripts in `scripts/` run with plain `node` (type stripping): erasable TypeScript only, explicit `.ts` extensions on relative imports, output through `process.stdout` and `process.stderr`. A check with rules worth testing exports them as a pure function and runs only under `if (import.meta.main)`, so its `*.test.ts` imports the function without running the check.
 
 ## Layout and ownership
 
@@ -50,7 +50,7 @@ Each rule in `docs/decisions/guardrails.md` has a check in `npm run ci`:
 - Strict types: `tsconfig.json`. Formatting: Prettier.
 - Comments: `scripts/check-comments.ts` (below).
 - Docs: `scripts/check-docs.ts` (below).
-- $0 billing: `scripts/check-manifest.ts` fails on an `llm` or container module, a remote, egress outside `api.cloudflare.com` and `api.groq.com`, or any `allowImpersonation`.
+- $0 billing: `scripts/check-manifest.ts` fails on an `llm` or container module, a remote, egress outside `api.cloudflare.com` and `api.groq.com`, or any `allowImpersonation`. It also fails when `permissions.scopes` cannot authorise a REST call the records give the app (`scopesForCalls`, read from Atlassian's spec with the Forge MCP tool `get-api-required-scopes`). The app is on granular Confluence scopes, so labelling an agent card (`POST /wiki/rest/api/content/{id}/label`, since the v2 create-page body takes no labels) needs `read:label:confluence` and `write:label:confluence`. Add a row there when a PR adds a REST call, and run `forge lint --non-interactive` after any scope change: a scope change makes the next deploy a major version.
 - Secrets: gitleaks in `npm run ci` and in `.githooks/pre-commit`, which also refuses to commit a git-ignored path. gitleaks never scans the paths `.gitleaks.toml` allowlists (`.env`, `e2e/.auth/`, `.claude/proof/` and the rest), so `scripts/check-secret-paths.ts` reads that list and fails `npm run secrets` and the hook when any of those paths is tracked or staged; an untracked local `.env` passes. Write each allowlisted path as a `'''…'''` literal the script can read. Model API keys live in Forge encrypted variables (`forge variables set --encrypt`); developer keys for the baseline live in a local `.env`, which git ignores.
 - CI supply chain: zizmor over `.github/`, actions pinned to full commit SHAs, `contents: read`, installs from the lockfile, stale runs cancelled, and a Dependabot cooldown of 7 days (zizmor flags anything shorter).
 

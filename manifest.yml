@@ -202,6 +202,8 @@ permissions:
     - write:page:confluence
     - read:space:confluence
     - write:space:confluence
+    - read:label:confluence
+    - write:label:confluence
   external:
     fetch:
       backend:
