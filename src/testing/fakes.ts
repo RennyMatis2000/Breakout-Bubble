@@ -1,0 +1,109 @@
+import type {
+  CollabNotice,
+  DecisionPage,
+  LensObject,
+  ModelCall,
+  ModelOutcome,
+  ObjectId,
+  PublishOutcome,
+  RoutePing,
+  SeatLens,
+} from '../domain';
+import type { Clock, DecisionPublisher, LensSource, ModelAdapter, Notifier } from '../engine';
+
+/** A clock that moves only when the test moves it. */
+export class FixedClock implements Clock {
+  private current: number;
+
+  constructor(start: string = '2026-12-05T09:00:00.000Z') {
+    this.current = Date.parse(start);
+  }
+
+  now(): Date {
+    return new Date(this.current);
+  }
+
+  advance(milliseconds: number): void {
+    this.current += milliseconds;
+  }
+}
+
+/** A model that answers from a script and records every call; a spent script reports a provider error. */
+export class ScriptedModel implements ModelAdapter {
+  readonly calls: ModelCall[] = [];
+  private readonly script: ModelOutcome[];
+  private readonly pings: readonly RoutePing[];
+
+  constructor(script: readonly ModelOutcome[], pings: readonly RoutePing[] = []) {
+    this.script = [...script];
+    this.pings = pings;
+  }
+
+  call(call: ModelCall): Promise<ModelOutcome> {
+    this.calls.push(call);
+    const next = this.script.shift();
+    return Promise.resolve(
+      next ?? {
+        status: 'provider-error',
+        route: 'replay',
+        code: 'script-spent',
+        retryAfterSeconds: 60,
+      },
+    );
+  }
+
+  ping(): Promise<readonly RoutePing[]> {
+    return Promise.resolve(this.pings);
+  }
+}
+
+/** A lens source over fixed objects, readable by the present reader as listed. */
+export class FixtureLensSource implements LensSource {
+  private readonly objects: readonly LensObject[];
+  private readonly readable: ReadonlySet<ObjectId>;
+
+  constructor(objects: readonly LensObject[], readable: readonly ObjectId[]) {
+    this.objects = objects;
+    this.readable = new Set(readable);
+  }
+
+  read(): Promise<SeatLens> {
+    return Promise.resolve({ objects: structuredClone(this.objects) });
+  }
+
+  readableBy(objectIds: readonly ObjectId[]): Promise<readonly ObjectId[]> {
+    return Promise.resolve(objectIds.filter((id) => this.readable.has(id)));
+  }
+}
+
+/** A notifier that keeps every notice. */
+export class RecordingNotifier implements Notifier {
+  readonly notices: CollabNotice[] = [];
+
+  notify(notice: CollabNotice): Promise<void> {
+    this.notices.push(notice);
+    return Promise.resolve();
+  }
+}
+
+/** A publisher that keeps every page and answers as told. */
+export class RecordingPublisher implements DecisionPublisher {
+  readonly pages: DecisionPage[] = [];
+  private readonly answer: (page: DecisionPage) => PublishOutcome;
+
+  constructor(
+    answer: (page: DecisionPage) => PublishOutcome = (page) => ({
+      status: 'published',
+      pageId: page.pageId ?? `page-${page.collabId}`,
+      pageVersion: page.collabVersion,
+      url: `https://example.invalid/wiki/pages/${page.collabId}`,
+    }),
+  ) {
+    this.answer = answer;
+  }
+
+  publish(page: DecisionPage): Promise<PublishOutcome> {
+    this.pages.push(page);
+    return Promise.resolve(this.answer(page));
+  }
+}

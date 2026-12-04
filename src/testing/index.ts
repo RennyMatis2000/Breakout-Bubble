@@ -1,0 +1,13 @@
+export { FakeEngine, scriptedCollabs } from './fake-engine';
+export { FaultyStore, InjectedCrash } from './faulty-store';
+export type { CrashPlan } from './faulty-store';
+export {
+  FixedClock,
+  FixtureLensSource,
+  RecordingNotifier,
+  RecordingPublisher,
+  ScriptedModel,
+} from './fakes';
+export { InlineQueue } from './inline-queue';
+export type { Consumer, DrainOptions, DrainReport } from './inline-queue';
+export { InMemoryStore } from './memory-store';

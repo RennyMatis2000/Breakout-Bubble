@@ -1,0 +1,176 @@
+import type {
+  AccountId,
+  Ask,
+  BriefItem,
+  Collab,
+  CollabId,
+  CollabNotice,
+  CollabState,
+  Decision,
+  DecisionPage,
+  EvidenceObject,
+  Gap,
+  Hold,
+  ModelCall,
+  ModelOutcome,
+  NewLogEntry,
+  ObjectId,
+  Position,
+  PublishOutcome,
+  Review,
+  RoutePing,
+  Seat,
+  SeatLens,
+  SiteUsage,
+  Turn,
+  TurnId,
+  UtcDay,
+} from '../domain';
+
+/** The rows of each collab table, by table name. */
+export type Tables = {
+  collab: Collab;
+  seat: Seat;
+  evidence: EvidenceObject;
+  brief_item: BriefItem;
+  turn: Turn;
+  position: Position;
+  review: Review;
+  gap: Gap;
+  ask: Ask;
+  hold: Hold;
+  decision: Decision;
+  site_usage: SiteUsage;
+};
+
+/** A collab table; `log_entry` is reached only through `appendLog`. */
+export type TableName = keyof Tables;
+
+/** Tables whose rows never change once inserted. */
+export type InsertOnlyTable = 'position' | 'review';
+
+/** Tables the store may update. */
+export type UpdatableTable = Exclude<TableName, InsertOnlyTable>;
+
+/** The unique keys `INSERT IGNORE` honours, per table; every adapter enforces the same ones. */
+export const uniqueKeys: { readonly [T in TableName]: readonly (readonly (keyof Tables[T])[])[] } =
+  {
+    collab: [['id'], ['activeKey']],
+    seat: [['collabId', 'seat']],
+    evidence: [['collabId', 'seat', 'objectId']],
+    brief_item: [['collabId', 'objectId']],
+    turn: [['id']],
+    position: [['collabId', 'seat']],
+    review: [['collabId', 'seat']],
+    gap: [['id']],
+    ask: [['id']],
+    hold: [['collabId', 'itemKind', 'itemId']],
+    decision: [['id']],
+    site_usage: [['day']],
+  };
+
+/** One column condition: equal, one of, not equal, or an ordered bound. */
+export type Condition<V> =
+  | V
+  | { readonly in: readonly V[] }
+  | { readonly ne: V }
+  | (V extends number | string ? { readonly lt: V } | { readonly gte: V } : never);
+
+/** Column conditions, all of which must hold. */
+export type Where<R> = { readonly [K in keyof R]?: Condition<R[K]> };
+
+/** The guard of a conditional statement: every column condition, and one of `or` when given. */
+export type Guard<R> = Where<R> & { readonly or?: readonly Where<R>[] };
+
+/** A collab guard may also require that no decision of the collab is open. */
+export type CollabGuard = Guard<Collab> & { readonly noOpenDecision?: true };
+
+/** The guard for one table. */
+export type GuardFor<T extends UpdatableTable> = T extends 'collab'
+  ? CollabGuard
+  : Guard<Tables[T]>;
+
+/** Column changes: a value, or `{ add }` on a numeric column. */
+export type Patch<R> = {
+  readonly [K in keyof R]?: R[K] | (R[K] extends number ? { readonly add: number } : never);
+};
+
+/** Which collabs to find. */
+export type CollabFilter =
+  | { readonly workItemKey: string }
+  | { readonly activeKey: string }
+  | { readonly participant: AccountId };
+
+/**
+ * Forge SQL behind single statements, each safe to repeat. Only the engine calls the write methods.
+ */
+export interface CollabStore {
+  load(collabId: CollabId): Promise<CollabState | null>;
+  findCollabs(filter: CollabFilter): Promise<readonly Collab[]>;
+  readUsage(day: UtcDay): Promise<SiteUsage | null>;
+  /** `INSERT IGNORE`: rows whose unique key exists are skipped; returns the rows inserted. */
+  insert<T extends TableName>(table: T, rows: readonly Tables[T][]): Promise<number>;
+  /** Inserts decisions only while the collab is `reviewing`; returns the rows inserted. */
+  insertDecisionsWhileReviewing(collabId: CollabId, rows: readonly Decision[]): Promise<number>;
+  /** One conditional `UPDATE`; returns the rows changed. */
+  update<T extends UpdatableTable>(
+    table: T,
+    guard: GuardFor<T>,
+    patch: Patch<Tables[T]>,
+  ): Promise<number>;
+  /** Appends once per `(collabId, effectKey)`; returns whether a row was added. There is no update or delete. */
+  appendLog(entry: NewLogEntry): Promise<boolean>;
+}
+
+/** One queue event: the collab and the turn, nothing else. */
+export interface TurnEvent {
+  readonly collabId: CollabId;
+  readonly turnId: TurnId;
+}
+
+/** Pushes turn events; the Forge adapter uses one concurrency key per install at limit 2. */
+export interface TurnQueue {
+  push(events: readonly TurnEvent[]): Promise<void>;
+}
+
+/** What the consumer tells the queue: done, or deliver again after a delay. */
+export type DeliveryOutcome =
+  { readonly status: 'done' } | { readonly status: 'retry'; readonly afterSeconds: number };
+
+/** Publishes content-free notices. */
+export interface Notifier {
+  notify(notice: CollabNotice): Promise<void>;
+}
+
+/** The time; the domain never reads a clock of its own. */
+export interface Clock {
+  now(): Date;
+}
+
+/** One lens source: seeded personas, a present account, or fixtures. */
+export interface LensSource {
+  read(workItemKey: string): Promise<SeatLens>;
+  /** Which of these objects the present reader can read. */
+  readableBy(objectIds: readonly ObjectId[]): Promise<readonly ObjectId[]>;
+}
+
+/** The only way to a model: Cloudflare, Groq or replay. */
+export interface ModelAdapter {
+  call(call: ModelCall): Promise<ModelOutcome>;
+  ping(): Promise<readonly RoutePing[]>;
+}
+
+/** Creates or updates the decision page and links it from the work item. */
+export interface DecisionPublisher {
+  publish(page: DecisionPage): Promise<PublishOutcome>;
+}
+
+/** Every port the engine and the worker see. */
+export interface Ports {
+  readonly store: CollabStore;
+  readonly queue: TurnQueue;
+  readonly notifier: Notifier;
+  readonly clock: Clock;
+  readonly model: ModelAdapter;
+  readonly publisher: DecisionPublisher;
+}
