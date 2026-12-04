@@ -19,6 +19,7 @@
     "check:manifest": "node scripts/check-manifest.ts",
     "check:supply-chain": "node scripts/check-supply-chain.ts",
     "test": "vitest run",
+    "test:live": "node --import ./scripts/resolve-ts.ts src/model/routes.live.ts",
     "secrets": "node scripts/check-secret-paths.ts && gitleaks dir . --config .gitleaks.toml --redact --no-banner",
     "audit:actions": "uvx zizmor@1.33.1 --offline .",
     "e2e": "playwright test",
