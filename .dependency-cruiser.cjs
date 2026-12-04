@@ -45,10 +45,38 @@ const onlyOwnerImports = (pkg, owner) => ({
   to: { path: `(^|/)node_modules/${pkg}/` },
 });
 
+const wiringEntry = '^src/engine/ports\\.ts$';
+
+const moduleEntries = ['^src/[^/]+/index\\.tsx?$', wiringEntry];
+
 module.exports = {
   forbidden: [
     ...layoutRules,
     ...pureModules,
+    {
+      name: 'modules-meet-only-at-their-index',
+      comment:
+        'A module reaches another only through its index.ts (decision 0007); src/engine/ports.ts is the one other entry, for wiring.',
+      severity: 'error',
+      from: { path: '^src/([^/]+)/' },
+      to: { path: '^src/', pathNot: ['^src/$1/', ...moduleEntries] },
+    },
+    {
+      name: 'root-and-baseline-meet-modules-only-at-their-index',
+      comment:
+        'src/index.ts and baseline/ reach a module only through its index.ts or the wiring entry.',
+      severity: 'error',
+      from: { path: '^(src/index\\.ts$|baseline/)' },
+      to: { path: '^src/[^/]+/', pathNot: moduleEntries },
+    },
+    {
+      name: 'only-wiring-reaches-the-store-port',
+      comment:
+        'Only engine writes collab tables: CollabStore, Ports and CreateEngine live in src/engine/ports.ts, which only the engine, the composition root, the fakes and the baseline import.',
+      severity: 'error',
+      from: { pathNot: '^(src/(engine|testing)/|src/index\\.ts$|baseline/)' },
+      to: { path: wiringEntry },
+    },
     onlyOwnerImports('@forge/sql', 'store'),
     onlyOwnerImports('@forge/realtime', 'notify'),
     {

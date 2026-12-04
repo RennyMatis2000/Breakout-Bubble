@@ -13,11 +13,9 @@ import type {
   PhaseSummary,
   QueryResult,
   SeatId,
-  SeededHistory,
   TurnId,
   WaitingDecisionSummary,
 } from '../domain';
-import type { Ports } from './ports';
 
 /** Who calls: the account from Forge's context, and the seat they act as. */
 export interface Actor {
@@ -100,10 +98,3 @@ export interface EngineApi {
   /** Opens the recorded run of a demo breakout waiting for quota; a second press returns the same replay. */
   openReplay(input: CollabInput): Promise<CommandResult>;
 }
-
-/**
- * Builds the engine. The composition root hands in the ports and the scenarios' seeded history, as
- * it hands the recorded replies to the replay route; `openCollab` and `acceptInvite` merge a persona
- * seat's history into its memory. There is no seeding command.
- */
-export type CreateEngine = (ports: Ports, seededHistory: SeededHistory) => EngineApi;

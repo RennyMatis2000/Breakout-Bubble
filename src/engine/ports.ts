@@ -22,11 +22,13 @@ import type {
   Review,
   Seat,
   SeatLens,
+  SeededHistory,
   SiteUsage,
   Turn,
   TurnId,
   UtcDay,
 } from '../domain';
+import type { EngineApi } from './api';
 
 /** The rows of each collab table, by table name. */
 export type Tables = {
@@ -168,7 +170,7 @@ export interface DecisionPublisher {
   publish(page: DecisionPage): Promise<PublishOutcome>;
 }
 
-/** Every port the engine and the worker see. */
+/** Every port the engine sees; only the engine holds the store, so only the engine writes collab tables. */
 export interface Ports {
   readonly store: CollabStore;
   readonly queue: TurnQueue;
@@ -177,3 +179,10 @@ export interface Ports {
   readonly model: ModelAdapter;
   readonly publisher: DecisionPublisher;
 }
+
+/**
+ * Builds the engine. The composition root hands in the ports and the scenarios' seeded history, as
+ * it hands the recorded replies to the replay route; `openCollab` and `acceptInvite` merge a persona
+ * seat's history into its memory. There is no seeding command.
+ */
+export type CreateEngine = (ports: Ports, seededHistory: SeededHistory) => EngineApi;

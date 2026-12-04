@@ -8,7 +8,7 @@ import type {
   SiteUsage,
   UtcDay,
 } from '../domain';
-import { uniqueKeys } from '../engine';
+import { uniqueKeys } from '../engine/ports';
 import type {
   CollabFilter,
   CollabStore,
@@ -18,7 +18,7 @@ import type {
   Tables,
   UpdatableTable,
   Where,
-} from '../engine';
+} from '../engine/ports';
 
 type Row = Record<string, unknown>;
 

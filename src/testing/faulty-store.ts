@@ -15,7 +15,7 @@ import type {
   TableName,
   Tables,
   UpdatableTable,
-} from '../engine';
+} from '../engine/ports';
 import type { InMemoryStore } from './memory-store';
 
 /** The crash a fault-injecting fake throws, standing in for a function dying mid-command. */
