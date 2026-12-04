@@ -178,6 +178,6 @@ permissions:
     fetch:
       backend:
         - address: api.cloudflare.com
-          inScopeEUD: false
+          inScopeEUD: true
         - address: api.groq.com
-          inScopeEUD: false
+          inScopeEUD: true
