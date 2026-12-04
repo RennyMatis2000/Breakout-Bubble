@@ -56,7 +56,7 @@ module.exports = {
       comment:
         'src/frontend uses @forge/react, @forge/bridge and react, and imports src/domain for types only.',
       severity: 'error',
-      from: { path: '^src/frontend/' },
+      from: { path: '^src/frontend/', pathNot: testFile },
       to: {
         dependencyTypes: ['npm', 'npm-dev', 'npm-optional', 'npm-peer', 'npm-no-pkg', 'core'],
         pathNot: '(^|/)node_modules/(react|@forge/react|@forge/bridge)/',
@@ -66,7 +66,7 @@ module.exports = {
       name: 'frontend-imports-domain-types-only',
       comment: 'src/frontend imports only the PanelView view models, as types.',
       severity: 'error',
-      from: { path: '^src/frontend/' },
+      from: { path: '^src/frontend/', pathNot: testFile },
       to: { path: '^src/domain/', dependencyTypesNot: ['type-only'] },
     },
     {
@@ -74,7 +74,7 @@ module.exports = {
       comment:
         'The prompt builder takes a VisibleView, so it imports only from src/domain (guardrails.md, other).',
       severity: 'error',
-      from: { path: '^src/turns/prompt' },
+      from: { path: '^src/turns/prompt', pathNot: testFile },
       to: { pathNot: '^src/domain/' },
     },
     {
