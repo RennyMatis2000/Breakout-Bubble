@@ -58,6 +58,35 @@ modules:
     - key: main
       engine: mysql
 
+  jira:entityProperty:
+    - key: seed-tag-issue
+      entityType: issue
+      propertyKey: breakoutbubble_seed
+      values:
+        - path: scenarioId
+          type: string
+          searchAlias: breakoutbubble_scenario
+        - path: seedKey
+          type: string
+          searchAlias: breakoutbubble_seedkey
+        - path: persona
+          type: string
+          searchAlias: breakoutbubble_persona
+
+  confluence:contentProperty:
+    - key: seed-tag-page
+      propertyKey: breakoutbubble_seed
+      values:
+        - path: scenarioId
+          type: string
+          searchAlias: breakoutbubble_scenario
+        - path: seedKey
+          type: string
+          searchAlias: breakoutbubble_seedkey
+        - path: persona
+          type: string
+          searchAlias: breakoutbubble_persona
+
   rovo:agent:
     - key: breakout-bubble-agent
       name: Breakout Bubble

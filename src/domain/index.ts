@@ -7,5 +7,7 @@ export type * from './panel';
 export type * from './calls';
 export type * from './page';
 export type * from './budget';
+export type * from './seed-tag';
 export { briefKinds, evidenceLimits, neverTrimmed, promptBudget, trimOrder } from './budget';
 export { cardLabel, scenarioLimits, scenarioProblems } from './scenario';
+export { seedTagAliases, seedTagKey, seedTags } from './seed-tag';
