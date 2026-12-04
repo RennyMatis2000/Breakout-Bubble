@@ -31,3 +31,4 @@ Prototype to settle it: PR-0: run the schema migration on install on a demo site
 - The sql module is declared from the first deploy, since adding it later is a major version.
 - No Confluence module reads app storage until a spike shows whether one install across Jira and Confluence shares it; decision pages are written through Confluence REST.
 - Refined 4 Dec 2026 in architecture.md, which holds the schema: a turn table as the outbox and a unique active_key so concurrent opens converge on one collab.
+- Revised 4 Dec 2026 at the owner's request: collab gains scenario_id, the demo scenario a demo collab belongs to (NULL for a real collab), so the replay route and the measured comparison read it from the collab; the store PR adds the column.
