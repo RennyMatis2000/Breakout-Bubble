@@ -1,11 +1,12 @@
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
-import type { ModelCall, RecordedRun, ReplayKey } from '../domain';
+import type { ModelCall, ModelOutcome, RecordedRun, ReplayKey } from '../domain';
 import { modelTools, replyParsers } from '../domain';
 import { createLogger } from '../log';
+import { positionAttempts } from './live-check';
 import type { HttpFetch, HttpRequest, ModelEnv } from './providers';
 import { parseResetSeconds, parseRetryAfter } from './providers';
-import type { ModelIo, ModelRoutesOptions } from './routes';
+import type { ModelIo, ModelRoutes, ModelRoutesOptions } from './routes';
 import { createModelRoutes } from './routes';
 
 const cloudflareUrl = 'https://api.cloudflare.com/client/v4/accounts/acct-1/ai/v1/chat/completions';
@@ -746,4 +747,51 @@ describe('ping', () => {
       ],
     });
   });
+});
+
+describe('the live check', () => {
+  const output = (reply: unknown): ModelOutcome => ({
+    status: 'output',
+    route: 'cloudflare',
+    output: reply,
+    tokensIn: 255,
+    tokensOut: 99,
+  });
+  const bareCitation = output({
+    stance: 'No, the release should not ship yet',
+    claims: [{ text: 'The sync service has not been load tested.', citations: ['10001'] }],
+  });
+  const valid = output(position);
+  const scripted = (outcomes: readonly ModelOutcome[]) => {
+    const queue = [...outcomes];
+    const routes: ModelRoutes = {
+      call: () => {
+        const next = queue.shift();
+        return next === undefined
+          ? Promise.reject(new Error('no outcome left'))
+          : Promise.resolve(next);
+      },
+      ping: () => Promise.resolve({ routes: [], activeCheckSet: null }),
+    };
+    return { routes, left: () => queue.length };
+  };
+
+  it.each([
+    ['a valid position at once', [valid, valid], [true]],
+    ['a position citing a bare 10001, then a valid one', [bareCitation, valid], [false, true]],
+    ['two invalid positions', [bareCitation, bareCitation, valid], [false, false]],
+    [
+      'a rate limit, which it does not retry',
+      [{ status: 'rate-limited', route: 'groq', retryAfterSeconds: 8 } as const, valid],
+      [null],
+    ],
+  ] as const)(
+    "gives a route's position the one retry Flow 9 gives a turn: %s",
+    async (_name, outcomes, verdicts) => {
+      const { routes, left } = scripted(outcomes);
+      const attempts = await positionAttempts(routes, callOf(), () => 0);
+      expect(attempts.map(({ verdict }) => verdict?.ok ?? null)).toEqual(verdicts);
+      expect(left()).toBe(outcomes.length - verdicts.length);
+    },
+  );
 });

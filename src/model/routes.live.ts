@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { ModelCall } from '../domain';
-import { modelTools, parsePosition, promptBudget } from '../domain';
+import { modelTools, promptBudget } from '../domain';
 import { createLogger } from '../log';
+import type { LiveAttempt } from './live-check';
+import { liveAttemptLimit, positionAttempts } from './live-check';
 import type { HttpFetch, ModelEnv } from './providers';
 import { liveRouteConfigs } from './providers';
 import { createModelRoutes } from './routes';
@@ -11,6 +13,15 @@ const envFile = process.env['BB_ENV_FILE']?.trim() ?? '';
 
 const write = (line: string): void => {
   process.stdout.write(`${line}\n`);
+};
+
+const describeAttempt = ({ outcome, verdict, latencyMs }: LiveAttempt): string => {
+  if (outcome.status !== 'output') {
+    return `${outcome.status}${'code' in outcome ? ` ${outcome.code}` : ''} in ${String(latencyMs)} ms`;
+  }
+  const tokens = `${String(outcome.tokensIn)} tokens in, ${String(outcome.tokensOut)} tokens out`;
+  const parsed = verdict === null || verdict.ok ? 'parsed' : `invalid: ${verdict.reason}`;
+  return `position in ${String(latencyMs)} ms, ${tokens}, ${parsed}`;
 };
 
 const freeEndpoint = (env: ModelEnv): ReadonlySet<string> =>
@@ -36,7 +47,7 @@ const sample: ModelCall = {
 };
 
 await test(
-  'both free model routes answer a ping and a valid position, and nothing else is called',
+  `both free model routes answer a ping and a valid position within ${String(liveAttemptLimit)} attempts, and nothing else is called`,
   {
     skip:
       envFile === ''
@@ -68,22 +79,21 @@ await test(
 
     for (const config of liveRouteConfigs) {
       const routes = createModelRoutes({ io, logger, recordedRuns: [], liveRoutes: [config] });
-      const started = Date.now();
-      const outcome = await routes.call(sample);
-      const latencyMs = Date.now() - started;
-      if (outcome.status !== 'output') {
-        assert.fail(
-          `${config.route} returned ${outcome.status}${'code' in outcome ? ` ${outcome.code}` : ''}`,
-        );
+      const attempts = await positionAttempts(routes, sample, Date.now);
+      for (const [at, attempt] of attempts.entries()) {
+        write(`${config.route} attempt ${String(at + 1)}: ${describeAttempt(attempt)}`);
       }
-      write(
-        `${config.route}: position in ${String(latencyMs)} ms, ${String(outcome.tokensIn)} tokens in, ${String(outcome.tokensOut)} tokens out`,
+      const last = attempts.at(-1);
+      assert.ok(last !== undefined);
+      assert.equal(
+        last.outcome.status,
+        'output',
+        `${config.route} returned ${describeAttempt(last)}`,
       );
-      assert.equal(outcome.route, config.route);
-      const parsed = parsePosition(outcome.output);
+      assert.equal('route' in last.outcome ? last.outcome.route : null, config.route);
       assert.ok(
-        parsed.ok,
-        `${config.route}'s position does not parse: ${parsed.ok ? '' : parsed.reason}`,
+        last.verdict?.ok === true,
+        `${config.route}'s position does not parse after ${String(attempts.length)} attempts`,
       );
     }
 
