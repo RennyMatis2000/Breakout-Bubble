@@ -1,5 +1,5 @@
 import { createLogger } from './log';
-import { createModelRoutes } from './model';
+import { createModelRoutes, forgeIo } from './model';
 import { createAdminResolver, createPanelResolver } from './resolvers';
 import { createRovoActions } from './rovo';
 import { requestMigration, runMigrations } from './store';
@@ -14,7 +14,9 @@ const actions = createRovoActions(engine);
 export const panelResolver = createPanelResolver(engine);
 
 /** The admin page's resolver. */
-export const adminResolver = createAdminResolver(createModelRoutes());
+export const adminResolver = createAdminResolver(
+  createModelRoutes({ io: forgeIo, logger, recordedRuns: [] }),
+);
 
 /** The turns queue consumer. */
 export const turnsConsumer = createTurnsConsumer(logger);
