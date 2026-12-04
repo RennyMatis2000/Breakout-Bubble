@@ -38,6 +38,13 @@ const onlyModelCallsProviders = {
       message: 'Only src/model calls outside services: use the ModelAdapter port.',
     },
   ],
+  properties: [
+    {
+      property: 'fetch',
+      message:
+        'Only src/model calls outside services (api.fetch, globalThis.fetch and the like): use the ModelAdapter port. requestJira and requestConfluence stay allowed.',
+    },
+  ],
   imports: {
     paths: [
       {
@@ -93,10 +100,11 @@ export default defineConfig([
     },
   },
   {
-    files: ['src/**/*.{ts,tsx}'],
+    files: ['src/**/*.{ts,tsx}', 'baseline/**/*.ts'],
     ignores: ['src/model/**'],
     rules: {
       'no-restricted-globals': ['error', ...onlyModelCallsProviders.globals],
+      'no-restricted-properties': ['error', ...onlyModelCallsProviders.properties],
       'no-restricted-imports': ['error', onlyModelCallsProviders.imports],
     },
   },
@@ -120,11 +128,7 @@ export default defineConfig([
           property: 'random',
           message: 'The domain core is pure: take random values as arguments.',
         },
-        {
-          object: 'globalThis',
-          property: 'fetch',
-          message: 'The domain core is pure: it makes no calls.',
-        },
+        ...onlyModelCallsProviders.properties,
       ],
       'no-restricted-syntax': [
         'error',

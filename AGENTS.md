@@ -44,7 +44,7 @@ PR-0 fixed the contract both tracks build against. Change it only in a PR that o
 Each rule in `docs/decisions/guardrails.md` has a check in `npm run ci`:
 
 - Layout: `.dependency-cruiser.cjs` (module import table, only `src/store` imports `@forge/sql`, only `src/notify` imports `@forge/realtime`, the frontend reaches the back end only through resolvers and imports `src/domain` for types only, the prompt builder imports only `src/domain`, no app code imports a dev dependency, nothing imports `src/index.ts`).
-- Domain purity, no `fetch` outside `src/model`, `publishGlobal` with a signed token, no `console` outside `src/log/logger.ts`, no `any`, no `@ts-ignore` or `@ts-expect-error` without a reason, no `as VisibleView`: `eslint.config.mjs`.
+- Domain purity, no `fetch` outside `src/model` (the global, the `@forge/api` import, and any `.fetch` property such as `api.fetch` or `globalThis.fetch`, in `src/` and `baseline/`; `requestJira` and `requestConfluence` stay allowed), `publishGlobal` with a signed token, no `console` outside `src/log/logger.ts`, no `any`, no `@ts-ignore` or `@ts-expect-error` without a reason, no `as VisibleView`: `eslint.config.mjs`.
 - Strict types: `tsconfig.json`. Formatting: Prettier.
 - Comments: `scripts/check-comments.ts` (below).
 - Docs: `scripts/check-docs.ts` (below).
