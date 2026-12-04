@@ -1,0 +1,51 @@
+{
+  "name": "breakout-bubble",
+  "version": "0.1.0",
+  "private": true,
+  "license": "UNLICENSED",
+  "engines": {
+    "node": ">=24.22.1"
+  },
+  "scripts": {
+    "prepare": "git config core.hooksPath .githooks",
+    "ci": "npm run typecheck && npm run lint && npm run format:check && npm run depcruise && npm run check:comments && npm run check:docs && npm run check:manifest && npm run check:supply-chain && npm run test && npm run secrets && npm run audit:actions",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "lint": "eslint --max-warnings 0 .",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "depcruise": "depcruise \"{src,baseline}/**/*.{ts,tsx}\" --config .dependency-cruiser.cjs",
+    "check:comments": "node scripts/check-comments.ts",
+    "check:docs": "node scripts/check-docs.ts",
+    "check:manifest": "node scripts/check-manifest.ts",
+    "check:supply-chain": "node scripts/check-supply-chain.ts",
+    "test": "vitest run",
+    "secrets": "node scripts/check-secret-paths.ts && gitleaks dir . --config .gitleaks.toml --redact --no-banner",
+    "audit:actions": "uvx zizmor@1.33.1 --offline .",
+    "e2e": "playwright test",
+    "baseline": "node --import ./scripts/resolve-ts.ts baseline/cli.ts"
+  },
+  "dependencies": {
+    "@forge/api": "^8.5.1",
+    "@forge/bridge": "^7.4.0",
+    "@forge/events": "^3.0.11",
+    "@forge/react": "^12.6.0",
+    "@forge/realtime": "^1.0.3",
+    "@forge/resolver": "^2.0.2",
+    "@forge/sql": "^4.0.11",
+    "react": "^18.3.1"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@playwright/test": "^1.65.1",
+    "@types/node": "^24.10.0",
+    "@types/react": "^18.3.12",
+    "dependency-cruiser": "^18.9.0",
+    "eslint": "^10.16.0",
+    "fast-check": "^4.11.0",
+    "prettier": "^3.10.1",
+    "typescript": "~6.0.3",
+    "typescript-eslint": "^8.74.0",
+    "vitest": "^5.1.2",
+    "yaml": "^2.9.1"
+  }
+}

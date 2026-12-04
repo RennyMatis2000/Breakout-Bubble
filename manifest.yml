@@ -1,0 +1,213 @@
+app:
+  id: ari:cloud:ecosystem::app/84ef0db4-1683-48c0-92b9-f91c99262da1
+  runtime:
+    name: nodejs24.x
+  compatibility:
+    jira:
+      required: true
+    confluence:
+      required: false
+  rovo:
+    tag: bbubble
+    description: Sealed two-agent breakouts on Jira work items, with decisions routed to owners
+    keywords:
+      - breakout
+      - decisions
+      - jira
+      - review
+
+modules:
+  jira:issuePanel:
+    - key: breakout-panel
+      resource: panel
+      render: native
+      resolver:
+        function: panel-resolver-fn
+      title: Breakout Bubble
+      icon: resource:icons;panel.svg
+
+  jira:adminPage:
+    - key: breakout-admin
+      resource: admin
+      render: native
+      resolver:
+        function: admin-resolver-fn
+      title: Breakout Bubble setup
+
+  consumer:
+    - key: turns-consumer
+      queue: turns
+      function: turns-consumer-fn
+    - key: migration-consumer
+      queue: migrations
+      function: migration-consumer-fn
+
+  trigger:
+    - key: migration-on-install
+      function: enqueue-migration-fn
+      events:
+        - avi:forge:installed:app
+        - avi:forge:upgraded:app
+
+  scheduledTrigger:
+    - key: migration-hourly
+      function: enqueue-migration-fn
+      interval: hour
+
+  sql:
+    - key: main
+      engine: mysql
+
+  jira:entityProperty:
+    - key: seed-tag-issue
+      entityType: issue
+      propertyKey: breakoutbubble_seed
+      values:
+        - path: scenarioId
+          type: string
+          searchAlias: breakoutbubble_scenario
+        - path: seedKey
+          type: string
+          searchAlias: breakoutbubble_seedkey
+        - path: persona
+          type: string
+          searchAlias: breakoutbubble_persona
+
+  confluence:contentProperty:
+    - key: seed-tag-page
+      propertyKey: breakoutbubble_seed
+      values:
+        - path: scenarioId
+          type: string
+          searchAlias: breakoutbubble_scenario
+        - path: seedKey
+          type: string
+          searchAlias: breakoutbubble_seedkey
+        - path: persona
+          type: string
+          searchAlias: breakoutbubble_persona
+
+  rovo:agent:
+    - key: breakout-bubble-agent
+      name: Breakout Bubble
+      description: Starts breakouts on Jira work items, reports their phase and lists the decisions waiting on you.
+      prompt: resource:agent-prompt;agent.txt
+      conversationStarters:
+        - Start a breakout on this work item with Sam
+        - Which phase is the breakout on this work item in?
+        - Which decisions are waiting on me?
+      actions:
+        - start-breakout
+        - get-breakout-phase
+        - list-waiting-decisions
+      skills:
+        - breakout-bubble-skill
+
+  action:
+    - key: start-breakout
+      name: Start a breakout
+      function: start-breakout-fn
+      actionVerb: CREATE
+      description: >-
+        Opens a breakout on a Jira work item with Alex or Sam (demo work items) or a teammate. It queues
+        the breakout and returns at once with its id and phase; the person then approves the brief on the
+        work item's panel, and a teammate accepts the invitation.
+      inputs:
+        workItemKey:
+          title: Work item key
+          type: string
+          required: true
+          description: The key of the Jira work item to open the breakout on, as in KAN-1.
+        invitee:
+          title: Invitee
+          type: string
+          required: false
+          description: Who the breakout is with, either Alex or Sam on a demo work item, or the Atlassian account ID of a teammate.
+
+    - key: get-breakout-phase
+      name: Get breakout phase
+      function: get-breakout-phase-fn
+      actionVerb: GET
+      description: >-
+        Returns the status of every breakout on a Jira work item that the signed-in person takes part in:
+        its phase and what it waits for next. It returns status only, never evidence or positions.
+      inputs:
+        workItemKey:
+          title: Work item key
+          type: string
+          required: true
+          description: The key of the Jira work item whose breakouts to report, as in KAN-1.
+
+    - key: list-waiting-decisions
+      name: List decisions waiting on me
+      function: waiting-decisions-fn
+      actionVerb: GET
+      description: >-
+        Returns the breakout decisions whose owner is the signed-in person, each with its title, work item
+        and how long it has waited. It returns status only; the person decides on the work item's panel.
+      inputs:
+        workItemKey:
+          title: Work item key
+          type: string
+          required: false
+          description: Only list decisions on this Jira work item, as in KAN-1; leave empty for all.
+
+  rovo:skill:
+    - key: breakout-bubble-skill
+      source:
+        dir: skills/breakout-bubble
+      dependencies:
+        tools:
+          - start-breakout
+          - get-breakout-phase
+          - list-waiting-decisions
+
+  function:
+    - key: panel-resolver-fn
+      handler: index.panelResolver
+    - key: admin-resolver-fn
+      handler: index.adminResolver
+    - key: turns-consumer-fn
+      handler: index.turnsConsumer
+      timeoutSeconds: 900
+    - key: migration-consumer-fn
+      handler: index.migrationConsumer
+      timeoutSeconds: 900
+    - key: enqueue-migration-fn
+      handler: index.enqueueMigration
+    - key: start-breakout-fn
+      handler: index.startBreakout
+    - key: get-breakout-phase-fn
+      handler: index.getBreakoutPhase
+    - key: waiting-decisions-fn
+      handler: index.listWaitingDecisions
+
+resources:
+  - key: panel
+    path: src/frontend/panel.tsx
+  - key: admin
+    path: src/frontend/admin.tsx
+  - key: icons
+    path: src/frontend/icons
+  - key: agent-prompt
+    path: src/rovo/prompts
+
+permissions:
+  scopes:
+    - read:jira-work
+    - write:jira-work
+    - read:jira-user
+    - search:confluence
+    - read:page:confluence
+    - write:page:confluence
+    - read:space:confluence
+    - write:space:confluence
+    - read:label:confluence
+    - write:label:confluence
+  external:
+    fetch:
+      backend:
+        - address: api.cloudflare.com
+          inScopeEUD: true
+        - address: api.groq.com
+          inScopeEUD: true

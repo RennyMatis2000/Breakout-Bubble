@@ -155,3 +155,12 @@ vite.config.ts.timestamp-*
 .nx/cache
 .nx/workspace-data
 .nx/migrate-runs
+
+# Claude Code: proofs and session state stay local, the verify skill is shared
+.claude/*
+!.claude/skills/
+
+# Playwright output and the sign-in state for the development site
+test-results/
+playwright-report/
+e2e/.auth/

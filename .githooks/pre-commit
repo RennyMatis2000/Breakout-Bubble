@@ -1,0 +1,19 @@
+#!/bin/sh
+set -eu
+
+if ! command -v gitleaks >/dev/null 2>&1; then
+  echo "pre-commit: gitleaks is not on PATH, so this commit is refused." >&2
+  echo "pre-commit: install gitleaks 8.30.1 and put it on PATH (AGENTS.md, Prerequisites)." >&2
+  exit 1
+fi
+
+ignored=$(git diff --cached --name-only --diff-filter=ACMR -z | git check-ignore --no-index -z --stdin | tr '\0' '\n')
+if [ -n "$ignored" ]; then
+  echo "pre-commit: these staged paths are git-ignored and must stay local:" >&2
+  echo "$ignored" >&2
+  exit 1
+fi
+
+node scripts/check-secret-paths.ts >/dev/null
+
+exec gitleaks git --pre-commit --staged --redact --no-banner --config .gitleaks.toml
