@@ -1,0 +1,153 @@
+import js from '@eslint/js';
+import { defineConfig, globalIgnores } from 'eslint/config';
+import tseslint from 'typescript-eslint';
+
+const publishGlobalNeedsToken = [
+  {
+    selector: "CallExpression[callee.name='publishGlobal'][arguments.length<3]",
+    message: 'publishGlobal takes (channel, payload, { token }): pass a signed Realtime token.',
+  },
+  {
+    selector: "CallExpression[callee.property.name='publishGlobal'][arguments.length<3]",
+    message: 'publishGlobal takes (channel, payload, { token }): pass a signed Realtime token.',
+  },
+];
+
+const visibleViewIsBuiltOnlyByDomain = [
+  {
+    selector: "TSAsExpression[typeAnnotation.typeName.name='VisibleView']",
+    message: 'Only visibleSet() in src/domain/visible.ts may produce a VisibleView.',
+  },
+  {
+    selector: "TSTypeAssertion[typeAnnotation.typeName.name='VisibleView']",
+    message: 'Only visibleSet() in src/domain/visible.ts may produce a VisibleView.',
+  },
+];
+
+const domainStaysPure = [
+  {
+    selector: "NewExpression[callee.name='Date'][arguments.length=0]",
+    message: 'The domain core is pure: take the time as an argument, never read the clock.',
+  },
+];
+
+const onlyModelCallsProviders = {
+  globals: [
+    {
+      name: 'fetch',
+      message: 'Only src/model calls outside services: use the ModelAdapter port.',
+    },
+  ],
+  imports: {
+    paths: [
+      {
+        name: '@forge/api',
+        importNames: ['fetch'],
+        message: 'Only src/model calls outside services: use the ModelAdapter port.',
+      },
+    ],
+  },
+};
+
+export default defineConfig([
+  globalIgnores([
+    'docs/decisions/**',
+    'test-results/**',
+    'playwright-report/**',
+    '.claude/**',
+    'e2e/.auth/**',
+  ]),
+  js.configs.recommended,
+  {
+    files: ['**/*.{ts,tsx,mts,cts}'],
+    extends: [tseslint.configs.recommendedTypeChecked, tseslint.configs.strict],
+    languageOptions: {
+      parserOptions: {
+        projectService: true,
+        tsconfigRootDir: import.meta.dirname,
+      },
+    },
+    rules: {
+      'no-console': 'error',
+      '@typescript-eslint/no-explicit-any': 'error',
+      '@typescript-eslint/ban-ts-comment': [
+        'error',
+        {
+          'ts-expect-error': 'allow-with-description',
+          'ts-ignore': 'allow-with-description',
+          'ts-nocheck': true,
+          'ts-check': false,
+          minimumDescriptionLength: 10,
+        },
+      ],
+      '@typescript-eslint/consistent-type-imports': [
+        'error',
+        { fixStyle: 'separate-type-imports' },
+      ],
+      '@typescript-eslint/consistent-type-exports': 'error',
+      'no-restricted-syntax': [
+        'error',
+        ...publishGlobalNeedsToken,
+        ...visibleViewIsBuiltOnlyByDomain,
+      ],
+    },
+  },
+  {
+    files: ['src/**/*.{ts,tsx}'],
+    ignores: ['src/model/**'],
+    rules: {
+      'no-restricted-globals': ['error', ...onlyModelCallsProviders.globals],
+      'no-restricted-imports': ['error', onlyModelCallsProviders.imports],
+    },
+  },
+  {
+    files: ['src/domain/**/*.ts'],
+    rules: {
+      'no-restricted-globals': [
+        'error',
+        ...onlyModelCallsProviders.globals,
+        { name: 'crypto', message: 'The domain core is pure: take random values as arguments.' },
+      ],
+      'no-restricted-properties': [
+        'error',
+        {
+          object: 'Date',
+          property: 'now',
+          message: 'The domain core is pure: take the time as an argument.',
+        },
+        {
+          object: 'Math',
+          property: 'random',
+          message: 'The domain core is pure: take random values as arguments.',
+        },
+        {
+          object: 'globalThis',
+          property: 'fetch',
+          message: 'The domain core is pure: it makes no calls.',
+        },
+      ],
+      'no-restricted-syntax': [
+        'error',
+        ...publishGlobalNeedsToken,
+        ...visibleViewIsBuiltOnlyByDomain,
+        ...domainStaysPure,
+      ],
+    },
+  },
+  {
+    files: ['src/domain/visible.ts'],
+    rules: {
+      'no-restricted-syntax': ['error', ...publishGlobalNeedsToken, ...domainStaysPure],
+    },
+  },
+  {
+    files: ['src/log/logger.ts'],
+    rules: {
+      'no-console': 'off',
+    },
+  },
+  {
+    files: ['**/*.{js,cjs,mjs}'],
+    extends: [tseslint.configs.disableTypeChecked],
+  },
+]);

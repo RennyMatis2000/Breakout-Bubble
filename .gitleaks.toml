@@ -1,0 +1,15 @@
+title = "breakout-bubble"
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Local, git-ignored secrets and output: developer model keys, the Playwright sign-in state and reports, and Claude Code proofs and settings. The pre-commit hook refuses to commit any git-ignored path, so none of these reaches the repository."
+paths = [
+  '''(^|/)\.env(\.local)?$''',
+  '''(^|/)e2e/\.auth/''',
+  '''(^|/)test-results/''',
+  '''(^|/)playwright-report/''',
+  '''(^|/)\.claude/proof/''',
+  '''(^|/)\.claude/settings\.local\.json$''',
+]
