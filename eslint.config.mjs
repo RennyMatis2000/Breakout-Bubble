@@ -56,6 +56,20 @@ const onlyModelCallsProviders = {
   },
 };
 
+const frontendReachesBackEndOnlyThroughResolvers = {
+  imports: {
+    name: '@forge/bridge',
+    allowImportNames: ['invoke', 'makeInvoke', 'realtime', 'view', 'router'],
+    message:
+      'src/frontend reaches the back end only through resolvers: use invoke or makeInvoke, the Realtime subscribe functions, view and router, never a product REST or other data-access helper.',
+  },
+  properties: ['publish', 'publishGlobal'].map((property) => ({
+    object: 'realtime',
+    property,
+    message: 'src/frontend only subscribes to Realtime; src/notify publishes.',
+  })),
+};
+
 export default defineConfig([
   globalIgnores([
     'docs/decisions/**',
@@ -106,6 +120,25 @@ export default defineConfig([
       'no-restricted-globals': ['error', ...onlyModelCallsProviders.globals],
       'no-restricted-properties': ['error', ...onlyModelCallsProviders.properties],
       'no-restricted-imports': ['error', onlyModelCallsProviders.imports],
+    },
+  },
+  {
+    files: ['src/frontend/**/*.{ts,tsx}'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          paths: [
+            ...onlyModelCallsProviders.imports.paths,
+            frontendReachesBackEndOnlyThroughResolvers.imports,
+          ],
+        },
+      ],
+      'no-restricted-properties': [
+        'error',
+        ...onlyModelCallsProviders.properties,
+        ...frontendReachesBackEndOnlyThroughResolvers.properties,
+      ],
     },
   },
   {
