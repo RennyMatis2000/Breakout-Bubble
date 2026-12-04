@@ -35,7 +35,7 @@ const sample: ModelCall = {
   replay: null,
   prompt: {
     system:
-      'You are one agent in a two-agent review. Answer only by calling submit_position. Cite only the object ids given.',
+      'You are one agent in a two-agent review. Answer only by calling submit_position. Cite only the object ids given, each written exactly as it appears before its title, such as jira-comment:10001, never a bare number.',
     user: [
       'Question: should settings sync ship this release?',
       'jira:DEMO-1 (work_item) Sync settings across devices: customers want their settings on every device.',
