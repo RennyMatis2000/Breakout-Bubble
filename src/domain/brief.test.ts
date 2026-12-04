@@ -110,6 +110,27 @@ describe('buildBrief', () => {
     ]);
   });
 
+  it('proposes only the best eight when more than eight objects are relevant', () => {
+    const pages = Array.from({ length: 12 }, (_, at) =>
+      row('A', `confluence:${String(100 + at)}`, {
+        linkedToWorkItem: at % 2 === 0,
+        excerpt: 'Follows KAN-1.',
+      }),
+    );
+    const brief = buildBrief({ collab, evidence: [workItem, ...pages] });
+    expect(brief).toHaveLength(evidenceLimits.briefItems);
+    expect(brief.map((item) => item.objectId)).toEqual([
+      'confluence:100',
+      'confluence:102',
+      'confluence:104',
+      'confluence:106',
+      'confluence:108',
+      'confluence:110',
+      'confluence:101',
+      'confluence:103',
+    ]);
+  });
+
   it("proposes at most eight of the initiator's objects, never one either seat holds as card or memory, each withheld unless both can read it", () => {
     const evidenceRow = fc
       .record({
