@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { AccountId, Collab, Decision, Seat, SeatId, Turn } from '../domain';
+import type { AccountId, Collab, Decision, Seat, SeatId, SiteUsage, Turn } from '../domain';
 import { FaultyStore, InjectedCrash } from './faulty-store';
 import { FixedClock } from './fakes';
 import { InlineQueue } from './inline-queue';
@@ -88,6 +88,33 @@ describe('InMemoryStore', () => {
     const changed = await Promise.all([reveal(store), reveal(store)]);
     expect(changed.sort()).toEqual([0, 1]);
     expect(store.rows('collab', { id: 'c1' })[0]).toMatchObject({ phase: 'reviewing', version: 3 });
+  });
+
+  it('fails an update that would give two rows one unique key, as Forge SQL does, and changes nothing', async () => {
+    const store = new InMemoryStore();
+    const usage = (day: string): SiteUsage => ({
+      day,
+      collabsStarted: 1,
+      tokensIn: 0,
+      tokensOut: 0,
+      byRoute: {},
+    });
+    await store.insert('site_usage', [usage('2026-12-05'), usage('2026-12-06')]);
+    await expect(
+      store.update('site_usage', {}, { day: '2026-12-05', collabsStarted: { add: 1 } }),
+    ).rejects.toMatchObject({
+      code: 'SQL_EXECUTION_ERROR',
+      message: "Duplicate entry '2026-12-05' for key 'site_usage.day'",
+    });
+    expect(store.rows('site_usage')).toEqual([usage('2026-12-05'), usage('2026-12-06')]);
+  });
+
+  it('counts only the rows whose values an update changed, as affected rows do', async () => {
+    const store = new InMemoryStore();
+    await store.insert('collab', [collab, { ...collab, id: 'c2', activeKey: null }]);
+    expect(await store.update('collab', { phase: 'sealing' }, { phase: 'sealing' })).toBe(0);
+    expect(await store.update('collab', { id: 'c2' }, { phase: 'reviewing' })).toBe(1);
+    expect(await store.update('collab', {}, { phase: 'reviewing' })).toBe(1);
   });
 
   it('moves a collab with no decision under a no-open-decision guard', async () => {

@@ -53,6 +53,30 @@ const holds = (actual: unknown, condition: unknown): boolean => {
 const matchesWhere = (row: Row, where: Row): boolean =>
   Object.entries(where).every(([key, condition]) => holds(row[key], condition));
 
+/** What Forge SQL raises when a statement would repeat a unique key: code `SQL_EXECUTION_ERROR` and MySQL's duplicate-entry message. */
+export class DuplicateKeyError extends Error {
+  readonly code = 'SQL_EXECUTION_ERROR';
+
+  constructor(table: TableName, key: readonly string[], values: readonly unknown[]) {
+    super(`Duplicate entry '${values.map(String).join('-')}' for key '${table}.${key.join('_')}'`);
+    this.name = 'DuplicateKeyError';
+  }
+}
+
+const duplicateIn = (table: TableName, rows: readonly Row[]): DuplicateKeyError | null => {
+  for (const key of uniqueKeys[table] as readonly (readonly string[])[]) {
+    const seen = new Set<string>();
+    for (const row of rows) {
+      const values = key.map((column) => row[column]);
+      if (values.some((value) => value === null || value === undefined)) continue;
+      const id = JSON.stringify(values);
+      if (seen.has(id)) return new DuplicateKeyError(table, key, values);
+      seen.add(id);
+    }
+  }
+  return null;
+};
+
 /** The store as rows in memory, with the same unique keys and conditional statements as Forge SQL. */
 export class InMemoryStore implements CollabStore {
   private readonly tables: { [T in TableName]: Tables[T][] } = {
@@ -155,17 +179,16 @@ export class InMemoryStore implements CollabStore {
       or?: readonly Row[];
       noOpenDecision?: true;
     };
-    let changed = 0;
-    target.forEach((row, index) => {
-      if (!matchesWhere(row, columns)) return;
-      if (or !== undefined && !or.some((alternative) => matchesWhere(row, alternative))) return;
+    const after = target.map((row) => {
+      if (!matchesWhere(row, columns)) return row;
+      if (or !== undefined && !or.some((alternative) => matchesWhere(row, alternative))) return row;
       if (
         noOpenDecision === true &&
         this.tables.decision.some(
           (decision) => decision.collabId === row['id'] && decision.status !== 'decided',
         )
       ) {
-        return;
+        return row;
       }
       const next: Row = { ...row };
       for (const [column, value] of Object.entries(asRow(patch))) {
@@ -178,7 +201,14 @@ export class InMemoryStore implements CollabStore {
             ? current + (value as { add: number }).add
             : structuredClone(value);
       }
-      target[index] = next;
+      return next;
+    });
+    const duplicate = duplicateIn(table, after);
+    if (duplicate !== null) return Promise.reject(duplicate);
+    let changed = 0;
+    after.forEach((row, index) => {
+      if (same(row, target[index])) return;
+      target[index] = row;
       changed += 1;
     });
     return Promise.resolve(changed);

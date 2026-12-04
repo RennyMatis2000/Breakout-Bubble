@@ -114,7 +114,7 @@ export interface CollabStore {
   insert<T extends TableName>(table: T, rows: readonly Tables[T][]): Promise<number>;
   /** Inserts decisions only while the collab is `reviewing`; returns the rows inserted. */
   insertDecisionsWhileReviewing(collabId: CollabId, rows: readonly Decision[]): Promise<number>;
-  /** One conditional `UPDATE`; returns the rows changed. */
+  /** One conditional `UPDATE`; returns the rows whose values changed, as MySQL's affected rows. An update that would repeat a unique key changes nothing and fails with Forge SQL's duplicate-key error (`SQL_EXECUTION_ERROR`). */
   update<T extends UpdatableTable>(
     table: T,
     guard: GuardFor<T>,

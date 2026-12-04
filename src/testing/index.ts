@@ -10,4 +10,4 @@ export {
 } from './fakes';
 export { InlineQueue } from './inline-queue';
 export type { Consumer, DrainOptions, DrainReport, QueueTimer } from './inline-queue';
-export { InMemoryStore } from './memory-store';
+export { DuplicateKeyError, InMemoryStore } from './memory-store';
