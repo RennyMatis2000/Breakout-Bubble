@@ -7,6 +7,7 @@ import type {
   ModelOutcome,
   ObjectId,
   PublishOutcome,
+  ReaderCheck,
   RoutePing,
   SeatLens,
 } from '../domain';
@@ -58,7 +59,7 @@ export class ScriptedModel implements ModelAdapter {
   }
 }
 
-/** A lens source over fixed objects, readable by the present reader as listed; its card is present when an object has kind `card`. */
+/** A lens source over fixed objects, readable by the present reader as listed, a comment through its work item and a restricted comment never; its card is present when an object has kind `card`. */
 export class FixtureLensSource implements LensSource {
   private readonly objects: readonly LensObject[];
   private readonly readable: ReadonlySet<ObjectId>;
@@ -78,8 +79,16 @@ export class FixtureLensSource implements LensSource {
     return Promise.resolve({ objects: structuredClone(this.objects), cardStatus: this.cardStatus });
   }
 
-  readableBy(objectIds: readonly ObjectId[]): Promise<readonly ObjectId[]> {
-    return Promise.resolve(objectIds.filter((id) => this.readable.has(id)));
+  readableBy(objects: readonly ReaderCheck[]): Promise<readonly ObjectId[]> {
+    return Promise.resolve(
+      objects
+        .filter(
+          ({ objectId, restricted, parentWorkItemKey }) =>
+            !restricted &&
+            this.readable.has(parentWorkItemKey === null ? objectId : `jira:${parentWorkItemKey}`),
+        )
+        .map(({ objectId }) => objectId),
+    );
   }
 }
 

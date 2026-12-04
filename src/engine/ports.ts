@@ -17,6 +17,7 @@ import type {
   ObjectId,
   Position,
   PublishOutcome,
+  ReaderCheck,
   Review,
   RoutePing,
   Seat,
@@ -151,8 +152,8 @@ export interface Clock {
 /** One lens source: seeded personas, a present account, or fixtures. */
 export interface LensSource {
   read(workItemKey: string): Promise<SeatLens>;
-  /** Which of these objects the present reader can read. */
-  readableBy(objectIds: readonly ObjectId[]): Promise<readonly ObjectId[]>;
+  /** Which of the other seat's objects the present reader can read: a comment through its work item, a restricted comment never. */
+  readableBy(objects: readonly ReaderCheck[]): Promise<readonly ObjectId[]>;
 }
 
 /** The only way to a model: Cloudflare, Groq or replay. */

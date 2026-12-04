@@ -123,6 +123,10 @@ export interface EvidenceObject {
   readonly sourceUrl: string;
   /** The lens object's `linkedToWorkItem`, kept so the brief ranks linked objects first and `panel()` fills `BriefItemView.linkedToWorkItem` from stored state alone. */
   readonly linkedToWorkItem: boolean;
+  /** The lens object's `restricted`: a comment with a role or group visibility restriction stays readable by its own seat only. */
+  readonly restricted: boolean;
+  /** The lens object's `parentWorkItemKey`, kept so the accept and approve reader checks, which run in later resolver calls, check a comment through its work item. Null for every other kind. */
+  readonly parentWorkItemKey: string | null;
   readonly readers: Readers;
   readonly fetchedAt: IsoTime;
 }

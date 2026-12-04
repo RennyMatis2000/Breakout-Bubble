@@ -21,7 +21,12 @@ export interface LensObject {
   readonly linkedToWorkItem: boolean;
   /** A comment with a role or group visibility restriction: only its own seat reads it, so it never crosses. */
   readonly restricted: boolean;
+  /** A comment's work item key, as in `KAN-1`: an unrestricted comment is readable by whoever can read that work item. Null for every other kind. */
+  readonly parentWorkItemKey: string | null;
 }
+
+/** What the batch reader check needs of one of the other seat's objects: one JQL `key in (...)` over its work items and comments' parents, one CQL `id in (...)` over its pages, and a restricted comment never readable by the other seat. */
+export type ReaderCheck = Pick<LensObject, 'objectId' | 'restricted' | 'parentWorkItemKey'>;
 
 /** One seat's lens: the objects that seat's agent may read, its agent card first when it has one. */
 export interface SeatLens {
@@ -69,11 +74,11 @@ export type OpenLenses =
       readonly other: { readonly accountId: AccountId; readonly displayName: string };
     };
 
-/** What `readForAccept` reads, as the invitee. */
+/** What `readForAccept` reads, as the invitee: the initiator's stored objects as the reader check needs them. */
 export interface AcceptLensRequest {
   readonly workItemKey: string;
   readonly invitee: AccountId;
-  readonly initiatorObjectIds: readonly ObjectId[];
+  readonly initiatorObjects: readonly ReaderCheck[];
 }
 
 /** The invitee's lens and which of the initiator's objects the invitee can read. */
@@ -82,11 +87,11 @@ export interface AcceptLenses {
   readonly initiatorReadable: readonly ObjectId[];
 }
 
-/** What `readForApprove` reads, as the initiator. */
+/** What `readForApprove` reads, as the initiator: the invitee's stored objects as the reader check needs them. */
 export interface ApproveLensRequest {
   readonly workItemKey: string;
   readonly initiator: AccountId;
-  readonly inviteeObjectIds: readonly ObjectId[];
+  readonly inviteeObjects: readonly ReaderCheck[];
 }
 
 /** Which of the invitee's objects the initiator can read. */
