@@ -4,6 +4,7 @@ const proofDir = process.env['BB_PROOF_DIR'];
 
 export default defineConfig({
   testDir: 'e2e',
+  testMatch: '**/*.spec.ts',
   outputDir: proofDir ?? 'test-results',
   timeout: 120_000,
   retries: 0,

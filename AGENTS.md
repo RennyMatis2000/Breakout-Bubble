@@ -16,7 +16,7 @@ Breakout Bubble is one Atlassian Forge app for Jira, with Confluence optional, p
 - `npm run ci` runs every check below in order and stops at the first failure: `typecheck`, `lint`, `format:check`, `depcruise`, `check:comments`, `check:docs`, `check:manifest`, `test`, `secrets`, `audit:actions`. CI runs the same command. It never runs `e2e/`.
 - `npm run format` formats everything Prettier covers.
 - `npm run e2e` runs the Playwright specs against the deployed app (see Verification).
-- `npm run test` runs Vitest over the files `vitest.config.mts` includes: `src/**/*.test.{ts,tsx}` and `baseline/**/*.test.ts`. The config is `.mts` because `package.json` sets no `type`, so a `.ts` config would load as CommonJS.
+- `npm run test` runs Vitest over the files `vitest.config.mts` includes: `src/**/*.test.{ts,tsx}`, `baseline/**/*.test.ts` and `e2e/**/*.test.ts`; Playwright runs only `e2e/**/*.spec.ts`. The config is `.mts` because `package.json` sets no `type`, so a `.ts` config would load as CommonJS.
 - `npm run baseline` runs the comparison harness, `baseline/cli.ts`, which the baseline PR adds, under `node --import ./scripts/resolve-ts.ts`. That hook resolves the extensionless and directory imports src uses, gives a JSON import its type attribute and runs every `.ts` as ESM, so `baseline/` imports `src/domain`, `src/testing` and the rest exactly as src does, and `tsc` checks it with the same settings.
 - Scripts in `scripts/` run with plain `node` (type stripping): erasable TypeScript only, explicit `.ts` extensions on relative imports, output through `process.stdout` and `process.stderr`.
 
@@ -77,5 +77,7 @@ Each feature in `docs/feature-map.md` is proven by `e2e/<slug>.spec.ts`, Playwri
 - `BB_ADMIN_PAGE_URL`: the setup page's full address from Jira settings -> Apps
 - `BB_STORAGE_STATE`: a signed-in browser state saved by hand, as in `e2e/.auth/state.json` (git-ignored)
 - `BB_PROOF_DIR`: where screenshots, failure traces and `results.json` go, as in `.claude/proof/PR-0` (git-ignored)
+
+Every spec takes `required`, `watchAppErrors` and `openIssuePanel` from `e2e/site.ts`, and locates elements by exact role names and exact text (`exact: true`), since Jira's own controls often contain the app's name. `watchAppErrors` counts only errors whose source or stack URL is on Forge's `atlassian-dev.net` hosts (`isAppError` in `e2e/forge-errors.ts`, tested by Vitest): the site's own host carries the app's name and logs errors of its own, so a match on text or on the site's URL would fail every spec.
 
 Unit and property tests sit next to the code as `*.test.ts` and run with Vitest; the domain core's rules get fast-check property tests.

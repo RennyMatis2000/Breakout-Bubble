@@ -24,7 +24,7 @@ Run the feature's proof command from `docs/feature-map.md`. Playwright writes sc
 
 ## Smoke check of the stub app (PR-0)
 
-Run `npx playwright test e2e/smoke.spec.ts`. It opens `BB_WORK_ITEM_KEY`, opens the Breakout Bubble issue panel if it is closed, checks the scripted `briefing` and `escalated` breakouts from `FakeEngine`, Alex's agent card and what Alex's agent could see, then opens `BB_ADMIN_PAGE_URL` and checks the setup page and its **Set up demo** button. Both tests fail on any console or bridge error from Forge. Then confirm with `forge sql` that the `sql` module is provisioned for the installation.
+Run `npx playwright test e2e/smoke.spec.ts`. It opens `BB_WORK_ITEM_KEY`, shows the Breakout Bubble issue panel (already on the work item, or added from the title row's **View app actions** menu), checks the scripted `briefing` and `escalated` breakouts from `FakeEngine`, Alex's agent card and what Alex's agent could see, then opens `BB_ADMIN_PAGE_URL` and checks the setup page and its **Set up demo** button. Both tests fail on any console or page error from the app itself, that is, whose source or stack is on Forge's `atlassian-dev.net` hosts; the site's own errors, such as Jira's 404s for user properties, do not count. Then confirm with `forge sql` that the `sql` module is provisioned for the installation.
 
 ## Features
 
