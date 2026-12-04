@@ -27,18 +27,23 @@ export const watchAppErrors = (page: Page): string[] => {
   return errors;
 };
 
-/** Shows the Breakout Bubble issue panel on the open work item: Jira keeps a panel once added, otherwise it opens from the title row's "View app actions" menu, which needs focus and Enter once the page has settled. */
+/** Shows the Breakout Bubble issue panel on the open work item. Jira paints an added panel's section title, with its "More actions for Breakout Bubble" button, in the same render as the Activity heading and seconds before the app's content, so once Activity shows, that button tells an added panel from a missing one without a timed wait. A missing panel opens from the title row's "View app actions" menu, which needs focus and Enter. */
 export const openIssuePanel = async (page: Page): Promise<void> => {
-  const panel = page.getByRole('heading', { name: 'Breakouts on this work item', exact: true });
-  await expect(page.getByRole('heading', { level: 1 }).first()).toBeVisible({ timeout: 60_000 });
-  await page.waitForLoadState('networkidle');
-  if (!(await panel.isVisible())) {
+  await expect(page.getByRole('heading', { name: 'Activity', level: 2, exact: true })).toBeVisible({
+    timeout: 60_000,
+  });
+  const section = page.getByRole('button', {
+    name: 'More actions for Breakout Bubble',
+    exact: true,
+  });
+  if (!(await section.isVisible())) {
     const appActions = page.getByRole('button', { name: 'View app actions', exact: true });
     await appActions.focus();
     await appActions.press('Enter');
-    const menuItem = page.getByRole('menuitem', { name: 'Breakout Bubble', exact: true });
-    await expect(panel.or(menuItem).first()).toBeVisible({ timeout: 60_000 });
-    if (await menuItem.isVisible()) await menuItem.click();
+    await expect(appActions).toHaveAttribute('aria-expanded', 'true');
+    await page.getByRole('menuitem', { name: 'Breakout Bubble', exact: true }).click();
   }
-  await expect(panel).toBeVisible({ timeout: 60_000 });
+  await expect(
+    page.getByRole('heading', { name: 'Breakouts on this work item', exact: true }),
+  ).toBeVisible({ timeout: 60_000 });
 };

@@ -30,6 +30,24 @@ const visibleViewIsBuiltOnlyByDomain = [
   },
 ];
 
+const specsWaitForWhatThePageShows = [
+  {
+    selector:
+      "CallExpression[callee.property.name='waitForLoadState'][arguments.0.value='networkidle']",
+    message:
+      'Jira keeps polling, so networkidle never comes: wait for an element the page shows (AGENTS.md, Verification).',
+  },
+  {
+    selector: "Property[key.name='waitUntil'][value.value='networkidle']",
+    message:
+      'Jira keeps polling, so networkidle never comes: wait for an element the page shows (AGENTS.md, Verification).',
+  },
+  {
+    selector: "CallExpression[callee.property.name='waitForTimeout']",
+    message: 'A timed wait is a guess: wait for an element the page shows.',
+  },
+];
+
 const domainStaysPure = [
   {
     selector: "NewExpression[callee.name='Date'][arguments.length=0]",
@@ -183,6 +201,17 @@ export default defineConfig([
           paths: onlyModelCallsProviders.imports.paths,
           patterns: [promptsAreBuiltOnlyFromAVisibleView],
         },
+      ],
+    },
+  },
+  {
+    files: ['e2e/**/*.ts'],
+    rules: {
+      'no-restricted-syntax': [
+        'error',
+        ...publishGlobalNeedsToken,
+        ...visibleViewIsBuiltOnlyByDomain,
+        ...specsWaitForWhatThePageShows,
       ],
     },
   },
