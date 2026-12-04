@@ -80,10 +80,9 @@ modules:
       function: start-breakout-fn
       actionVerb: CREATE
       description: >-
-        Opens a breakout on a Jira work item between the signed-in person and Alex or Sam (seeded demo
-        work items) or a teammate. It queues the breakout and returns at once with its id and phase; the
-        person then approves the brief on the work item's Breakout Bubble panel, and a teammate must
-        accept the invitation first.
+        Opens a breakout on a Jira work item with Alex or Sam (demo work items) or a teammate. It queues
+        the breakout and returns at once with its id and phase; the person then approves the brief on the
+        work item's panel, and a teammate accepts the invitation.
       inputs:
         workItemKey:
           title: Work item key
@@ -112,7 +111,7 @@ modules:
 
     - key: list-waiting-decisions
       name: List decisions waiting on me
-      function: list-waiting-decisions-fn
+      function: waiting-decisions-fn
       actionVerb: GET
       description: >-
         Returns the breakout decisions whose owner is the signed-in person, each with its title, work item
@@ -151,7 +150,7 @@ modules:
       handler: index.startBreakout
     - key: get-breakout-phase-fn
       handler: index.getBreakoutPhase
-    - key: list-waiting-decisions-fn
+    - key: waiting-decisions-fn
       handler: index.listWaitingDecisions
 
 resources:
