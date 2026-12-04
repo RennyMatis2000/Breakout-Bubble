@@ -1,9 +1,24 @@
 import { describe, expect, it } from 'vitest';
-import type { Phase, RevealedBase, SeatId } from '../domain';
-import type { EngineApi } from '../engine';
+import type { ObjectRefView, PanelView, Phase, RevealedBase, SeatId, TurnKind } from '../domain';
+import type { Actor, EngineApi } from '../engine';
 import { FakeEngine, scriptedAccounts, scriptedCollabs } from './fake-engine';
 
 const actor = { accountId: 'account-1', actAs: null };
+const turnOf = (view: PanelView, seat: SeatId, kind: TurnKind) => {
+  const found =
+    view.phase === 'none'
+      ? undefined
+      : view.turns.find((turn) => turn.seat === seat && turn.kind === kind);
+  if (found === undefined) throw new Error(`no ${kind} turn for seat ${seat} in ${view.phase}`);
+  return found;
+};
+const holdsOf = (view: RevealedBase) =>
+  [
+    ...view.positions.A.claims,
+    ...view.positions.B.claims,
+    ...view.gaps,
+    ...view.gaps.flatMap((gap) => gap.answers),
+  ].flatMap((item) => (item.hold === null ? [] : [{ item, hold: item.hold }]));
 const phases: readonly Phase[] = [
   'invited',
   'declined',
@@ -42,16 +57,17 @@ describe('FakeEngine', () => {
       actor: { accountId: 'account-1', actAs: 'A' },
     });
     expect(replay).toMatchObject({ ok: true, collabId: scriptedCollabs.replay });
+    const asA = { accountId: 'account-1', actAs: 'A' } as const;
     const view = await engine.panel({
       workItemKey: 'KAN-1',
       collabId: scriptedCollabs.replay,
-      actor,
+      actor: asA,
     });
     expect(view).toMatchObject({ phase: 'reviewing', replayed: true });
     const seen = await engine.agentView({
       collabId: scriptedCollabs.replay,
-      turnId: 'fake-replay:position:A',
-      actor,
+      turnId: turnOf(view, 'A', 'position').turnId,
+      actor: asA,
     });
     expect(seen).toMatchObject({ ok: true, value: { route: 'replay' } });
   });
@@ -60,16 +76,17 @@ describe('FakeEngine', () => {
     'scripts one card and two memory items first in seat %s, and its card as present',
     async (seat) => {
       const engine = new FakeEngine();
+      const asSeat = { accountId: 'account-1', actAs: seat };
       const view = await engine.panel({
         workItemKey: 'KAN-1',
         collabId: scriptedCollabs.escalated,
-        actor,
+        actor: asSeat,
       });
       expect(view.phase === 'none' ? null : view.seats[seat].cardStatus).toBe('present');
       const seen = await engine.agentView({
         collabId: scriptedCollabs.escalated,
-        turnId: `${scriptedCollabs.escalated}:position:${seat}`,
-        actor,
+        turnId: turnOf(view, seat, 'position').turnId,
+        actor: asSeat,
       });
       if (!seen.ok) throw new Error(seen.error.message);
       expect(seen.value.objects.slice(0, 3).map((item) => item.kind)).toEqual([
@@ -228,14 +245,6 @@ describe('FakeEngine revealed scripts', () => {
     if (!('gaps' in view)) throw new Error(`expected a revealed view, got ${view.phase}`);
     return view;
   };
-  const holdsOf = (view: RevealedBase) =>
-    [
-      ...view.positions.A.claims,
-      ...view.positions.B.claims,
-      ...view.gaps,
-      ...view.gaps.flatMap((gap) => gap.answers),
-    ].flatMap((item) => (item.hold === null ? [] : [{ item, hold: item.hold }]));
-
   it('expires every hold still held at close, withheld from the other seat, with no share or decline', async () => {
     const expired = { status: 'expired', canShare: false, canDecline: false };
     const owner = holdsOf(await revealedAs('closed', 'A'));
@@ -313,5 +322,173 @@ describe('FakeEngine revealed scripts', () => {
       });
     expect(await shareAs('A')).toMatchObject({ ok: true, phase: 'escalated' });
     expect(await shareAs('B')).toMatchObject({ ok: false, error: { code: 'not-allowed' } });
+  });
+});
+
+describe('FakeEngine audit views', () => {
+  const as = (actAs: SeatId | null) => ({ accountId: 'account-1', actAs });
+  const objectIds = (objects: readonly { readonly object: ObjectRefView }[]) =>
+    objects.flatMap(({ object }) => (object.kind === 'object' ? [object.objectId] : []));
+  const notAllowed = { ok: false, error: { code: 'not-allowed' } };
+
+  it("shows the other seat's card, private memory and private page as private objects of their kind", async () => {
+    const engine = new FakeEngine();
+    const inputsOf = async (actAs: SeatId) => {
+      const view = await engine.panel({
+        workItemKey: 'KAN-1',
+        collabId: scriptedCollabs.escalated,
+        actor: as(actAs),
+      });
+      const seen = await engine.agentView({
+        collabId: scriptedCollabs.escalated,
+        turnId: turnOf(view, 'A', 'position').turnId,
+        actor: as(actAs),
+      });
+      if (!seen.ok) throw new Error(seen.error.message);
+      return seen.value.objects.map((item) =>
+        item.object.kind === 'object' ? item.object.objectId : `${item.kind}: private`,
+      );
+    };
+    expect(await inputsOf('A')).toEqual([
+      'confluence:2001',
+      'history:alex-offline-mode',
+      'history:alex-pricing',
+      'jira:KAN-1',
+      'confluence:1001',
+      'confluence:1002',
+      'confluence:1003',
+    ]);
+    expect(await inputsOf('B')).toEqual([
+      'card: private',
+      'history:alex-offline-mode',
+      'memory: private',
+      'jira:KAN-1',
+      'confluence:1001',
+      'confluence:1002',
+      'page: private',
+    ]);
+  });
+
+  it('refuses the inputs and the log that the view does not offer', async () => {
+    const engine = new FakeEngine();
+    const escalated = await engine.panel({
+      workItemKey: 'KAN-1',
+      collabId: scriptedCollabs.escalated,
+      actor: as(null),
+    });
+    const position = turnOf(escalated, 'A', 'position');
+    expect(position.canSeeInputs).toBe(false);
+    expect(
+      await engine.agentView({
+        collabId: scriptedCollabs.escalated,
+        turnId: position.turnId,
+        actor: as(null),
+      }),
+    ).toMatchObject(notAllowed);
+    expect(
+      await engine.log({ collabId: scriptedCollabs.escalated, actor: as(null) }),
+    ).toMatchObject(notAllowed);
+
+    const sealing = await engine.panel({
+      workItemKey: 'KAN-1',
+      collabId: scriptedCollabs.sealing,
+      actor: as('A'),
+    });
+    const waiting = turnOf(sealing, 'B', 'position');
+    expect(waiting.canSeeInputs).toBe(false);
+    expect(
+      await engine.agentView({
+        collabId: scriptedCollabs.sealing,
+        turnId: waiting.turnId,
+        actor: as('A'),
+      }),
+    ).toMatchObject(notAllowed);
+    expect(
+      await engine.log({
+        collabId: scriptedCollabs.declined,
+        actor: { accountId: scriptedAccounts.A, actAs: null },
+      }),
+    ).toMatchObject(notAllowed);
+  });
+
+  it.each(['sealing', 'reviewing', 'escalated', 'recording', 'closed', 'replay'] as const)(
+    'reports each done turn of the %s script with its own kind, on its work item, without the removed brief item',
+    async (key) => {
+      const engine = new FakeEngine();
+      const view = await engine.panel({
+        workItemKey: 'SYNC-12',
+        collabId: scriptedCollabs[key],
+        actor: as('B'),
+      });
+      if (!('brief' in view)) throw new Error(`expected a briefed view, got ${view.phase}`);
+      const removed = objectIds(view.brief.filter((item) => item.status === 'removed'));
+      expect(removed).not.toEqual([]);
+      const done = view.turns.filter((turn) => turn.status === 'done');
+      expect(done).not.toEqual([]);
+      for (const turn of done) {
+        const seen = await engine.agentView({
+          collabId: scriptedCollabs[key],
+          turnId: turn.turnId,
+          actor: as('B'),
+        });
+        if (!seen.ok) throw new Error(seen.error.message);
+        expect(seen.value).toMatchObject({ seat: turn.seat, kind: turn.kind, route: turn.route });
+        const ids = objectIds(seen.value.objects);
+        expect(ids).toContain('jira:SYNC-12');
+        expect(ids.filter((id) => id.startsWith('jira:') && id !== 'jira:SYNC-12')).toEqual([]);
+        expect(ids.filter((id) => removed.includes(id))).toEqual([]);
+      }
+    },
+  );
+
+  it('retries a failed turn by the id its view gives on any work item', async () => {
+    const engine = new FakeEngine();
+    const view = await engine.panel({
+      workItemKey: 'SYNC-12',
+      collabId: scriptedCollabs.reviewing,
+      actor: as('A'),
+    });
+    const failed = turnOf(view, 'B', 'review');
+    expect(failed.status).toBe('failed');
+    const retryAs = (actAs: SeatId | null) =>
+      engine.retryTurn({
+        collabId: scriptedCollabs.reviewing,
+        turnId: failed.turnId,
+        actor: as(actAs),
+      });
+    expect(await retryAs('A')).toMatchObject({ ok: true, phase: 'reviewing' });
+    expect(await retryAs(null)).toMatchObject(notAllowed);
+  });
+
+  it('logs each script by its phase: no reveal before the reveal, and decisions and expiries at close', async () => {
+    const engine = new FakeEngine();
+    const effectsOf = async (key: keyof typeof scriptedCollabs, actor: Actor) => {
+      const log = await engine.log({ collabId: scriptedCollabs[key], actor });
+      if (!log.ok) throw new Error(log.error.message);
+      const times = log.value.entries.map((entry) => entry.at);
+      expect(times).toEqual([...times].sort());
+      return log.value.entries.map((entry) => entry.effect);
+    };
+    expect(await effectsOf('invited', { accountId: scriptedAccounts.A, actAs: null })).toEqual([
+      'read',
+      'invite',
+    ]);
+    expect(await effectsOf('briefing', as('A'))).not.toContain('reveal');
+    const reviewing = await effectsOf('reviewing', as('A'));
+    expect(reviewing).toContain('reveal');
+    expect(reviewing.filter((effect) => effect === 'decide' || effect === 'expire')).toEqual([]);
+
+    const closedView = await engine.panel({
+      workItemKey: 'KAN-1',
+      collabId: scriptedCollabs.closed,
+      actor: as('A'),
+    });
+    if (closedView.phase !== 'closed') throw new Error(`expected closed, got ${closedView.phase}`);
+    const closed = await effectsOf('closed', as('A'));
+    expect(closed.filter((effect) => effect === 'decide')).toHaveLength(
+      closedView.decisions.filter((decision) => decision.status === 'decided').length,
+    );
+    expect(closed.filter((effect) => effect === 'expire')).toHaveLength(holdsOf(closedView).length);
+    expect(closed.at(-1)).toBe('expire');
   });
 });

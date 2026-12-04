@@ -17,6 +17,8 @@ import type {
   HoldItemRef,
   HoldView,
   IsoTime,
+  LogEffect,
+  LogEntryView,
   LogView,
   ObjectId,
   ObjectRefView,
@@ -31,6 +33,7 @@ import type {
   SeatView,
   SeenObjectView,
   SetupView,
+  TurnId,
   TurnView,
   WaitingDecisionSummary,
 } from '../domain';
@@ -87,14 +90,22 @@ const versionOf = (key: ScriptedKey): number =>
 
 const at = (minute: number): IsoTime => new Date(Date.UTC(2026, 11, 5, 9, minute)).toISOString();
 
+type ObjectRef = Extract<ObjectRefView, { kind: 'object' }>;
+
 const ref = (
   objectId: ObjectId,
   objectKind: EvidenceKind,
   title: string,
   url: string,
-): ObjectRefView => ({ kind: 'object', objectId, objectKind, title, url });
+): ObjectRef => ({
+  kind: 'object',
+  objectId,
+  objectKind,
+  title,
+  url,
+});
 
-const workItemRef = (workItemKey: string): ObjectRefView =>
+const workItemRef = (workItemKey: string): ObjectRef =>
   ref(
     `jira:${workItemKey}`,
     'work_item',
@@ -118,9 +129,6 @@ const loadTicket = ref('jira:SYNC-7', 'work_item', 'Settings endpoint load test'
 const retro = ref('confluence:1003', 'page', 'Sync incidents retro', '/wiki/pages/1003');
 const privateObject: ObjectRefView = { kind: 'private' };
 
-const privateTo = (owner: SeatId, acting: SeatId | null): ObjectRefView =>
-  acting === owner ? retro : privateObject;
-
 const holdOn = (owner: SeatId, acting: SeatId | null, open: boolean): HoldView => ({
   status: open ? 'held' : 'expired',
   canShare: open && acting === owner,
@@ -136,12 +144,7 @@ const ownerOnly = <T extends object>(
 
 const sharedStance = 'Ship settings sync this release behind a flag';
 
-const seen = (object: ObjectRefView): SeenObjectView => ({
-  kind: object.kind === 'object' ? object.objectKind : 'page',
-  object,
-});
-
-const personal: Readonly<Record<SeatId, readonly ObjectRefView[]>> = {
+const personal: Readonly<Record<SeatId, readonly ObjectRef[]>> = {
   A: [
     ref('confluence:2001', 'card', "Alex's agent card", '/wiki/pages/2001'),
     ref('history:alex-offline-mode', 'memory', 'Ship offline mode behind a flag', '/browse/SYNC-2'),
@@ -159,16 +162,40 @@ const personal: Readonly<Record<SeatId, readonly ObjectRefView[]>> = {
   ],
 };
 
-const lensOf = (
+const ownLens: Readonly<Record<SeatId, readonly ObjectRef[]>> = {
+  A: [prd, conflictNotes, loadTicket, retro],
+  B: [conflictNotes, loadTicket],
+};
+const approvedBrief: readonly ObjectRef[] = [prd, conflictNotes];
+const removedFromBrief: readonly ObjectRef[] = [loadTicket];
+
+const onlyReader: ReadonlyMap<ObjectId, SeatId> = new Map<ObjectId, SeatId>([
+  ['confluence:2001', 'A'],
+  ['history:alex-pricing', 'A'],
+  ['confluence:1003', 'A'],
+  ['confluence:2002', 'B'],
+  ['history:sam-db-split', 'B'],
+]);
+
+const shown = (object: ObjectRef, acting: SeatId | null): ObjectRefView => {
+  const reader = onlyReader.get(object.objectId);
+  return reader === undefined || reader === acting ? object : privateObject;
+};
+
+const promptOf = (
   seat: SeatId,
   workItemKey: string,
   acting: SeatId | null,
-): readonly SeenObjectView[] =>
-  [
-    ...personal[seat],
-    workItemRef(workItemKey),
-    ...(seat === 'A' ? [prd, conflictNotes, privateTo('A', acting)] : [conflictNotes, loadTicket]),
-  ].map(seen);
+): readonly SeenObjectView[] => {
+  const objects = [...personal[seat], workItemRef(workItemKey), ...ownLens[seat], ...approvedBrief];
+  return objects
+    .filter(
+      (object, index) =>
+        !removedFromBrief.some((removed) => removed.objectId === object.objectId) &&
+        objects.findIndex((other) => other.objectId === object.objectId) === index,
+    )
+    .map((object) => ({ kind: object.objectKind, object: shown(object, acting) }));
+};
 
 const turn = (
   acting: SeatId | null,
@@ -340,7 +367,7 @@ export class FakeEngine implements EngineApi {
       { object: prd, status, linkedToWorkItem: true },
       { object: conflictNotes, status, linkedToWorkItem: false },
       { object: loadTicket, status: 'removed', linkedToWorkItem: false },
-      { object: privateTo('A', acting), status: 'withheld', linkedToWorkItem: false },
+      { object: shown(retro, acting), status: 'withheld', linkedToWorkItem: false },
     ];
   }
 
@@ -352,7 +379,13 @@ export class FakeEngine implements EngineApi {
     const bReviewed = key !== 'reviewing';
     const hold = holdOn('A', acting, key !== 'closed');
     const done = (seat: SeatId, kind: 'position' | 'review' | 'answer', suffix: string) =>
-      turn(acting, { turnId: `${id}:${kind}:${suffix}`, seat, kind, status: 'done', route });
+      turn(acting, {
+        turnId: `${id}:${workItemKey}:${kind}:${suffix}`,
+        seat,
+        kind,
+        status: 'done',
+        route,
+      });
     const workItem = workItemRef(workItemKey);
 
     const positions: Record<SeatId, PositionView> = echoed
@@ -529,7 +562,7 @@ export class FakeEngine implements EngineApi {
       bReviewed
         ? done('B', 'review', 'B')
         : turn(acting, {
-            turnId: `${id}:review:B`,
+            turnId: `${id}:${workItemKey}:review:B`,
             seat: 'B',
             kind: 'review',
             status: 'failed',
@@ -623,13 +656,13 @@ export class FakeEngine implements EngineApi {
         return {
           ...this.collabBase(key, workItemKey, actor, [
             turn(acting, {
-              turnId: `${id}:position:A`,
+              turnId: `${id}:${workItemKey}:position:A`,
               seat: 'A',
               kind: 'position',
               status: 'done',
             }),
             turn(acting, {
-              turnId: `${id}:position:B`,
+              turnId: `${id}:${workItemKey}:position:B`,
               seat: 'B',
               kind: 'position',
               status: 'waiting_quota',
@@ -658,7 +691,11 @@ export class FakeEngine implements EngineApi {
           ...revealed,
           turns: [
             ...revealed.turns,
-            turn(acting, { turnId: `${id}:publish:5`, kind: 'publish', status: 'running' }),
+            turn(acting, {
+              turnId: `${id}:${workItemKey}:publish`,
+              kind: 'publish',
+              status: 'running',
+            }),
           ],
           phase: 'recording',
           decisions: this.decisions(key, acting),
@@ -699,62 +736,40 @@ export class FakeEngine implements EngineApi {
     return Promise.resolve(this.view(key, input.workItemKey, input.actor));
   }
 
-  agentView(input: {
-    collabId: CollabId;
-    turnId: string;
-    actor: Actor;
-  }): Promise<QueryResult<AgentView>> {
-    if (keyOf(input.collabId) === undefined) return Promise.resolve(notFound());
-    const seat: SeatId = input.turnId.includes(':B') ? 'B' : 'A';
+  agentView(input: CollabInput & { readonly turnId: TurnId }): Promise<QueryResult<AgentView>> {
+    const key = keyOf(input.collabId);
+    const workItemKey = workItemOfTurn(input.collabId, input.turnId);
+    if (key === undefined || workItemKey === undefined) return Promise.resolve(notFound());
+    const view = this.view(key, workItemKey, input.actor);
+    const target =
+      view.phase === 'none'
+        ? undefined
+        : view.turns.find((candidate) => candidate.turnId === input.turnId);
+    if (target === undefined || target.seat === null) return Promise.resolve(notFound());
+    if (!target.canSeeInputs) return Promise.resolve(refused('not-allowed'));
     return Promise.resolve({
       ok: true,
       value: {
         collabId: input.collabId,
         turnId: input.turnId,
-        seat,
-        kind: 'position',
-        route: input.collabId === scriptedCollabs.replay ? 'replay' : 'cloudflare',
+        seat: target.seat,
+        kind: target.kind,
+        route: target.route,
         tokensIn: 3120,
         tokensOut: 640,
-        objects: lensOf(seat, 'KAN-1', input.actor.actAs),
+        objects: promptOf(target.seat, workItemKey, actingSeat(key, input.actor)),
       },
     });
   }
 
-  log(input: { collabId: CollabId; actor: Actor }): Promise<QueryResult<LogView>> {
-    if (keyOf(input.collabId) === undefined) return Promise.resolve(notFound());
+  log(input: CollabInput): Promise<QueryResult<LogView>> {
+    const key = keyOf(input.collabId);
+    if (key === undefined) return Promise.resolve(notFound());
+    const view = this.view(key, anyWorkItem, input.actor);
+    if (view.phase === 'none' || !view.canSeeLog) return Promise.resolve(refused('not-allowed'));
     return Promise.resolve({
       ok: true,
-      value: {
-        collabId: input.collabId,
-        entries: [
-          {
-            id: 1,
-            at: at(0),
-            actor: 'Alex',
-            effect: 'read',
-            objects: [prd, conflictNotes],
-            refId: null,
-          },
-          {
-            id: 2,
-            at: at(6),
-            actor: 'Breakout Bubble',
-            effect: 'reveal',
-            objects: [],
-            refId: null,
-          },
-          {
-            id: 3,
-            at: at(8),
-            actor: 'Agent A',
-            effect: 'hold',
-            objects: [privateTo('A', input.actor.actAs)],
-            refId: 'A:1',
-          },
-          { id: 4, at: at(9), actor: 'Agent B', effect: 'ask', objects: [], refId: 'ask:B:0' },
-        ],
-      },
+      value: { collabId: input.collabId, entries: logOf(view, actingSeat(key, input.actor)) },
     });
   }
 
@@ -793,10 +808,11 @@ export class FakeEngine implements EngineApi {
     input: CollabInput,
     offers: (view: PanelView) => Verdict,
     next?: ScriptedKey,
+    workItemKey: string = anyWorkItem,
   ): Promise<CommandResult> {
     const key = keyOf(input.collabId);
     if (key === undefined) return Promise.resolve(refused('not-found'));
-    const verdict = offers(this.view(key, permissionsOnAnyWorkItem, input.actor));
+    const verdict = offers(this.view(key, workItemKey, input.actor));
     return Promise.resolve(
       verdict === true ? moved(next ?? key) : refused(verdict === false ? 'not-allowed' : verdict),
     );
@@ -884,12 +900,17 @@ export class FakeEngine implements EngineApi {
     );
   }
 
-  retryTurn(input: CollabInput & { readonly turnId: string }): Promise<CommandResult> {
-    return this.command(input, (view) => {
-      if (view.phase === 'none') return 'wrong-phase';
-      const failed = view.turns.find((candidate) => candidate.turnId === input.turnId);
-      return failed === undefined ? 'not-found' : (failed.retry?.allowed ?? false);
-    });
+  retryTurn(input: CollabInput & { readonly turnId: TurnId }): Promise<CommandResult> {
+    return this.command(
+      input,
+      (view) => {
+        if (view.phase === 'none') return 'wrong-phase';
+        const failed = view.turns.find((candidate) => candidate.turnId === input.turnId);
+        return failed === undefined ? 'not-found' : (failed.retry?.allowed ?? false);
+      },
+      undefined,
+      workItemOfTurn(input.collabId, input.turnId),
+    );
   }
 
   openReplay(input: CollabInput): Promise<CommandResult> {
@@ -903,7 +924,88 @@ export class FakeEngine implements EngineApi {
 
 type Verdict = boolean | 'wrong-phase' | 'not-found';
 
-const permissionsOnAnyWorkItem = 'KAN-1';
+const anyWorkItem = 'KAN-1';
+
+const workItemOfTurn = (collabId: CollabId, turnId: TurnId): string | undefined =>
+  turnId.startsWith(`${collabId}:`) ? turnId.slice(collabId.length + 1).split(':')[0] : undefined;
+
+const otherSeat = (seat: SeatId): SeatId => (seat === 'A' ? 'B' : 'A');
+
+const logOf = (
+  view: Exclude<PanelView, { readonly phase: 'none' }>,
+  acting: SeatId | null,
+): readonly LogEntryView[] => {
+  const app = 'Breakout Bubble';
+  const agent = (seat: SeatId) => `Agent ${seat}`;
+  const entries: Omit<LogEntryView, 'id'>[] = [];
+  const add = (
+    time: IsoTime,
+    actor: string,
+    effect: LogEffect,
+    objects: readonly ObjectRefView[],
+    refId: string | null,
+  ): void => {
+    entries.push({ at: time, actor, effect, objects, refId });
+  };
+
+  if (view.kind === 'real') {
+    add(at(0), view.seats.A.displayName, 'read', [prd, conflictNotes], null);
+    add(at(0), view.seats.A.displayName, 'invite', [], null);
+  } else {
+    for (const seat of ['A', 'B'] as const) {
+      const read = ownLens[seat].map((object) => shown(object, acting));
+      add(at(0), view.seats[seat].displayName, 'read', read, null);
+    }
+  }
+
+  if ('gaps' in view) {
+    const cited = (item: CrossingView<{ readonly citations: readonly ObjectRefView[] }>) =>
+      item.visibility === 'visible' ? item.citations : [privateObject];
+    const holds = [
+      ...(['A', 'B'] as const).flatMap((seat) =>
+        view.positions[seat].claims.map((claim) => ({ seat, item: claim, refId: claim.id, at: 6 })),
+      ),
+      ...view.gaps.map((gap) => ({ seat: gap.raisedBy, item: gap, refId: gap.id, at: 8 })),
+      ...view.gaps.flatMap((gap) =>
+        gap.answers.map((answer) => ({
+          seat: otherSeat(gap.raisedBy),
+          item: answer,
+          refId: answer.askId,
+          at: 10,
+        })),
+      ),
+    ];
+    add(view.revealedAt, app, 'reveal', [], null);
+    if (view.echo.detected) add(view.revealedAt, app, 'echo', [], null);
+    for (const ask of view.asks) {
+      add(at(8), agent(ask.fromSeat), ask.status === 'withheld' ? 'hold' : 'ask', [], ask.id);
+    }
+    for (const held of holds) {
+      if (held.at === 10) add(at(10), agent(held.seat), 'answer', [], held.refId);
+      if (held.item.hold !== null) {
+        add(at(held.at), agent(held.seat), 'hold', cited(held.item), held.refId);
+      }
+    }
+    if (view.phase === 'closed') {
+      for (const held of holds) {
+        if (held.item.hold?.status === 'expired') add(view.closedAt, app, 'expire', [], held.refId);
+      }
+    }
+  }
+
+  if ('decisions' in view) {
+    for (const decision of view.decisions) {
+      if (decision.decidedAt !== null) {
+        const by = decision.decidedBy ?? decision.owner.displayName;
+        add(decision.decidedAt, by, 'decide', [], decision.id);
+      }
+    }
+  }
+
+  return entries
+    .sort((first, second) => first.at.localeCompare(second.at))
+    .map((entry, index) => ({ id: index + 1, ...entry }));
+};
 
 const holdOf = (view: RevealedBase, item: HoldItemRef): HoldView | null | undefined => {
   switch (item.itemKind) {

@@ -1,4 +1,4 @@
-export { FakeEngine, scriptedCollabs } from './fake-engine';
+export { FakeEngine, scriptedAccounts, scriptedCollabs } from './fake-engine';
 export { FaultyStore, InjectedCrash } from './faulty-store';
 export type { CrashPlan } from './faulty-store';
 export {
