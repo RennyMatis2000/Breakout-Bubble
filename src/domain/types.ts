@@ -107,6 +107,8 @@ export interface EvidenceObject {
   readonly collabId: CollabId;
   readonly seat: SeatId;
   readonly objectId: ObjectId;
+  /** The lens object's seed key, or for seeded history the item's seed key (its id is `history:<seedKey>`); null for a real collab's objects and for memory from the store. */
+  readonly seedKey: string | null;
   readonly kind: EvidenceKind;
   readonly title: string;
   readonly excerpt: string;

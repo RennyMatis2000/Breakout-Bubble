@@ -3,6 +3,8 @@ import type { AccountId, CardStatus, EvidenceKind, ObjectId, PersonaId, Scenario
 /** One object a lens read returned, before it is stored as evidence. */
 export interface LensObject {
   readonly objectId: ObjectId;
+  /** The seed key from the object's `SeedTag`, so a recorded reply's `seed:<seedKey>` resolves to `objectId`; null for a real collab's objects. */
+  readonly seedKey: string | null;
   readonly kind: EvidenceKind;
   readonly title: string;
   readonly excerpt: string;

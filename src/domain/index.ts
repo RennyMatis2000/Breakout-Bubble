@@ -8,6 +8,8 @@ export type * from './calls';
 export type * from './page';
 export type * from './budget';
 export type * from './seed-tag';
+export type * from './replay';
 export { briefKinds, evidenceLimits, neverTrimmed, promptBudget, trimOrder } from './budget';
+export { resolveSeedRefs, seedObjectsOf, seedRefPrefix } from './replay';
 export { cardLabel, scenarioLimits, scenarioProblems } from './scenario';
 export { seedTagAliases, seedTagKey, seedTags } from './seed-tag';

@@ -68,4 +68,14 @@ describe('scenarioProblems', () => {
       'settings-sync: history item alex-history-1 does not list its owner among its participants.',
     ]);
   });
+
+  it('rejects a seed key shared by a card, a history item or the work item', () => {
+    const card = { seedKey: 'sam-history-1', title: 'Card', body: 'Priorities.' };
+    expect(scenarioProblems(scenario({ card }))).toEqual([
+      'settings-sync: seed key sam-history-1 names more than one object, so a recorded reply citing it is ambiguous.',
+    ]);
+    expect(scenarioProblems(scenario({ history: [history('sync-1', 'alex')] }))).toEqual([
+      'settings-sync: seed key sync-1 names more than one object, so a recorded reply citing it is ambiguous.',
+    ]);
+  });
 });

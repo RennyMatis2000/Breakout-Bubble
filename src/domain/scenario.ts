@@ -1,5 +1,6 @@
 import { evidenceLimits } from './budget';
 import type { IsoTime, LiveRoute, ModelTurnKind, PersonaId, ScenarioId } from './types';
+import type { ReviewMode } from './visible';
 
 /** The label of every agent card page, seeded or written by a person. */
 export const cardLabel = 'breakout-bubble-card';
@@ -114,10 +115,20 @@ export const scenarioLimits = {
   maxHistory: 2,
 } as const;
 
-/** What breaks the scenario format's limits; empty when the scenario keeps them. */
-export const scenarioProblems = (scenario: Scenario): readonly string[] =>
-  (Object.entries(scenario.personas) as [PersonaId, ScenarioPersona][]).flatMap(
-    ([persona, cast]) => [
+/** What breaks the scenario format's limits, or repeats a seed key a recorded reply could cite; empty when the scenario keeps them. */
+export const scenarioProblems = (scenario: Scenario): readonly string[] => {
+  const casts = Object.entries(scenario.personas) as [PersonaId, ScenarioPersona][];
+  const seedKeys = [
+    scenario.workItem.seedKey,
+    ...scenario.objects.map((object) => object.seedKey),
+    ...casts.flatMap(([, cast]) => [
+      cast.card.seedKey,
+      ...cast.history.map((item) => item.seedKey),
+    ]),
+  ];
+  const repeated = [...new Set(seedKeys.filter((key, at) => seedKeys.indexOf(key) !== at))];
+  return [
+    ...casts.flatMap(([persona, cast]) => [
       ...(cast.card.body.length > scenarioLimits.cardBodyChars
         ? [
             `${scenario.id}: ${persona}'s card body has ${cast.card.body.length} characters, more than ${scenarioLimits.cardBodyChars}.`,
@@ -141,16 +152,22 @@ export const scenarioProblems = (scenario: Scenario): readonly string[] =>
               `${scenario.id}: history item ${item.seedKey} does not list its owner among its participants.`,
             ]),
       ]),
-    ],
-  );
+    ]),
+    ...repeated.map(
+      (key) =>
+        `${scenario.id}: seed key ${key} names more than one object, so a recorded reply citing it is ambiguous.`,
+    ),
+  ];
+};
 
-/** One recorded model reply, keyed by what the replay route is asked for. */
+/** One recorded model reply, keyed by what the replay route is asked for (`ReplayKey` without the scenario, which its run names). */
 export interface RecordedReply {
   readonly kind: ModelTurnKind;
   readonly persona: PersonaId;
   /** 0 for a position or review; the ask's index for an answer. */
   readonly index: number;
-  /** The tool call's arguments as the model returned them; citations name objects as `seed:<seedKey>`. */
+  readonly mode: ReviewMode;
+  /** The tool call's arguments as the model returned them; citations name objects as `seed:<seedKey>`, which the replay route resolves with `resolveSeedRefs`. */
   readonly output: unknown;
 }
 

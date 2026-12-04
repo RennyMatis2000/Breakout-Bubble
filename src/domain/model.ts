@@ -1,4 +1,6 @@
+import type { SeedObjects } from './replay';
 import type { LiveRoute, ModelTurnKind, PersonaId, Route, ScenarioId, TurnId } from './types';
+import type { ReviewMode } from './visible';
 
 /** A prompt built from a `VisibleView` by the domain's prompt budget. */
 export interface Prompt {
@@ -20,13 +22,24 @@ export interface ReplayKey {
   readonly persona: PersonaId;
   /** 0 for a position or review; the ask's index for an answer. */
   readonly index: number;
+  /** The mode the turn's prompt was built in, so a turn built in the wrong mode finds no reply. */
+  readonly mode: ReviewMode;
+}
+
+/** What a recorded reply needs to answer one call of a demo collab: from a replayed collab's recorded run, or from the check set `REPLAY_SET` names. */
+export interface ReplayRequest {
+  readonly key: ReplayKey;
+  /** `seedObjectsOf` over the collab's stored evidence, both seats. The replay route returns `resolveSeedRefs(output, seedObjects)`, so `checkCitations` runs on the collab's own object ids. */
+  readonly seedObjects: SeedObjects;
+  /** A replayed collab: the call goes to the replay route only and no provider is called. Otherwise the live routes answer, unless `REPLAY_SET` names a check set. */
+  readonly replayed: boolean;
 }
 
 /** One model call for one turn. */
 export interface ModelCall {
   readonly turnId: TurnId;
-  /** Set for a replayed collab: the call goes to the replay route only and no provider is called. */
-  readonly replay: ReplayKey | null;
+  /** Set for every call of a demo collab; null for a real collab, which has no recorded replies. */
+  readonly replay: ReplayRequest | null;
   readonly prompt: Prompt;
   readonly tool: ModelTool;
   readonly maxCompletionTokens: number;
