@@ -2,16 +2,22 @@ import js from '@eslint/js';
 import { defineConfig, globalIgnores } from 'eslint/config';
 import tseslint from 'typescript-eslint';
 
-const publishGlobalNeedsToken = [
-  {
-    selector: "CallExpression[callee.name='publishGlobal'][arguments.length<3]",
-    message: 'publishGlobal takes (channel, payload, { token }): pass a signed Realtime token.',
-  },
-  {
-    selector: "CallExpression[callee.property.name='publishGlobal'][arguments.length<3]",
-    message: 'publishGlobal takes (channel, payload, { token }): pass a signed Realtime token.',
-  },
+const unsignedPublishGlobal = (call) => [
+  `${call}[arguments.length<3]`,
+  `${call} > .arguments:nth-child(3):not(ObjectExpression)`,
+  `${call} > ObjectExpression.arguments:nth-child(3):not(:has(> Property[key.name='token'], > Property[key.value='token']))`,
 ];
+
+const publishGlobalNeedsToken = [
+  "CallExpression[callee.name='publishGlobal']",
+  "CallExpression[callee.property.name='publishGlobal']",
+]
+  .flatMap(unsignedPublishGlobal)
+  .map((selector) => ({
+    selector,
+    message:
+      'publishGlobal takes (channel, payload, { token }): pass a signed Realtime token as `token` in an options object written in the call.',
+  }));
 
 const visibleViewIsBuiltOnlyByDomain = [
   {
