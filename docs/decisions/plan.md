@@ -15,12 +15,12 @@ Breakout Bubble is built from the private `Breakout-Bubble` repository (currentl
 
 ## Tracks, joins and capacity (5 to 17 Dec)
 
-Capacity is 13 developer-days per developer (5 to 17 Dec 2026; 26 developer-days combined). Committed work totals **10.0 days** on Track A (D1, leaving 3.0 days of buffer/stretch capacity from 15 Dec) and **12.5 days** on Track B (D2: 1.0 day of Day-1 spikes and scenario drafting plus 11.5 days of PRs, leaving 0.5 day of buffer).
+Capacity is 13 developer-days per developer (5 to 17 Dec 2026; 26 developer-days combined). Committed work totals **11.0 days** on Track A (D1, leaving 2.0 days of buffer/stretch capacity from 16 Dec) and **12.5 days** on Track B (D2: 1.0 day of Day-1 spikes and scenario drafting plus 11.5 days of PRs, leaving 0.5 day of buffer).
 
 | Track | Landing order (committed) | Committed days | Capacity | Stretch PRs (only if ahead on 14 Dec) |
 |---|---|---|---|---|
 | Base (D1) | `PR-0` | 1.0 d | — | — |
-| Track A (D1) | `PR-1` -> `PR-2` -> `PR-3` -> `PR-5` -> `PR-7` -> `PR-8` (with the Join 1 verification) -> `PR-10` -> `PR-11` -> `PR-12` -> `PR-13` -> `PR-23` | 9.0 d (**10.0 d** incl. `PR-0`) | 13.0 d | `PR-19` (1.5 d), `PR-20` (0.5 d), `PR-22` (3.0 d, blocked) |
+| Track A (D1) | `PR-1` -> `PR-2` -> `PR-3` -> `PR-5` -> `PR-7` -> `PR-8` (with the Join 1 verification) -> `PR-10` -> `PR-11` -> `PR-12` -> `PR-13` -> `PR-24` -> `PR-23` | 10.0 d (**11.0 d** incl. `PR-0`) | 13.0 d | `PR-19` (1.5 d), `PR-20` (0.5 d), `PR-22` (3.0 d, blocked) |
 | Track B (D2) | Day-1 spikes & scenario draft (1.0 d) -> `PR-4` -> `PR-6` -> `PR-9` -> `PR-14` -> `PR-15` -> `PR-16` -> `PR-17` -> `PR-18` | **12.5 d** | 13.0 d | `PR-21` (1.5 d) |
 
 Up to Join 1 both tracks are full, with no slack. If `PR-0` overruns its day, which also holds the guardrails that [0010](0010-guardrails.md) sizes at about a day, its fault-injecting store and queue move to `PR-5`, and the Join 1 box absorbs the rest.
@@ -28,7 +28,8 @@ Up to Join 1 both tracks are full, with no slack. If `PR-0` overruns its day, wh
 **Named joins:**
 - **Join 1 (End-to-End Slice; built 9 Dec, verified 10 Dec AM):** `PR-8` (Track A, wiring the real engine into `src/index.ts`) and `PR-9` (Track B, Confluence publisher and decision UI) both merge to `main` on 9 Dec. On 10 Dec AM D1 deploys the combined app and verifies the slice live on the development site (Scenario 1 seeded through minimal Confluence decision page on the panel) in `PR-8`'s half-day verification box. `PR-14` (`rovo-front-door`) waits for Join 1.
 - **Join 2 (14 Dec AM — Core Engine Complete):** `PR-13` (Track A, completing `ask-agent`, `echo-check`, `collab-log`, and `review-reopen` in the real engine) merges to `main`. `PR-17` (`review-reopen` UI) waits for Join 2, which also supplies the complete engine for `PR-18` (`baseline`). `PR-15` and `PR-16` wait only for the Track A PR of their own feature (`PR-10`, `PR-12`).
-- **Join 3 (Stretch, 16 Dec):** `PR-21` (`mcp-seat` B) waits for `PR-20` (`mcp-seat` A) only if both tracks enter stretch work.
+- **Join 3 (Stretch, 17 Dec):** `PR-21` (`mcp-seat` B) waits for `PR-20` (`mcp-seat` A) only if both tracks enter stretch work.
+- **Personal context ([0013](0013-personal-context.md)):** `PR-24` (Track A) lands on 15 Dec AM, before `PR-18`'s baseline runs start that afternoon, so both arms of the comparison carry the agent cards and decision memory. Track B's share is content: each persona's card page and seeded history, drafted with the scenarios on 5 Dec and committed in `PR-4`.
 
 **Disjoint file ownership after `PR-0`:**
 - **Track A (D1):** `src/domain/**`, `src/engine/**`, `src/turns/**`, `src/store/**`, `src/lens/**`, `src/model/**`, `src/log/**`, `src/testing/**`, `src/index.ts`, `manifest.yml`, `package.json`, `package-lock.json`, `tsconfig.json`, `scripts/**`, `.github/**`, `.dependency-cruiser.cjs`, `docs/decisions/flows/collab.tla`, `docs/decisions/flows/collab.cfg`.
@@ -53,9 +54,10 @@ flowchart TD
     PR11["PR-11: echo-check (12 Dec)"]
     PR12["PR-12: collab-log A (13 Dec)"]
     PR13["PR-13: review-reopen A (14 Dec)"]
-    PR23["PR-23: replay run (14 Dec)"]
-    PR19["PR-19: teamwork-graph-lens (Stretch, 15 Dec)"]
-    PR20["PR-20: mcp-seat A (Stretch, 16 Dec)"]
+    PR24["PR-24: personal-lens card and memory (14-15 Dec)"]
+    PR23["PR-23: replay run (15 Dec)"]
+    PR19["PR-19: teamwork-graph-lens (Stretch, 16 Dec)"]
+    PR20["PR-20: mcp-seat A (Stretch, 17 Dec)"]
     PR22["PR-22: assignable-agent (Stretch, blocked)"]
   end
 
@@ -71,16 +73,17 @@ flowchart TD
     PR21["PR-21: mcp-seat B (Stretch, 17 Dec)"]
   end
 
-  PR0 --> PR1 --> PR2 --> PR3 --> PR5 --> PR7 --> PR8 --> PR10 --> PR11 --> PR12 --> PR13 --> PR23
+  PR0 --> PR1 --> PR2 --> PR3 --> PR5 --> PR7 --> PR8 --> PR10 --> PR11 --> PR12 --> PR13 --> PR24 --> PR23
   PR0 --> PR4 --> PR6 --> PR9 --> PR14 --> PR15 --> PR16 --> PR17 --> PR18
 
   PR8 -. "Join 1 (built 9 Dec, verified 10 Dec)" .-> PR14
   PR10 -. "ask-agent A (11 Dec)" .-> PR15
   PR12 -. "collab-log A (13 Dec)" .-> PR16
   PR13 -. "Join 2 (14 Dec AM)" .-> PR17
+  PR24 -. "card and memory (15 Dec AM)" .-> PR18
 
-  PR13 -. "Stretch (14 Dec+)" .-> PR19 -.-> PR20
-  PR20 -. "Join 3 stretch (16 Dec)" .-> PR21
+  PR23 -. "Stretch (16 Dec+)" .-> PR19 -.-> PR20
+  PR20 -. "Join 3 stretch (17 Dec)" .-> PR21
   PR18 -. "Stretch (14 Dec+)" .-> PR21
   PR13 -. "Blocked on host approval" .-> PR22
 ```
@@ -98,10 +101,10 @@ flowchart TD
 | 11 Dec | `PR-10` `ask-agent` A finishes (1.0 d) | `PR-14` `rovo-front-door` (2.0 d of 4.0 d) | Asks and answer holds complete in engine |
 | 12 Dec | `PR-11` `echo-check` (1.0 d) | `PR-14` `rovo-front-door` (3.0 d of 4.0 d) | Echo check complete |
 | 13 Dec | `PR-12` `collab-log` A (0.5 d, AM); `PR-13` `review-reopen` A (0.5 d of 1.0 d, PM) | `PR-14` `rovo-front-door` finishes (4.0 d of 4.0 d) | Log queries complete; Rovo front door live |
-| 14 Dec | `PR-13` `review-reopen` A finishes (0.5 d, AM); `PR-23` replay run (0.5 d, PM); stretch gate evaluated | `PR-15` `ask-agent` B (0.5 d, AM); `PR-16` `collab-log` B (0.5 d, PM) | **Join 2:** all committed Track A core PRs merged (AM); stretch gate evaluated; asks and log UI live |
-| 15 Dec | Buffer, or `PR-19` `teamwork-graph-lens` starts (stretch) | `PR-17` `review-reopen` B (0.5 d, AM); `PR-18` `baseline` starts (0.5 d, PM; UTC day 1 runs) | All 13 core flows complete; baseline runs start |
-| 16 Dec | Buffer, or `PR-19` finishes and `PR-20` `mcp-seat` A (stretch) | `PR-18` `baseline` (1.0 d coding + UTC day 2 runs) | Baseline harness and scenario 2 runs complete |
-| 17 Dec | Pre-submission checks (`forge-app-review`, `forge-cost-optimizer`) | `PR-18` `baseline` finishes (0.5 d, AM; UTC day 3 runs, table, recorded runs; 0.5 d buffer PM) | Committed build complete; ready for 18 to 22 Dec video and write-up |
+| 14 Dec | `PR-13` `review-reopen` A finishes (0.5 d, AM); `PR-24` `personal-lens` card and memory (0.5 d of 1.0 d, PM); stretch gate evaluated | `PR-15` `ask-agent` B (0.5 d, AM); `PR-16` `collab-log` B (0.5 d, PM) | **Join 2:** all committed Track A core PRs merged (AM); stretch gate evaluated; asks and log UI live |
+| 15 Dec | `PR-24` finishes (0.5 d, AM); `PR-23` replay run (0.5 d, PM) | `PR-17` `review-reopen` B (0.5 d, AM); `PR-18` `baseline` starts (0.5 d, PM; UTC day 1 runs) | All 13 core flows and personal context complete; baseline runs start |
+| 16 Dec | Buffer, or `PR-19` `teamwork-graph-lens` (1.0 d of 1.5 d, stretch) | `PR-18` `baseline` (1.0 d coding + UTC day 2 runs) | Baseline harness and scenario 2 runs complete |
+| 17 Dec | Pre-submission checks (`forge-app-review`, `forge-cost-optimizer`); stretch `PR-19` finishes and `PR-20` `mcp-seat` A only if well ahead | `PR-18` `baseline` finishes (0.5 d, AM; UTC day 3 runs, table, recorded runs; 0.5 d buffer PM) | Committed build complete; ready for 18 to 22 Dec video and write-up |
 
 ---
 
@@ -113,7 +116,7 @@ flowchart TD
 - [ ] **Depends on:** none (initializes `~/projects/breakout-bubble` from `Breakout-Bubble` and copies `docs/decisions/`).
 - [ ] **Files:** `package.json`, `package-lock.json`, `tsconfig.json`, `manifest.yml`, `.dependency-cruiser.cjs`, `eslint.config.*`, `.prettierrc*`, `.gitleaks.toml`, `.githooks/*`, `.github/workflows/ci.yml`, `.github/dependabot.yml`, `scripts/check-comments.ts`, `scripts/check-docs.ts`, `scripts/check-manifest.ts`, `playwright.config.ts`, `e2e/smoke.spec.ts`, `AGENTS.md`, `CLAUDE.md`, `docs/decisions/**`, `docs/feature-map.md`, `.claude/skills/verify-breakout-bubble/SKILL.md`, `src/domain/**` (types, `PanelView`, `VisibleView` brand, scenario format), `src/engine/ports.ts`, `src/engine/api.ts`, `src/engine/index.ts`, `src/log/**`, `src/testing/**`, `src/index.ts`, plus thin factory stubs in `src/store/index.ts`, `src/lens/index.ts`, `src/model/index.ts`, `src/turns/index.ts`, `src/notify/index.ts`, `src/confluence/index.ts`, `src/seed/index.ts`, `src/resolvers/index.ts`, `src/rovo/index.ts`, `src/frontend/panel.tsx`, `src/frontend/admin.tsx`, `skills/breakout-bubble/SKILL.md`.
 - [ ] **Tooling:** Use Forge MCP tools `get-api-required-scopes`, `list-forge-modules`, and `forge-app-manifest-guide` to verify every module declaration, scope (none with `allowImpersonation`), `sql`, Realtime, `app.rovo`, Rovo agent/actions/skill, and egress entry in `manifest.yml`.
-- [ ] **Change:** Fix every shared contract (`src/domain` types, `PanelView` per phase, `VisibleView`, scenario format, ports, `EngineApi`), declare all core modules up front in `manifest.yml` (issue panel, admin page, resolvers, queue consumer, the migration consumer and its hourly scheduled trigger, `sql`, Realtime, `app.rovo`, Rovo agent, actions and skill, each action with its final `description` and `inputs` and the agent's `prompt` as a `resource:` file under `src/rovo/`, egress to Cloudflare and Groq only, and lens/Jira/Confluence scopes with no `allowImpersonation`), build `src/log` and `src/testing` (including `FakeEngine` returning scripted `PanelView` per phase, plus fault-injecting store and queue that redeliver events, drop pushes, expire leases, and crash between any two statements), install all npm dependencies and commit `package-lock.json`, configure `npm ci` and `npm run ci` enforcing all 12 non-formal guardrails from `docs/decisions/guardrails.md`, seed `docs/feature-map.md` from this plan's Feature map, `AGENTS.md`, `CLAUDE.md` (`@AGENTS.md`), and `.claude/skills/verify-breakout-bubble/SKILL.md`, and wire `FakeEngine` in `src/index.ts`. The `EngineApi` contract includes `openReplay` and the `agentView` read query, which `FakeEngine` scripts. `docs/feature-map.md` is written in full, each row with its proof command, and the verify skill with one fixed section per feature and track. `package.json` declares the `baseline` script (`baseline/cli.ts`). `e2e/smoke.spec.ts` drives the deployed stub panel, showing that Playwright finds and runs the specs. In the throwaway spike app, run the 0002 spike: the schema migration on install, then two concurrent conditional updates, confirming one reveal.
+- [ ] **Change:** Fix every shared contract (`src/domain` types, `PanelView` per phase, `VisibleView`, scenario format, ports, `EngineApi`), declare all core modules up front in `manifest.yml` (issue panel, admin page, resolvers, queue consumer, the migration consumer and its hourly scheduled trigger, `sql`, Realtime, `app.rovo`, Rovo agent, actions and skill, each action with its final `description` and `inputs` and the agent's `prompt` as a `resource:` file under `src/rovo/`, egress to Cloudflare and Groq only, and lens/Jira/Confluence scopes with no `allowImpersonation`), build `src/log` and `src/testing` (including `FakeEngine` returning scripted `PanelView` per phase, plus fault-injecting store and queue that redeliver events, drop pushes, expire leases, and crash between any two statements), install all npm dependencies and commit `package-lock.json`, configure `npm ci` and `npm run ci` enforcing all 12 non-formal guardrails from `docs/decisions/guardrails.md`, seed `docs/feature-map.md` from this plan's Feature map, `AGENTS.md`, `CLAUDE.md` (`@AGENTS.md`), and `.claude/skills/verify-breakout-bubble/SKILL.md`, and wire `FakeEngine` in `src/index.ts`. The `EngineApi` contract includes `openReplay` and the `agentView` read query, which `FakeEngine` scripts. The contract also carries the personal context of [0013](0013-personal-context.md): evidence kinds `card` and `memory` (with `decision:ID` and `history:KEY` ids beside the Jira and Confluence ones), the scenario format's per-persona `card` page and one or two `history` items (`seedKey`, `title`, `workItemSeedKey`, `participants`, `owner`, `outcome`, `reason`, `decidedAt`), the seeded history the composition root hands to the engine (there is no seeding command), the budget shares (card 500 and memory 400 tokens within the own lens's 1,900), the agent-view item's `kind`, and each seat's card status in `PanelView` (`present`, `missing`, `no_confluence`); `FakeEngine` scripts a card and two memory items per seat. `docs/feature-map.md` is written in full, each row with its proof command, and the verify skill with one fixed section per feature and track. `package.json` declares the `baseline` script (`baseline/cli.ts`). `e2e/smoke.spec.ts` drives the deployed stub panel, showing that Playwright finds and runs the specs. In the throwaway spike app, run the 0002 spike: the schema migration on install, then two concurrent conditional updates, confirming one reveal.
 - [ ] **User-visible result:** App deploys cleanly to the development site; opening a Jira work item renders the stub Breakout Bubble issue panel showing scripted phases from `FakeEngine`, and the admin page opens without error.
 - [ ] **Unit verification:** `npm ci` and `npm run ci` pass; negative checks confirm `dependency-cruiser`, domain purity ESLint, `publishGlobal` 3-arg rule, `no-console`, comment AST check, docs allowlist, manifest $0 check, `gitleaks`, and `zizmor` each fail on a violation and pass on clean code.
 - [ ] **Live verification:** Deploy to the development site and run `npx playwright test e2e/smoke.spec.ts` on a Jira work item, saving the proof under `.claude/proof/PR-0/`; pass predicate: stub panel and admin page render with zero console or bridge errors and `forge sql` module is provisioned.
@@ -127,9 +130,9 @@ flowchart TD
 - [ ] **Spike:** Uses the 5 Dec model-route spike's latency, token and rate-limit numbers.
 - [ ] **Depends on:** `PR-0`.
 - [ ] **Files:** `src/model/**`, `src/domain/prompt.ts`, `src/domain/schemas.ts`, `src/domain/index.ts`, `.claude/skills/verify-breakout-bubble/SKILL.md` (own section).
-- [ ] **Change:** Implement `ModelAdapter` with Cloudflare primary, Groq fallback (parsing `x-ratelimit-reset-tokens` and quota exhaustion), replay route (accepting recorded replies injected by `src/index.ts`), and one-token `ping()` per route, plus `budgetPrompt()` and hand-written tool-call JSON parsers and schemas in `src/domain`.
+- [ ] **Change:** Implement `ModelAdapter` with Cloudflare primary, Groq fallback (parsing `x-ratelimit-reset-tokens` and quota exhaustion), replay route (accepting recorded replies injected by `src/index.ts`), the `REPLAY_SET` switch that runs every turn on the replay route with a named check set from `src/model/check-sets/` (replies keyed by turn kind, seat and prompt mode), and one-token `ping()` per route that also names an active check set, plus `budgetPrompt()` and hand-written tool-call JSON parsers and schemas in `src/domain`.
 - [ ] **User-visible result:** Agent turns execute through one interface on $0 routes with automatic fallback, bounded prompts within Groq's 8,000 TPM limit, and route reachability status for site setup.
-- [ ] **Unit verification:** Vitest + fast-check tests verify Cloudflare-to-Groq fallback, 429 reset parsing, quota-spent signalling, replay route lookup, schema parse failures, and `budgetPrompt()` trimming only lowest-ranked lens objects while preserving protocol and brief; `npm run ci` passes.
+- [ ] **Unit verification:** Vitest + fast-check tests verify Cloudflare-to-Groq fallback, 429 reset parsing, quota-spent signalling, replay route lookup, `REPLAY_SET` selecting a check set and its absence leaving the live routes, schema parse failures, and `budgetPrompt()` trimming only lowest-ranked lens objects while preserving protocol and brief; `npm run ci` passes.
 - [ ] **Live verification:** A Node integration test runs `ModelAdapter` against real Cloudflare and Groq with the developer's free keys from a local `.env`; pass predicate: both routes answer `ping()`, return valid tool-call JSON for a sample position, and no paid endpoint is called. The in-Forge proof runs at Join 1.
 - [ ] **Perf verification:** n/a (spike box records turn latency and token counts).
 
@@ -155,7 +158,7 @@ flowchart TD
 - [ ] **Spike:** Uses the 5 Dec lens-timing spike's numbers against the 25 s resolver and 20 s Rovo limits.
 - [ ] **Depends on:** `PR-2`.
 - [ ] **Files:** `src/lens/**`, `.claude/skills/verify-breakout-bubble/SKILL.md` (own section).
-- [ ] **Change:** Implement `PersonaLensSource` (JQL and CQL for entity-property-tagged objects read `asApp()`, readers taken from tags) and `AccountLensSource` (`asUser()` reads plus `readableBy` batch JQL/CQL checks, marking Jira comments with a role or group `visibility` restriction as readable by their own seat only), plus the entry functions `readForOpen` (both persona lenses for a demo open, the initiator's for a real one), `readForAccept` (the invitee's lens and which of the initiator's objects the invitee can read) and `readForApprove` (which of the invitee's objects the initiator can read).
+- [ ] **Change:** Implement `PersonaLensSource` (JQL and CQL for entity-property-tagged objects read `asApp()`, readers taken from tags) and `AccountLensSource` (`asUser()` reads plus `readableBy` batch JQL/CQL checks, marking Jira comments with a role or group `visibility` restriction as readable by their own seat only), plus the entry functions `readForOpen` (both persona lenses for a demo open, the initiator's for a real one), `readForAccept` (the invitee's lens and which of the initiator's objects the invitee can read) and `readForApprove` (which of the invitee's objects the initiator can read). The agent card and decision memory come in `PR-24`; a persona's card page, tagged like any seeded object, already arrives here as an ordinary page.
 - [ ] **User-visible result:** Persona seats return exactly their tagged evidence objects and real accounts return only work items, pages, and comments the present user can read.
 - [ ] **Unit verification:** Vitest tests cover tag parsing, `readableBy` intersection, Confluence-absent degradation, and restricted Jira comment isolation; `npm run ci` passes.
 - [ ] **Live verification:** Node integration tests run the entry functions against recorded Jira and Confluence REST responses for two permission sets. The live check with two real accounts (a restricted project, a restricted page and an internal comment) and the persona reads after seeding run at Join 1, once the resolvers call these functions; pass predicate: no lens or readers set holds an object its person cannot read.
@@ -170,10 +173,10 @@ flowchart TD
 - [ ] **Depends on:** `PR-0`.
 - [ ] **Files:** `src/seed/**`, `src/frontend/admin.tsx`, `src/frontend/components/setup/**`, `src/resolvers/setup.ts`, `src/resolvers/index.ts`, `.claude/skills/verify-breakout-bubble/SKILL.md` (own section).
 - [ ] **Tooling:** Use Forge UI Kit MCP tools (`list-ui-kit-components`, `get-ui-kit-component-reference`, `atlassian-design-tokens`) for the admin page, and run a one-time development check with the Atlassian connector (Rovo MCP, running as the developer's account and spending site Rovo credits; never imported in app code) to confirm what Jira and Confluence return for each persona after seeding.
-- [ ] **Change:** Commit the three drafted scenarios (settings sync, retiring API v1, release go/no-go; Alex and Sam personas, one private object per persona, planted-gap answer keys, and initial scenario-1 replay fixture), implement idempotent REST seeding with stable entity-property keys and connectivity reporting (Confluence plus model `ping()`), and build the UI Kit admin setup page and setup resolver.
+- [ ] **Change:** Commit the three drafted scenarios (settings sync, retiring API v1, release go/no-go; Alex and Sam personas, one private object per persona, each persona's agent card page labelled `breakout-bubble-card` and tagged for that persona only, each persona's one or two seeded history items as data (one shared with the other persona, one with a person who is not seated, so a claim citing it is held), planted-gap answer keys, and initial scenario-1 replay fixture; the seeder writes the card pages through its ordinary page path and the history needs no seeding call), implement idempotent REST seeding with stable entity-property keys and connectivity reporting (Confluence plus model `ping()`, naming any active check set), and build the UI Kit admin setup page and setup resolver.
 - [ ] **User-visible result:** An admin clicks **Set up demo** on the Breakout Bubble admin page, creates all three scenarios' Jira work items, Confluence pages, and persona tags, and sees Confluence and model-route connectivity status; running setup a second time changes nothing.
-- [ ] **Unit verification:** Vitest tests verify idempotent search-before-create behaviour, scenario schema compliance, private-object presence per persona, and connectivity report assembly; `npm run ci` passes.
-- [ ] **Live verification:** Run the Playwright check in `.claude/skills/verify-breakout-bubble/SKILL.md` on a fresh development site: click **Set up demo** twice; pass predicate: first run creates all three scenarios' work items, Confluence pages, and tags and reports Confluence connectivity (the model routes report through PR-0's stub until Join 1, where the real ping is checked); second run creates zero duplicate items or pages.
+- [ ] **Unit verification:** Vitest tests verify idempotent search-before-create behaviour, scenario schema compliance (a card and one or two history items per persona), private-object presence per persona, and connectivity report assembly; `npm run ci` passes.
+- [ ] **Live verification:** Run the Playwright check in `.claude/skills/verify-breakout-bubble/SKILL.md` on a fresh development site: click **Set up demo** twice; pass predicate: first run creates all three scenarios' work items, Confluence pages (each persona's card page included), and tags and reports Confluence connectivity (the model routes report through PR-0's stub until Join 1, where the real ping is checked); second run creates zero duplicate items or pages.
 - [ ] **Perf verification:** n/a.
 
 ## PR-5: `sealed-round` — SQL store, phase machine, turns worker and formal check
@@ -200,7 +203,7 @@ flowchart TD
 - [ ] **Depends on:** `PR-4`.
 - [ ] **Files:** `src/notify/**`, `src/resolvers/panel.ts`, `src/resolvers/index.ts`, `src/frontend/panel.tsx`, `src/frontend/components/panel/**`, `.claude/skills/verify-breakout-bubble/SKILL.md` (own section).
 - [ ] **Tooling:** Use Forge UI Kit MCP tools (`list-ui-kit-components`, `get-ui-kit-component-reference`, `atlassian-design-tokens`) for every UI Kit component and token.
-- [ ] **Change:** Implement `src/notify` (`publishGlobal` carrying only collab id, phase, and version with a signed token, plus viewer subscribe token issuance), panel read/command resolvers reading the acting account strictly from Forge request context, and the UI Kit issue panel covering all phases (seat picker, invite/accept/decline/withdraw, brief display with withheld markers, item removal and approval, live phase transitions via Realtime re-read without reload, echo warning banner, persona switcher for demo collabs, single-seat action gating for real collabs, `waiting_quota` with the **Watch a recorded run** button calling `openReplay`, and Retry), open, accept and approve resolvers that call `readForOpen`, `readForAccept` and `readForApprove` before the engine command, and a minimal **What this agent could see** list per turn from `agentView`.
+- [ ] **Change:** Implement `src/notify` (`publishGlobal` carrying only collab id, phase, and version with a signed token, plus viewer subscribe token issuance), panel read/command resolvers reading the acting account strictly from Forge request context, and the UI Kit issue panel covering all phases (seat picker, invite/accept/decline/withdraw, brief display with withheld markers, item removal and approval, live phase transitions via Realtime re-read without reload, echo warning banner, persona switcher for demo collabs, single-seat action gating for real collabs, `waiting_quota` with the **Watch a recorded run** button calling `openReplay`, and Retry), open, accept and approve resolvers that call `readForOpen`, `readForAccept` and `readForApprove` before the engine command, and a minimal **What this agent could see** list per turn from `agentView`, labelling card and memory items by kind, with one line when a seat has no agent card (missing, or Confluence not connected).
 - [ ] **User-visible result:** Opening a seeded work item shows the Breakout Bubble panel; users start a breakout, trim and approve the brief, watch phases advance live without reloading, switch Alex/Sam in demo mode, and see only their own seat's actions in two-account mode.
 - [ ] **Unit verification:** Vitest tests verify resolver context-account enforcement, Realtime subscribe-token participant checks, and `PanelView` phase rendering against `FakeEngine`; `npm run ci` passes (including the `publishGlobal` 3-arg lint rule).
 - [ ] **Live verification:** Deploy Track B (`FakeEngine`) to the development site and run the Playwright scenario in `.claude/skills/verify-breakout-bubble/SKILL.md`; pass predicate: triggering a phase advance updates the open panel via Realtime without page reload, Alex/Sam switching works on a demo collab, and a second real account sees only its own seat's actions. The lens reads in the open, accept and approve resolvers run live at Join 1 with two accounts of different permissions.
@@ -212,11 +215,11 @@ flowchart TD
 - **Flags:** `risk: concurrency` · **Estimate:** 0.5 d · **Target:** 9 Dec (AM)
 
 - [ ] **Depends on:** `PR-5`.
-- [ ] **Files:** `src/domain/phase.ts`, `src/engine/review.ts`, `src/engine/index.ts`, `src/turns/review.ts`, `src/turns/index.ts`, `src/store/review.ts`, `src/store/index.ts`, `.claude/skills/verify-breakout-bubble/SKILL.md` (own section).
+- [ ] **Files:** `src/domain/phase.ts`, `src/engine/review.ts`, `src/engine/index.ts`, `src/turns/review.ts`, `src/turns/index.ts`, `src/store/review.ts`, `src/store/index.ts`, `src/model/check-sets/held-gap.json`, `.claude/skills/verify-breakout-bubble/SKILL.md` (own section).
 - [ ] **Change:** Add review turns in `src/turns` (prompt built from `VisibleView`, which carries only the peer's claims that are not held) and `submitReview` in `src/engine` that inserts the parsed reply once into the insert-only `review` table, derives deterministic index-keyed `gap` rows with `raised_by`, applies `crossing()` to each gap (creating `hold` rows for gaps citing private objects), and advances phase when both reviews finish.
 - [ ] **User-visible result:** After the reveal, each agent produces cited gaps attributed to its raiser, with private-evidence gaps held as withheld rather than leaked.
 - [ ] **Unit verification:** Fault-injection tests drive `submitReview` through crashes between inserting `review` and deriving `gap` rows, confirming redelivery re-derives identical gaps from the single stored review without tearing across two model replies, and confirms gaps citing private objects become `hold` rows; `npm run ci` passes.
-- [ ] **Live verification:** Verified live in `PR-8`'s Join 1 verification box (10 Dec AM), which adds `e2e/cross-review.spec.ts`, via `.claude/skills/verify-breakout-bubble/SKILL.md`; pass predicate: revealed Scenario 1 produces cited gaps with "caught by" attribution for both seats and holds any gap citing a private object.
+- [ ] **Live verification:** Verified live in `PR-8`'s Join 1 verification box (10 Dec AM), which adds `e2e/cross-review.spec.ts`, via `.claude/skills/verify-breakout-bubble/SKILL.md`; pass predicate: on the live routes, revealed Scenario 1 produces cited gaps with "caught by" attribution for both seats; with `REPLAY_SET=held-gap`, a check set in which one gap cites its raiser's private object, that gap is held and reaches the other seat only as withheld.
 - [ ] **Perf verification:** n/a.
 
 ## PR-8: `owner-decision` (Track A) — Routing, resolution, publish turn and engine wiring
@@ -252,11 +255,11 @@ flowchart TD
 - **Flags:** `tricky`, `risk: concurrency`, `risk: security` · **Estimate:** 1.5 d · **Target:** 11 Dec
 
 - [ ] **Depends on:** `PR-8`.
-- [ ] **Files:** `src/domain/phase.ts`, `src/engine/ask.ts`, `src/engine/index.ts`, `src/turns/answer.ts`, `src/turns/index.ts`, `src/store/ask.ts`, `src/store/index.ts`, `.claude/skills/verify-breakout-bubble/SKILL.md` (own section).
+- [ ] **Files:** `src/domain/phase.ts`, `src/engine/ask.ts`, `src/engine/index.ts`, `src/turns/answer.ts`, `src/turns/index.ts`, `src/store/ask.ts`, `src/store/index.ts`, `src/model/check-sets/held-answer.json`, `.claude/skills/verify-breakout-bubble/SKILL.md` (own section).
 - [ ] **Change:** Derive up to 2 asks per side from the stored `review` row, apply `crossing()` to each ask's question and gap (an ask that fails it becomes `withheld`, is logged `hold` and gets no answer turn), queue and run answer turns (checking the 50k per-breakout token ceiling on claim and expiring remaining asks when spent), store the answer in `submitAnswer` with a conditional update from `open` and apply `crossing()` to the stored answer (creating `hold` rows when an answer needs a private object), implement conditional `share` and `decline` commands from `held`, and gate escalation in `ensureFollowUps` until every answer turn has finished (`done`, `failed`, or `expired`, held answers included).
 - [ ] **User-visible result:** During review an agent asks the other up to two questions; answers citing shared objects attach to the gap/decision card, while answers needing private objects are held for owner share/decline without blocking the collab.
 - [ ] **Unit verification:** Fault-injection tests enforce `AsksBoundedAfterReveal` (no ask before reveal, max 2/side), a withheld ask (its question overlapping the asker's private excerpts, or its gap held) never reaching the other agent, `HeldAnswerGated` (shared crosses, declined/expired never crosses), resolution waiting until queued answer turns finish, 50k token ceiling expiry on claim, and idempotent `share`/`decline` conditional updates; `npm run ci` passes.
-- [ ] **Live verification:** Deploy and run a Scenario 1 breakout with a seeded private object via `.claude/skills/verify-breakout-bubble/SKILL.md`; pass predicate: an ask triggers an answer turn, an answer citing a private object is stored as `held` (never exposed to the peer) until `share` is invoked, and at most 2 asks per side are accepted.
+- [ ] **Live verification:** Deploy with `REPLAY_SET=held-answer`, a check set in which one answer cites the answering persona's private object, and run a Scenario 1 breakout via `.claude/skills/verify-breakout-bubble/SKILL.md`; pass predicate: an ask triggers an answer turn, an answer citing a private object is stored as `held` (never exposed to the peer) until `share` is invoked, and at most 2 asks per side are accepted.
 - [ ] **Perf verification:** n/a.
 
 ## PR-11: `echo-check` — Deterministic echo detection and devil's-advocate mode
@@ -265,11 +268,11 @@ flowchart TD
 - **Flags:** `algorithm` · **Estimate:** 1.0 d · **Target:** 12 Dec
 
 - [ ] **Depends on:** `PR-10`.
-- [ ] **Files:** `src/domain/echo.ts`, `src/domain/index.ts`, `src/engine/reveal.ts`, `src/engine/index.ts`, `src/turns/review.ts`, `.claude/skills/verify-breakout-bubble/SKILL.md` (own section).
+- [ ] **Files:** `src/domain/echo.ts`, `src/domain/index.ts`, `src/engine/reveal.ts`, `src/engine/index.ts`, `src/turns/review.ts`, `src/model/check-sets/echo.json`, `.claude/skills/verify-breakout-bubble/SKILL.md` (own section).
 - [ ] **Change:** Implement pure `echo()` (same stance and citation Jaccard >= 0.5 with zero model call), run it before the reveal and write `collab.echo` in the reveal statement itself, append an `echo` log entry, and switch review turns into devil's-advocate mode (instructing each agent to attack the shared stance from evidence outside the citation overlap with no extra turns).
 - [ ] **User-visible result:** When both agents converge on the same stance and overlapping citations, the panel displays an echo warning and the review round runs in devil's-advocate mode.
 - [ ] **Unit verification:** Vitest + fast-check tests prove Jaccard threshold boundaries (`< 0.5` vs `>= 0.5`), differing-stance non-triggers, zero model calls during echo computation, and devil's-advocate prompt construction; `npm run ci` passes.
-- [ ] **Live verification:** Run the echo scenario in `.claude/skills/verify-breakout-bubble/SKILL.md` on the development site (matching stances with >= 0.5 citation overlap); pass predicate: panel displays the echo warning banner, log records `echo` with zero extra model turns, and review outputs challenge the shared stance.
+- [ ] **Live verification:** Run the echo scenario in `.claude/skills/verify-breakout-bubble/SKILL.md` on the development site with `REPLAY_SET=echo`, a check set whose two positions take the same stance with citation Jaccard >= 0.5; pass predicate: panel displays the echo warning banner and log records `echo` with zero extra model turns. The `echo` set holds review replies only for devil's-advocate prompts, so a review turn built in the normal mode finds no reply and fails: the run passes only if the round ran in devil's-advocate mode.
 - [ ] **Perf verification:** n/a.
 
 ## PR-12: `collab-log` (Track A) — Append-only log queries, redaction and immutability
@@ -291,11 +294,11 @@ flowchart TD
 - **Flags:** `risk: concurrency` · **Estimate:** 1.0 d · **Target:** 14 Dec (AM)
 
 - [ ] **Depends on:** `PR-12`.
-- [ ] **Files:** `src/domain/phase.ts`, `src/engine/reopen.ts`, `src/engine/index.ts`, `src/store/reopen.ts`, `src/store/index.ts`, `.claude/skills/verify-breakout-bubble/SKILL.md` (own section).
+- [ ] **Files:** `src/domain/phase.ts`, `src/engine/reopen.ts`, `src/engine/index.ts`, `src/store/reopen.ts`, `src/store/index.ts`, `src/model/check-sets/two-decisions.json`, `.claude/skills/verify-breakout-bubble/SKILL.md` (own section).
 - [ ] **Change:** Implement `reopen` enforcing the non-decider guard and two-statement crash-safe order (first updating `collab` to `phase = 'escalated'`, `version = version + 1`, `reopen_decision_id`, `reopen_reason`; second marking that decision `reopened`), `ensureFollowUps` crash recovery for half-completed reopens, recording gated on every decision being decided and the reopened decision matching the current `collab.version`, and keeping `active_key` `NULL` on close and reopen.
 - [ ] **User-visible result:** Only the non-deciding participant can reopen a closed decision with a reason; the reopened decision returns to its owner while untouched decisions keep their outcomes, and re-deciding advances cleanly to a new Confluence page version.
 - [ ] **Unit verification:** Fault-injection regression tests drive the real engine through Fix C (crash between reopen statements never leaves a closed collab with an open decision), `collab2dec` (reopening one of two decisions advances to `recording` and `closed` without deadlock once re-decided at the new version), `ReopenByNonDecider`, `ClosedHasDecisionAndPage`, and `active_key` non-collision with a newer breakout on the same work item; `npm run ci` passes.
-- [ ] **Live verification:** Run the reopen engine probe in `.claude/skills/verify-breakout-bubble/SKILL.md` on a closed two-decision breakout on the development site; pass predicate: decider reopen is rejected, non-decider reopen logs `reopen`, re-deciding only the reopened decision re-records and re-closes the collab; the same-page version update is checked in PR-17.
+- [ ] **Live verification:** Run the reopen engine probe in `.claude/skills/verify-breakout-bubble/SKILL.md` on the development site, on a breakout closed with two decisions under `REPLAY_SET=two-decisions`, a check set whose stances differ and whose gap needs judgement; pass predicate: decider reopen is rejected, non-decider reopen logs `reopen`, re-deciding only the reopened decision re-records and re-closes the collab; the same-page version update is checked in PR-17.
 - [ ] **Perf verification:** n/a.
 
 ## PR-14: `rovo-front-door` — Rovo chat agent, fast actions and reusable skill
@@ -323,7 +326,7 @@ flowchart TD
 - [ ] **Change:** Render each agent's asks (a withheld ask only as withheld), attach public or shared answers to their gap and decision cards, wire held answers to the share/decline card (stating that a share is logged and cannot be recalled), and connect the resolver handlers to `EngineApi.share` and `EngineApi.decline`.
 - [ ] **User-visible result:** Participants see peer questions and answers on decision cards and can share or decline held answers directly from the panel.
 - [ ] **Unit verification:** Vitest tests verify ask/answer rendering, held-answer owner-only action visibility, and `share`/`decline` resolver wiring; `npm run ci` passes.
-- [ ] **Live verification:** Run the Playwright held-answer scenario in `.claude/skills/verify-breakout-bubble/SKILL.md` on the development site; pass predicate: a private-object answer appears as withheld to the asker and offers Share/Decline to its owner, and sharing reveals the answer on the decision card and logs `share`.
+- [ ] **Live verification:** Run the Playwright held-answer scenario in `.claude/skills/verify-breakout-bubble/SKILL.md` on the development site with `REPLAY_SET=held-answer` (PR-10's check set); pass predicate: a private-object answer appears as withheld to the asker and offers Share/Decline to its owner, and sharing reveals the answer on the decision card and logs `share`.
 - [ ] **Perf verification:** n/a.
 
 ## PR-16: `collab-log` (Track B) — Audit timeline and agent-visibility view
@@ -351,7 +354,7 @@ flowchart TD
 - [ ] **Change:** Add the **I disagree** button and reason form for the non-deciding participant on closed breakouts, wire it to `EngineApi.reopen`, and extend `src/confluence` so re-recording after a reopen updates the existing Confluence decision page as a new version rather than creating a duplicate, reading the current version first and skipping the write when the page already shows the collab's current version.
 - [ ] **User-visible result:** The participant who did not decide can click **I disagree** with a reason to reopen the decision to its owner, and the revised outcome updates the same Confluence page version.
 - [ ] **Unit verification:** Vitest tests verify non-decider button gating, reason requirement, resolver wiring, and Confluence page-version increment on update; `npm run ci` passes.
-- [ ] **Live verification:** Run the Playwright reopen scenario in `.claude/skills/verify-breakout-bubble/SKILL.md` on a closed breakout on the development site; pass predicate: the non-decider clicks **I disagree** with a reason, the decision reopens and logs `reopen`, and re-deciding increments the same Confluence page's version number.
+- [ ] **Live verification:** Run the Playwright reopen scenario in `.claude/skills/verify-breakout-bubble/SKILL.md` on the development site, on a breakout closed under `REPLAY_SET=two-decisions` (PR-13's check set); pass predicate: the non-decider clicks **I disagree** with a reason, the decision reopens and logs `reopen`, and re-deciding increments the same Confluence page's version number.
 - [ ] **Perf verification:** n/a.
 
 ## PR-18: `baseline` — Comparison harness, measured results and recorded runs
@@ -359,21 +362,34 @@ flowchart TD
 - **Owner / track:** D2 (Track B) · **Feature:** `baseline` · **Review-gated:** Yes (demo panel measured-results table)
 - **Flags:** none · **Estimate:** 2.0 d active coding (model runs paced across 15 to 17 Dec UTC quota resets) · **Target:** 17 Dec
 
-- [ ] **Depends on:** `PR-17`.
+- [ ] **Depends on:** `PR-17`, `PR-24` (Track A, expected 15 Dec AM, before the first runs).
 - [ ] **Files:** `baseline/**`, `src/seed/recorded-runs.json`, `src/seed/index.ts`, `src/frontend/components/baseline/**`, `src/frontend/panel.tsx`, `src/resolvers/baseline.ts`, `src/resolvers/index.ts`, `.claude/skills/verify-breakout-bubble/SKILL.md` (own section).
 - [ ] **Tooling:** Use Forge UI Kit MCP tools (`list-ui-kit-components`, `get-ui-kit-component-reference`, `atlassian-design-tokens`) for the measured-results table shown on demo collabs.
-- [ ] **Change:** Build the Node CLI harness in `baseline/` wiring real `engine`, `turns`, `model`, `seed`, and `testing` fakes against D2's own free Cloudflare/Groq keys in a gitignored `.env`, run 3 scenarios x 5 runs per arm (single shared-context agent on Cloudflare vs Breakout Bubble) paced across 15 to 17 Dec, score caught gaps in code by planted-gap citation IDs, write `baseline/results/*.json`, display the measured table on demo collabs, and commit real recorded runs to `src/seed` for the replay route.
+- [ ] **Change:** Build the Node CLI harness in `baseline/` wiring real `engine`, `turns`, `model`, `seed`, and `testing` fakes against D2's own free Cloudflare/Groq keys in a gitignored `.env`, run 3 scenarios x 5 runs per arm (single shared-context agent on Cloudflare vs Breakout Bubble) paced across 15 to 17 Dec, with both personas' cards and seeded history in both arms, so the single agent sees everything the two seats see between them, score caught gaps in code by planted-gap citation IDs, write `baseline/results/*.json`, display the measured table on demo collabs, and commit real recorded runs to `src/seed` for the replay route.
 - [ ] **User-visible result:** `baseline/results/*.json` records the measured comparison across all three scenarios, demo collabs display the measured table, and **Watch a recorded run** replays real recorded turns through the live engine checks.
 - [ ] **Unit verification:** Vitest tests verify deterministic citation-ID gap scoring, aggregation into the summary table, and replay-run schema validity; `gitleaks` confirms `.env` and API keys are absent from git; `npm run ci` passes.
 - [ ] **Live verification:** Run the CLI harness across all 3 scenarios x 5 runs per arm and verify the demo panel check in `.claude/skills/verify-breakout-bubble/SKILL.md`; pass predicate: `baseline/results/*.json` contains 30 completed runs with model, route, date, token counts, and citation-scored gaps written as measured, and a demo panel renders the table and completes a recorded replay labelled as replayed.
 - [ ] **Perf verification:** n/a.
 
+## PR-24: `personal-lens` — Agent card and decision memory
+
+- **Owner / track:** D1 (Track A) · **Feature:** `personal-lens` · **Review-gated:** No
+- **Flags:** `risk: security` · **Estimate:** 1.0 d · **Target:** 14 Dec (PM) to 15 Dec (AM)
+
+- [ ] **Depends on:** `PR-13`.
+- [ ] **Files:** `src/lens/**`, `src/engine/memory.ts`, `src/engine/index.ts`, `src/store/memory.ts`, `src/store/index.ts`, `src/domain/budget.ts`, `src/domain/index.ts`, `src/testing/**`, `src/index.ts`, `e2e/personal-lens.spec.ts`, `.claude/skills/verify-breakout-bubble/SKILL.md` (own section).
+- [ ] **Change:** Implement [0013](0013-personal-context.md). Each `readFor*` entry function first finds the present person's agent card with one CQL search as them (`type = page and label = "breakout-bubble-card" and creator = currentUser()`, newest first, one page) and stores it first as kind `card` with an excerpt of at most 1,500 characters; a persona's tagged card page becomes kind `card`; no Confluence or no page sets the seat's card status. The store's memory query returns a person's or persona's three most recent decided decisions in closed, non-replayed collabs; `openCollab` and `acceptInvite` merge them with the persona's seeded history from the composition root and add them as kind `memory` (title, outcome, reason, link), keyed `confluence:ID` when the earlier collab has a page and otherwise `decision:ID` or `history:KEY`, with readers from the readers checks (real seats with a page) or the earlier collab's participants. `budgetPrompt` gives the card 500 and memory 400 tokens within the own lens, dropping ranked objects first, then the oldest memory, never the card; the brief excludes both kinds; `src/testing`'s fixture lenses and in-memory store carry cards and memory, so the baseline harness gets them.
+- [ ] **User-visible result:** On a seeded site each seat's **What this agent could see** list starts with its card and lists its recent decisions; a claim citing Alex's card or Alex's decision with a person who is not seated reaches Sam only as withheld, while one citing an earlier Alex and Sam decision crosses.
+- [ ] **Unit verification:** Vitest tests cover the card search and its absence, the memory query's order, limit and exclusions (open, replayed and other-kind collabs), the merge with seeded history, readers for each id form, the budget's drop order, the brief excluding card and memory, and the paraphrase check holding a claim that rewords the author's private card; `npm run ci` passes.
+- [ ] **Live verification:** Extend `e2e/personal-lens.spec.ts` and run it on the development site after setup; pass predicate: both persona seats show their card first and their seeded history; after one demo breakout closes, the next breakout for the same persona lists that decision; a real account without a card page sees the "no agent card" line, and with one sees it first; held card and memory claims show as withheld to the other side.
+- [ ] **Perf verification:** n/a (one extra CQL search per lens read, inside the lens-timing spike's margin).
+
 ## PR-23: `model-adapter` — Watch a recorded run
 
 - **Owner / track:** D1 (Track A) · **Feature:** `model-adapter` · **Review-gated:** No
-- **Flags:** `risk: money` · **Estimate:** 0.5 d · **Target:** 14 Dec (PM)
+- **Flags:** `risk: money` · **Estimate:** 0.5 d · **Target:** 15 Dec (PM)
 
-- [ ] **Depends on:** `PR-13`.
+- [ ] **Depends on:** `PR-24`.
 - [ ] **Files:** `src/engine/replay.ts`, `src/engine/index.ts`, `src/domain/phase.ts`, `src/store/collab.ts`, `src/store/index.ts`, `src/index.ts`, `.claude/skills/verify-breakout-bubble/SKILL.md` (own section).
 - [ ] **Change:** Implement `openReplay` for demo collabs: it opens a separate collab with `replayed` set, which takes no `active_key` and whose id derives from the waiting collab's, so a second press returns the same replay, and runs every turn on the replay route with the scenario's recorded replies, so all citation, sharing and echo checks still run in code and the run is labelled as replayed.
 - [ ] **User-visible result:** When both free routes have spent their daily quota, **Watch a recorded run** on a demo collab completes a full breakout without calling a provider.
@@ -388,9 +404,9 @@ flowchart TD
 ## PR-19: `teamwork-graph-lens` — Teamwork Graph lens source with REST fallback (Stretch)
 
 - **Owner / track:** D1 (Track A) · **Feature:** `teamwork-graph-lens` · **Review-gated:** No
-- **Flags:** `risk: security` · **Estimate:** 1.5 d · **Target:** 15 Dec (stretch, only if Track A is ahead on 14 Dec)
+- **Flags:** `risk: security` · **Estimate:** 1.5 d · **Target:** 16 Dec (stretch, only if Track A is ahead on 14 Dec)
 
-- [ ] **Depends on:** `PR-13`.
+- [ ] **Depends on:** `PR-23`.
 - [ ] **Files:** `src/lens/teamwork-graph.ts`, `src/lens/index.ts`, `src/index.ts`, `manifest.yml`, `.claude/skills/verify-breakout-bubble/SKILL.md` (own section).
 - [ ] **Tooling:** Use Forge MCP tools `get-api-required-scopes`, `list-forge-modules`, and `forge-app-manifest-guide` before editing `manifest.yml` to verify every required Teamwork Graph scope (a missing scope silently returns empty results).
 - [ ] **Change:** Add a third `LensSource` querying Teamwork Graph as the present user and merging objects alongside REST results, falling back silently to REST with no error when Teamwork Graph is unavailable or unpermitted.
@@ -402,9 +418,9 @@ flowchart TD
 ## PR-20: `mcp-seat` (Track A) — External MCP seat kind and manifest support (Stretch)
 
 - **Owner / track:** D1 (Track A) · **Feature:** `mcp-seat` · **Review-gated:** No
-- **Flags:** `risk: security` · **Estimate:** 0.5 d · **Target:** 16 Dec (stretch, only if Track A is ahead on 14 Dec)
+- **Flags:** `risk: security` · **Estimate:** 0.5 d · **Target:** 17 Dec (stretch, only if Track A is ahead on 14 Dec)
 
-- [ ] **Depends on:** `PR-19` (or `PR-13` if `PR-19` is skipped).
+- [ ] **Depends on:** `PR-19` (or `PR-23` if `PR-19` is skipped).
 - [ ] **Files:** `src/domain/types.ts`, `src/domain/phase.ts`, `src/engine/api.ts`, `src/engine/mcp.ts`, `src/engine/index.ts`, `src/index.ts`, `manifest.yml`, `.claude/skills/verify-breakout-bubble/SKILL.md` (own section).
 - [ ] **Tooling:** Use Forge MCP tools `get-api-required-scopes`, `list-forge-modules`, and `forge-app-manifest-guide` to verify `rovo:mcp` module and scope declarations in `manifest.yml`.
 - [ ] **Change:** Add seat kind `mcp` so `approveBrief` skips queueing a worker position turn for that seat and exposes `getSeatVisibleView` and `submitPosition` through `EngineApi` under the identical `checkCitations()` and `VisibleView` enforcement.
@@ -418,7 +434,8 @@ flowchart TD
 - **Owner / track:** D2 (Track B) · **Feature:** `mcp-seat` · **Review-gated:** Yes (external MCP seat interaction)
 - **Flags:** `risk: security` · **Estimate:** 1.5 d · **Target:** 17 Dec (stretch, only if D2 is a full day ahead on 14 Dec and PR-20 has landed)
 
-- [ ] **Depends on:** `PR-18`, **Join 3 (stretch): `PR-20` (expected 16 Dec)**.
+- [ ] **Depends on:** `PR-18`, **Join 3 (stretch): `PR-20` (expected 17 Dec)**.
+- [ ] **Risk:** An outside agent brings its own context, such as code and local files, but the paraphrase check compares claims only with lens excerpts, so private code reworded into a claim would cross unchecked; the write-up names this limit if the seat ships.
 - [ ] **Files:** `src/rovo/mcp.ts`, `src/rovo/index.ts`, `src/frontend/components/panel/**`, `.claude/skills/verify-breakout-bubble/SKILL.md` (own section).
 - [ ] **Tooling:** Use Forge UI Kit MCP tools (`list-ui-kit-components`, `get-ui-kit-component-reference`, `atlassian-design-tokens`) for the external-seat panel badge.
 - [ ] **Change:** Implement `rovo:mcp` tool handlers reading the seat's `VisibleView` and submitting a sealed position through `EngineApi.submitPosition`, and display an external-seat status badge on the panel.
@@ -453,6 +470,7 @@ flowchart TD
 Run after the last feature PR and before freezing the Codegeist submission build (not separate feature PRs):
 
 - [ ] **Install link:** deploy the app to production, enable Sharing in the Developer Console, install the link on a clean demo site, and run `e2e/smoke.spec.ts` and site setup there.
+- [ ] Confirm the setup report on the production install names no active check set, so judges' breakouts run on the live routes.
 - [ ] Run `forge-app-review` for release readiness across manifest, permissions, storage migrations, and UI Kit screens.
 - [ ] Run `forge-cost-optimizer` to verify compute, SQL, Realtime, and egress usage stay within Forge's free allowances and the $0 budget.
 - [ ] **Codegeist rules (section 4) IP and trademark check:** Confirm the demo video contains no third-party trademarks or copyrighted material without permission — specifically no Any or Anytype branding and no footage or slides from the talk that inspired the entry. Credit the inspiration in the Devpost write-up text only (Breakout Bubble ports no outside code, so a credit suffices).
@@ -464,16 +482,16 @@ Run after the last feature PR and before freezing the Codegeist submission build
 |---|---|---|---|
 | `site-setup` | Jira Apps -> Breakout Bubble Admin page -> **Set up demo** | On a fresh development site, run **Set up demo** once and verify all three scenarios' Jira work items, Confluence pages, and persona tags are created and Confluence plus model-route connectivity is reported; run a second time and verify zero changes (`PR-4`). | `npx playwright test e2e/site-setup.spec.ts` |
 | `collab-panel` | Open any Jira work item -> Breakout Bubble issue panel | Open a breakout on a seeded work item and verify phases advance live via Realtime without reloading; switch between Alex and Sam on one demo account; open a real two-account breakout and verify each account sees only its own seat's actions (`PR-6`, Join 1). | `npx playwright test e2e/collab-panel.spec.ts` |
-| `personal-lens` | Triggered automatically on breakout open, invite accept, and brief approval | Read lenses for Alex and Sam on a seeded site and verify exact match to their tagged objects; read lenses for two real accounts and verify each holds linked work items, pages, and comments readable by that user and omits unreadable items and restricted comments (`PR-3`, `PR-8` at Join 1). | `npx playwright test e2e/personal-lens.spec.ts` |
+| `personal-lens` | Triggered automatically on breakout open, invite accept, and brief approval | Read lenses for Alex and Sam on a seeded site and verify exact match to their tagged objects; read lenses for two real accounts and verify each holds linked work items, pages, and comments readable by that user and omits unreadable items and restricted comments (`PR-3`, `PR-8` at Join 1); verify each seat's card comes first and its three most recent decisions follow, seeded history included, that a decision from a closed breakout appears in the next one, and that a held card or memory claim reaches the other side only as withheld (`PR-24`). | `npx playwright test e2e/personal-lens.spec.ts` |
 | `brief` | Breakout Bubble panel -> `briefing` phase -> remove item -> **Approve brief** | On a newly opened breakout, inspect the proposed brief with links and withheld badges, remove one item, approve, and check both turns' **What this agent could see** lists to verify the removed item appears in neither agent's prompt (`PR-2`, `PR-8` at Join 1). | `npx playwright test e2e/brief.spec.ts` and `npx vitest run src/domain` |
 | `model-adapter` | Automatic on every agent turn, on **Set up demo** connectivity ping, and **Watch a recorded run** when the quota is spent | Run a full breakout and a forced-failure fallback test: verify every turn routes through `ModelAdapter` to Cloudflare or Groq ($0), one schema-invalid reply retries once then marks failed on a second failure, and logs contain no paid API call; with the quota spent, a recorded run completes with no provider call (`PR-1`, `PR-5`, `PR-23`). | `npx playwright test e2e/model-adapter.spec.ts` |
 | `sealed-round` | Automatic after **Approve brief** in the issue panel | Approve the brief and verify both positions are stored with `sealed_at` before `revealed_at`, neither pre-reveal prompt contains the peer's position or peer-only objects, and a citation outside `VisibleView` is rejected (`PR-5`, `PR-8` at Join 1). | `npx playwright test e2e/sealed-round.spec.ts` and `npx vitest run src/domain` |
-| `cross-review` | Automatic after reveal in the issue panel | Let both review turns finish on Scenario 1 and verify each lists cited gaps showing "caught by" attribution for its raiser and that contested points produce decisions carrying both positions (`PR-7`, `PR-8`, Join 1). | `npx playwright test e2e/cross-review.spec.ts` |
-| `ask-agent` | Automatic during `reviewing`; owner responds via held-answer card on the panel | Run a breakout where an ask requires a seeded private object: verify shared-evidence answers attach to the decision card, private-evidence answers are held until the owner shares or declines, and asks never exceed 2 per side (`PR-10`, `PR-15`). | `npx playwright test e2e/ask-agent.spec.ts` |
+| `cross-review` | Automatic after reveal in the issue panel | Let both review turns finish on Scenario 1 and verify each lists cited gaps showing "caught by" attribution for its raiser and that contested points produce decisions carrying both positions; with `REPLAY_SET=held-gap`, verify a gap citing a private object is held (`PR-7`, `PR-8`, Join 1). | `npx playwright test e2e/cross-review.spec.ts` |
+| `ask-agent` | Automatic during `reviewing`; owner responds via held-answer card on the panel | With `REPLAY_SET=held-answer`, run a breakout where an ask requires a seeded private object: verify shared-evidence answers attach to the decision card, private-evidence answers are held until the owner shares or declines, and asks never exceed 2 per side (`PR-10`, `PR-15`). | `npx playwright test e2e/ask-agent.spec.ts` |
 | `owner-decision` | Issue panel -> `escalated` decision cards -> pick A/B/own, dismiss gap, or reassign | Route decisions to their owners, pick a position or custom text, dismiss a gap with a reason, reassign a decision, and verify a Confluence decision page carrying both positions and object links is created and linked from the Jira work item (`PR-8`, `PR-9`, Join 1). | `npx playwright test e2e/owner-decision.spec.ts` |
-| `review-reopen` | Closed breakout panel -> non-deciding participant clicks **I disagree** with a reason | On a closed breakout, log in or switch to the non-decider, click **I disagree** with a reason, verify the decision reopens to its owner and is logged, and verify re-deciding updates the existing Confluence page as a new version (`PR-13`, `PR-17`). | `npx playwright test e2e/review-reopen.spec.ts` |
+| `review-reopen` | Closed breakout panel -> non-deciding participant clicks **I disagree** with a reason | On a breakout closed under `REPLAY_SET=two-decisions`, log in or switch to the non-decider, click **I disagree** with a reason, verify the decision reopens to its owner and is logged, and verify re-deciding updates the existing Confluence page as a new version (`PR-13`, `PR-17`). | `npx playwright test e2e/review-reopen.spec.ts` |
 | `collab-log` | Issue panel -> **Audit log** and **What each agent could see** tabs | Complete a breakout with a read, share, ask, and decide; verify all entries appear in `(at, id)` order, per-turn evidence matches post-trimming prompts, unreadable items show as `private object` to non-readers, and edit/delete attempts fail (`PR-12`, `PR-16`). | `npx playwright test e2e/collab-log.spec.ts` |
-| `echo-check` | Automatic at reveal -> echo warning banner on the issue panel | Run a breakout where both sealed positions take the same stance with citation Jaccard >= 0.5; verify code detects echo without a model call, displays the echo warning, and runs the review round in devil's-advocate mode (`PR-11`). | `npx playwright test e2e/echo-check.spec.ts` and `npx vitest run src/domain` |
+| `echo-check` | Automatic at reveal -> echo warning banner on the issue panel | With `REPLAY_SET=echo`, run a breakout where both sealed positions take the same stance with citation Jaccard >= 0.5; verify code detects echo without a model call, displays the echo warning, and runs the review round in devil's-advocate mode (`PR-11`). | `npx playwright test e2e/echo-check.spec.ts` and `npx vitest run src/domain` |
 | `baseline` | Local CLI `npm run baseline` and demo panel **Measured comparison** table | Run 5 single-agent and 5 Breakout Bubble trials across each of the 3 scenarios on developer free keys, score caught gaps by planted citation IDs, write `baseline/results/*.json` as measured, and display the table on demo collabs (`PR-18`). | `npm run baseline`, then `npx playwright test e2e/baseline.spec.ts` |
 | `rovo-front-door` | Rovo chat -> Breakout Bubble agent; or another Rovo agent invoking the `rovo:skill` | In Rovo chat, ask Breakout Bubble to open a breakout on a work item, check its phase, and list waiting decisions, confirming every action answers under 20 s; invoke the `rovo:skill` from another Rovo agent and receive a queued breakout back (`PR-14`). | `npx playwright test e2e/rovo-front-door.spec.ts` |
 | `teamwork-graph-lens` | Automatic during present-user lens read (Stretch) | Open a real-account breakout with Teamwork Graph enabled and verify Teamwork Graph objects join REST objects in the lens; repeat with Teamwork Graph unavailable and verify error-free REST fallback (`PR-19`). | `npx playwright test e2e/teamwork-graph-lens.spec.ts` |

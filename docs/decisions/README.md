@@ -14,7 +14,7 @@
 |---|---|
 | An admin seeds a fresh site with the demo scenarios | On a fresh demo site, one setup run creates the three scenarios' Jira work items, Confluence pages and persona attributions, and reports whether Confluence is connected and the model provider is reachable; a second run changes nothing. |
 | Open and follow a collab from a Jira work item | On a seeded work item a user opens a collab between two seats and sees each phase change without reloading; one account can switch between the Alex and Sam seats, and with two real accounts each sees only their own seat's actions. |
-| Each seat gets its own lens from Jira and Confluence | For each persona the lens holds exactly the objects seeded for it; for a real account it holds the work items and pages linked to that person and nothing that person cannot read. |
+| Each seat gets its own lens from Jira and Confluence, led by the person's agent card and decision memory | For each persona the lens holds exactly the objects seeded for it, its card first and its three most recent decisions, seeded history included; for a real account it holds that person's card when they have one, the decisions they owned in earlier closed breakouts, and the work items and pages linked to them, and nothing that person cannot read. |
 | The initiator sees and trims what is shared | The initiator sees the proposed brief with links and removes an item; the log shows the removed item in neither agent's prompt. |
 | Agent turns run on models that cost the developer nothing, behind one interface | Every agent turn goes through one interface to a model route that bills the developer nothing, with a fallback route; output that fails the schema is retried once, then marked failed; the log shows no paid API call. |
 | Each agent writes a sealed position from its own lens | Both positions are stored with sealed_at before the reveal; before the reveal neither agent's prompt holds the other's position or any object only in the other's lens; a citation outside the agent's visible set is rejected. |
@@ -44,6 +44,7 @@
 | [0008](0008-ai-engine.md) | AI engine | Run agent turns on free open-weight models through Forge egress: Cloudflare Workers AI first, Groq as fallback; Rovo is the chat front door | medium | accepted | yes |
 | [0009](0009-testing.md) | Testing | Test the engine through ports with fakes and a scripted model, prove the rules on the domain core, and verify end to end on the developer site | medium | accepted | no |
 | [0010](0010-guardrails.md) | Guardrails | Enforce the module boundaries, the visible-set type, content-free logging, secrets, docs, CI supply chain, verification and the collab model by tooling from PR-0 | medium | accepted | no |
+| [0013](0013-personal-context.md) | Personal context | Each seat's lens starts with the person's agent card and their decision memory | medium | accepted | no |
 | [0011](0011-demo-scenarios.md) | Scope | Seed three scenarios with the same two personas, led by the settings-sync story | easy | accepted | no |
 | [0012](0012-category-bonus.md) | Category and bonus prize | Enter Apps for Software Teams and aim for Best Agents, with a reusable rovo:skill and fast Rovo actions | easy | accepted | yes |
 
@@ -53,7 +54,7 @@
 
 - [architecture.md](architecture.md): the parts and how they fit, the data model, the flows and the terms.
 - [flows/collab.md](flows/collab.md): the collab flow as a state chart.
-- [plan.md](plan.md): 24 PRs in landing order, PR-0 to PR-22, with the feature map (accepted).
+- [plan.md](plan.md): 25 PRs in landing order, PR-0 to PR-22, with the feature map (accepted).
 - Cross-model reviews: [architecture](reviews/architecture.md), [plan](reviews/plan.md).
 
 ## Not decided here
@@ -81,7 +82,5 @@ From this project's folder, in a fresh session, run `/build-session`. It builds 
 ```
 /pstack:poteto-mode build docs/decisions/plan.md one PR at a time, each with its own proof.
 ```
-
-**Build settings.** Each next session waits for you to start it. Each verified PR is pushed and opened on GitHub for your review.
 
 To change a decision, edit `decisions.json` and rerun the project-decisions `write` command.
