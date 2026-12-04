@@ -139,14 +139,16 @@ const App = () => {
           ))}
         </Stack>
       )}
-      <ButtonGroup label="Act as">
-        <Button isSelected={actAs === 'A'} onClick={() => setActAs('A')}>
-          Act as seat A
-        </Button>
-        <Button isSelected={actAs === 'B'} onClick={() => setActAs('B')}>
-          Act as seat B
-        </Button>
-      </ButtonGroup>
+      {view.phase !== 'none' && view.kind === 'demo' ? (
+        <ButtonGroup label="Act as">
+          <Button isSelected={actAs === 'A'} onClick={() => setActAs('A')}>
+            Act as seat A
+          </Button>
+          <Button isSelected={actAs === 'B'} onClick={() => setActAs('B')}>
+            Act as seat B
+          </Button>
+        </ButtonGroup>
+      ) : null}
       <Heading size="xsmall">Breakouts on this work item</Heading>
       <Inline space="space.100" shouldWrap>
         {view.breakouts.map((breakout) => (

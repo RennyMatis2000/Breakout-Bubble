@@ -1,4 +1,5 @@
 import type {
+  AccountId,
   AgentView,
   AskView,
   BreakoutSummary,
@@ -6,10 +7,12 @@ import type {
   ClaimView,
   CollabBase,
   CollabId,
+  CommandError,
   CommandResult,
   DecisionView,
   EvidenceKind,
   GapView,
+  HoldItemRef,
   HoldView,
   IsoTime,
   LogView,
@@ -29,7 +32,7 @@ import type {
   TurnView,
   WaitingDecisionSummary,
 } from '../domain';
-import type { Actor, EngineApi } from '../engine';
+import type { Actor, CollabInput, EngineApi } from '../engine';
 
 /** The scripted breakouts, one per phase, plus a replayed run. */
 export const scriptedCollabs = {
@@ -45,6 +48,12 @@ export const scriptedCollabs = {
   replay: 'fake-replay',
 } as const satisfies Record<Phase | 'replay', CollabId>;
 
+/** The accounts holding the real scripts' seats: the initiator in A and the invitee in B. */
+export const scriptedAccounts = {
+  A: 'account-initiator',
+  B: 'account-invitee',
+} as const satisfies Record<SeatId, AccountId>;
+
 type ScriptedKey = keyof typeof scriptedCollabs;
 
 const phaseOf = (key: ScriptedKey): Phase => (key === 'replay' ? 'reviewing' : key);
@@ -52,6 +61,14 @@ const keyOf = (collabId: CollabId): ScriptedKey | undefined =>
   (Object.keys(scriptedCollabs) as ScriptedKey[]).find((key) => scriptedCollabs[key] === collabId);
 const isReal = (key: ScriptedKey): boolean =>
   key === 'invited' || key === 'declined' || key === 'withdrawn';
+const actingSeat = (key: ScriptedKey, actor: Actor): SeatId | null =>
+  isReal(key)
+    ? ((['A', 'B'] as const).find((seat) => scriptedAccounts[seat] === actor.accountId) ?? null)
+    : actor.actAs;
+const realSeatNames = { A: 'Initiating teammate', B: 'Invited teammate' } as const satisfies Record<
+  SeatId,
+  string
+>;
 const versionOf = (key: ScriptedKey): number =>
   ({
     invited: 1,
@@ -99,13 +116,13 @@ const loadTicket = ref('jira:SYNC-7', 'work_item', 'Settings endpoint load test'
 const retro = ref('confluence:1003', 'page', 'Sync incidents retro', '/wiki/pages/1003');
 const privateObject: ObjectRefView = { kind: 'private' };
 
-const privateTo = (owner: SeatId, actor: Actor): ObjectRefView =>
-  actor.actAs === owner ? retro : privateObject;
+const privateTo = (owner: SeatId, acting: SeatId | null): ObjectRefView =>
+  acting === owner ? retro : privateObject;
 
-const heldBy = (owner: SeatId, actor: Actor): HoldView => ({
+const heldBy = (owner: SeatId, acting: SeatId | null): HoldView => ({
   status: 'held',
-  canShare: actor.actAs === owner,
-  canDecline: actor.actAs === owner,
+  canShare: acting === owner,
+  canDecline: acting === owner,
 });
 
 const seen = (object: ObjectRefView): SeenObjectView => ({
@@ -131,15 +148,19 @@ const personal: Readonly<Record<SeatId, readonly ObjectRefView[]>> = {
   ],
 };
 
-const lensOf = (seat: SeatId, workItemKey: string, actor: Actor): readonly SeenObjectView[] =>
+const lensOf = (
+  seat: SeatId,
+  workItemKey: string,
+  acting: SeatId | null,
+): readonly SeenObjectView[] =>
   [
     ...personal[seat],
     workItemRef(workItemKey),
-    ...(seat === 'A' ? [prd, conflictNotes, privateTo('A', actor)] : [conflictNotes, loadTicket]),
+    ...(seat === 'A' ? [prd, conflictNotes, privateTo('A', acting)] : [conflictNotes, loadTicket]),
   ].map(seen);
 
 const turn = (
-  actor: Actor,
+  acting: SeatId | null,
   partial: Partial<TurnView> & Pick<TurnView, 'turnId' | 'kind' | 'status'>,
 ): TurnView => ({
   seat: null,
@@ -148,7 +169,7 @@ const turn = (
   errorCode: null,
   retry: null,
   quota: null,
-  canSeeInputs: partial.status === 'done' && actor.actAs !== null,
+  canSeeInputs: partial.status === 'done' && acting !== null,
   ...partial,
 });
 
@@ -210,7 +231,7 @@ export class FakeEngine implements EngineApi {
     });
   }
 
-  private base(workItemKey: string, actor: Actor): PanelBase {
+  private base(workItemKey: string, actor: Actor, acting: SeatId | null): PanelBase {
     const breakouts: BreakoutSummary[] = (Object.keys(scriptedCollabs) as ScriptedKey[]).map(
       (key) => ({
         collabId: scriptedCollabs[key],
@@ -218,13 +239,13 @@ export class FakeEngine implements EngineApi {
         version: versionOf(key),
         kind: isReal(key) ? 'real' : 'demo',
         replayed: key === 'replay',
-        seatNames: isReal(key) ? { A: 'You', B: 'Invited teammate' } : { A: 'Alex', B: 'Sam' },
+        seatNames: isReal(key) ? realSeatNames : { A: 'Alex', B: 'Sam' },
         createdAt: at(0),
       }),
     );
     return {
       workItemKey,
-      viewer: { accountId: actor.accountId, actingAs: actor.actAs },
+      viewer: { accountId: actor.accountId, actingAs: acting },
       breakouts,
       budget: {
         startsPerDay: this.startsPerDay,
@@ -234,25 +255,25 @@ export class FakeEngine implements EngineApi {
     };
   }
 
-  private seats(key: ScriptedKey, actor: Actor): Readonly<Record<SeatId, SeatView>> {
+  private seats(key: ScriptedKey, acting: SeatId | null): Readonly<Record<SeatId, SeatView>> {
     if (isReal(key)) {
       return {
         A: {
           seat: 'A',
           kind: 'account',
-          displayName: 'You',
+          displayName: realSeatNames.A,
           persona: null,
           domain: null,
-          actable: actor.actAs !== 'B',
+          actable: acting === 'A',
           cardStatus: key === 'invited' ? 'missing' : 'no_confluence',
         },
         B: {
           seat: 'B',
           kind: 'account',
-          displayName: 'Invited teammate',
+          displayName: realSeatNames.B,
           persona: null,
           domain: null,
-          actable: actor.actAs === 'B',
+          actable: acting === 'B',
           cardStatus: null,
         },
       };
@@ -285,51 +306,53 @@ export class FakeEngine implements EngineApi {
     actor: Actor,
     turns: readonly TurnView[],
   ): CollabBase {
+    const acting = actingSeat(key, actor);
     return {
-      ...this.base(workItemKey, actor),
+      ...this.base(workItemKey, actor, acting),
       collabId: scriptedCollabs[key],
       version: versionOf(key),
       kind: isReal(key) ? 'real' : 'demo',
       replayed: key === 'replay',
       scenarioId: isReal(key) ? null : 'settings-sync',
       initiatorSeat: 'A',
-      seats: this.seats(key, actor),
+      seats: this.seats(key, acting),
       createdAt: at(0),
       turns,
-      canWithdraw: (key === 'invited' || key === 'briefing') && actor.actAs === 'A',
-      canWatchReplay: key === 'sealing' && actor.actAs !== null,
-      canSeeLog: (!isReal(key) || key === 'invited') && actor.actAs !== null,
+      canWithdraw: (key === 'invited' || key === 'briefing') && acting === 'A',
+      canWatchReplay: key === 'sealing' && acting !== null,
+      canSeeLog: (!isReal(key) || key === 'invited') && acting !== null,
     };
   }
 
-  private brief(status: BriefItemView['status'], actor: Actor): readonly BriefItemView[] {
+  private brief(status: BriefItemView['status'], acting: SeatId | null): readonly BriefItemView[] {
     return [
       { object: prd, status, linkedToWorkItem: true },
       { object: conflictNotes, status, linkedToWorkItem: false },
       { object: loadTicket, status: 'removed', linkedToWorkItem: false },
-      { object: privateTo('A', actor), status: 'withheld', linkedToWorkItem: false },
+      { object: privateTo('A', acting), status: 'withheld', linkedToWorkItem: false },
     ];
   }
 
   private revealed(key: ScriptedKey, workItemKey: string, actor: Actor): RevealedBase {
+    const acting = actingSeat(key, actor);
     const route = key === 'replay' ? 'replay' : 'cloudflare';
-    const ownerSees = actor.actAs === 'A';
+    const ownerSees = acting === 'A';
     const turns: TurnView[] = [
-      turn(actor, {
+      turn(acting, {
         turnId: `${scriptedCollabs[key]}:position:A`,
         seat: 'A',
         kind: 'position',
         status: 'done',
         route,
       }),
-      turn(actor, {
+      turn(acting, {
         turnId: `${scriptedCollabs[key]}:position:B`,
         seat: 'B',
         kind: 'position',
         status: 'done',
         route,
       }),
-      turn(actor, {
+      turn(acting, {
         turnId: `${scriptedCollabs[key]}:review:A`,
         seat: 'A',
         kind: 'review',
@@ -337,23 +360,23 @@ export class FakeEngine implements EngineApi {
         route,
       }),
       key === 'reviewing'
-        ? turn(actor, {
+        ? turn(acting, {
             turnId: `${scriptedCollabs[key]}:review:B`,
             seat: 'B',
             kind: 'review',
             status: 'failed',
             attempts: 2,
             errorCode: 'invalid-output',
-            retry: { allowed: actor.actAs !== null, availableAt: null },
+            retry: { allowed: acting !== null, availableAt: null },
           })
-        : turn(actor, {
+        : turn(acting, {
             turnId: `${scriptedCollabs[key]}:review:B`,
             seat: 'B',
             kind: 'review',
             status: 'done',
             route,
           }),
-      turn(actor, {
+      turn(acting, {
         turnId: `${scriptedCollabs[key]}:answer:A:0`,
         seat: 'A',
         kind: 'answer',
@@ -371,12 +394,12 @@ export class FakeEngine implements EngineApi {
           ownerSees
             ? {
                 id: 'A:1',
-                hold: heldBy('A', actor),
+                hold: heldBy('A', acting),
                 visibility: 'visible',
                 text: 'Two sync incidents last quarter came from silent overwrites.',
                 citations: [retro],
               }
-            : { id: 'A:1', hold: heldBy('A', actor), visibility: 'withheld' },
+            : { id: 'A:1', hold: heldBy('A', acting), visibility: 'withheld' },
         ],
       },
       B: {
@@ -399,7 +422,7 @@ export class FakeEngine implements EngineApi {
         raisedBy: 'B',
         status: 'open',
         dismissedReason: null,
-        canDismiss: key === 'escalated' && actor.actAs === 'B',
+        canDismiss: key === 'escalated' && acting === 'B',
         hold: null,
         answers: [
           {
@@ -423,7 +446,7 @@ export class FakeEngine implements EngineApi {
         status: 'open',
         dismissedReason: null,
         canDismiss: false,
-        hold: heldBy('A', actor),
+        hold: heldBy('A', acting),
         answers: [],
         ...(ownerSees
           ? {
@@ -466,7 +489,7 @@ export class FakeEngine implements EngineApi {
     return {
       ...this.collabBase(key, workItemKey, actor, turns),
       workItem: workItemRef(workItemKey),
-      brief: this.brief('approved', actor),
+      brief: this.brief('approved', acting),
       revealedAt: at(6),
       echo: { detected: key === 'replay', mode: key === 'replay' ? 'devils-advocate' : 'normal' },
       positions,
@@ -475,12 +498,12 @@ export class FakeEngine implements EngineApi {
     };
   }
 
-  private decisions(key: ScriptedKey, actor: Actor): readonly DecisionView[] {
+  private decisions(key: ScriptedKey, acting: SeatId | null): readonly DecisionView[] {
     const decided = key === 'recording' || key === 'closed';
     const stance: DecisionView = {
       id: `${scriptedCollabs[key]}:decision:stance`,
       title: 'Ship settings sync this release?',
-      owner: { seat: 'A', displayName: 'Alex', isViewer: actor.actAs === 'A' },
+      owner: { seat: 'A', displayName: 'Alex', isViewer: acting === 'A' },
       positions: {
         A: 'Ship settings sync this release behind a flag',
         B: 'Hold sync until a conflict policy exists',
@@ -493,14 +516,14 @@ export class FakeEngine implements EngineApi {
       decidedAt: decided ? at(20) : null,
       reassignedFrom: null,
       reopenReason: null,
-      canDecide: !decided && actor.actAs === 'A',
-      canReassign: !decided && actor.actAs === 'A',
-      canReopen: key === 'closed' && actor.actAs === 'B',
+      canDecide: !decided && acting === 'A',
+      canReassign: !decided && acting === 'A',
+      canReopen: key === 'closed' && acting === 'B',
     };
     const conflict: DecisionView = {
       id: `${scriptedCollabs[key]}:decision:${scriptedCollabs[key]}:gap:B:0`,
       title: 'Which conflict rule applies when two devices edit one setting?',
-      owner: { seat: 'B', displayName: 'Sam', isViewer: actor.actAs === 'B' },
+      owner: { seat: 'B', displayName: 'Sam', isViewer: acting === 'B' },
       positions: { A: 'Last write wins', B: 'Ask the person to pick' },
       gapIds: [`${scriptedCollabs[key]}:gap:B:0`],
       status: 'decided',
@@ -512,20 +535,21 @@ export class FakeEngine implements EngineApi {
       reopenReason: null,
       canDecide: false,
       canReassign: false,
-      canReopen: key === 'closed' && actor.actAs === 'A',
+      canReopen: key === 'closed' && acting === 'A',
     };
     return [stance, conflict];
   }
 
   private view(key: ScriptedKey, workItemKey: string, actor: Actor): PanelView {
     const id = scriptedCollabs[key];
+    const acting = actingSeat(key, actor);
     switch (key) {
       case 'invited':
         return {
           ...this.collabBase(key, workItemKey, actor, []),
           phase: 'invited',
-          canAccept: actor.actAs === 'B',
-          canDecline: actor.actAs === 'B',
+          canAccept: acting === 'B',
+          canDecline: acting === 'B',
         };
       case 'declined':
         return { ...this.collabBase(key, workItemKey, actor, []), phase: 'declined' };
@@ -535,21 +559,21 @@ export class FakeEngine implements EngineApi {
         return {
           ...this.collabBase(key, workItemKey, actor, []),
           workItem: workItemRef(workItemKey),
-          brief: this.brief('proposed', actor),
+          brief: this.brief('proposed', acting),
           phase: 'briefing',
-          canEditBrief: actor.actAs === 'A',
-          canApprove: actor.actAs === 'A',
+          canEditBrief: acting === 'A',
+          canApprove: acting === 'A',
         };
       case 'sealing':
         return {
           ...this.collabBase(key, workItemKey, actor, [
-            turn(actor, {
+            turn(acting, {
               turnId: `${id}:position:A`,
               seat: 'A',
               kind: 'position',
               status: 'done',
             }),
-            turn(actor, {
+            turn(acting, {
               turnId: `${id}:position:B`,
               seat: 'B',
               kind: 'position',
@@ -560,7 +584,7 @@ export class FakeEngine implements EngineApi {
             }),
           ]),
           workItem: workItemRef(workItemKey),
-          brief: this.brief('approved', actor),
+          brief: this.brief('approved', acting),
           phase: 'sealing',
           sealed: { A: true, B: false },
         };
@@ -571,7 +595,7 @@ export class FakeEngine implements EngineApi {
         return {
           ...this.revealed(key, workItemKey, actor),
           phase: 'escalated',
-          decisions: this.decisions(key, actor),
+          decisions: this.decisions(key, acting),
         };
       case 'recording': {
         const revealed = this.revealed(key, workItemKey, actor);
@@ -579,10 +603,10 @@ export class FakeEngine implements EngineApi {
           ...revealed,
           turns: [
             ...revealed.turns,
-            turn(actor, { turnId: `${id}:publish:5`, kind: 'publish', status: 'running' }),
+            turn(acting, { turnId: `${id}:publish:5`, kind: 'publish', status: 'running' }),
           ],
           phase: 'recording',
-          decisions: this.decisions(key, actor),
+          decisions: this.decisions(key, acting),
           page: { status: 'pending' },
         };
       }
@@ -590,7 +614,7 @@ export class FakeEngine implements EngineApi {
         return {
           ...this.revealed(key, workItemKey, actor),
           phase: 'closed',
-          decisions: this.decisions(key, actor),
+          decisions: this.decisions(key, acting),
           page: { status: 'published', url: '/wiki/pages/9001', version: 1 },
           closedAt: at(25),
         };
@@ -605,7 +629,7 @@ export class FakeEngine implements EngineApi {
     const key = input.collabId === null ? undefined : keyOf(input.collabId);
     if (key === undefined) {
       return Promise.resolve({
-        ...this.base(input.workItemKey, input.actor),
+        ...this.base(input.workItemKey, input.actor, input.actor.actAs),
         phase: 'none',
         start: {
           allowed: true,
@@ -637,7 +661,7 @@ export class FakeEngine implements EngineApi {
         route: input.collabId === scriptedCollabs.replay ? 'replay' : 'cloudflare',
         tokensIn: 3120,
         tokensOut: 640,
-        objects: lensOf(seat, 'KAN-1', input.actor),
+        objects: lensOf(seat, 'KAN-1', input.actor.actAs),
       },
     });
   }
@@ -670,7 +694,7 @@ export class FakeEngine implements EngineApi {
             at: at(8),
             actor: 'Agent A',
             effect: 'hold',
-            objects: [privateTo('A', input.actor)],
+            objects: [privateTo('A', input.actor.actAs)],
             refId: 'A:1',
           },
           { id: 4, at: at(9), actor: 'Agent B', effect: 'ask', objects: [], refId: 'ask:B:0' },
@@ -707,67 +731,167 @@ export class FakeEngine implements EngineApi {
   }
 
   openCollab(input: { other: { kind: 'persona' | 'account' } }): Promise<CommandResult> {
-    return moved(input.other.kind === 'persona' ? 'briefing' : 'invited');
+    return Promise.resolve(moved(input.other.kind === 'persona' ? 'briefing' : 'invited'));
   }
 
-  acceptInvite(): Promise<CommandResult> {
-    return moved('briefing');
+  private command(
+    input: CollabInput,
+    offers: (view: PanelView) => Verdict,
+    next?: ScriptedKey,
+  ): Promise<CommandResult> {
+    const key = keyOf(input.collabId);
+    if (key === undefined) return Promise.resolve(refused('not-found'));
+    const verdict = offers(this.view(key, permissionsOnAnyWorkItem, input.actor));
+    return Promise.resolve(
+      verdict === true ? moved(next ?? key) : refused(verdict === false ? 'not-allowed' : verdict),
+    );
   }
 
-  declineInvite(): Promise<CommandResult> {
-    return moved('declined');
+  acceptInvite(input: CollabInput): Promise<CommandResult> {
+    return this.command(
+      input,
+      (view) => (view.phase === 'invited' ? view.canAccept : 'wrong-phase'),
+      'briefing',
+    );
   }
 
-  withdraw(): Promise<CommandResult> {
-    return moved('withdrawn');
+  declineInvite(input: CollabInput): Promise<CommandResult> {
+    return this.command(
+      input,
+      (view) => (view.phase === 'invited' ? view.canDecline : 'wrong-phase'),
+      'declined',
+    );
   }
 
-  approveBrief(): Promise<CommandResult> {
-    return moved('sealing');
+  withdraw(input: CollabInput): Promise<CommandResult> {
+    return this.command(
+      input,
+      (view) =>
+        view.phase === 'invited' || view.phase === 'briefing' ? view.canWithdraw : 'wrong-phase',
+      'withdrawn',
+    );
   }
 
-  share(): Promise<CommandResult> {
-    return moved('reviewing');
+  approveBrief(input: CollabInput): Promise<CommandResult> {
+    return this.command(
+      input,
+      (view) => (view.phase === 'briefing' ? view.canApprove : 'wrong-phase'),
+      'sealing',
+    );
   }
 
-  decline(): Promise<CommandResult> {
-    return moved('reviewing');
+  share(input: CollabInput & HoldItemRef): Promise<CommandResult> {
+    return this.command(input, (view) => holdVerdict(view, input, 'canShare'));
   }
 
-  decide(): Promise<CommandResult> {
-    return moved('recording');
+  decline(input: CollabInput & HoldItemRef): Promise<CommandResult> {
+    return this.command(input, (view) => holdVerdict(view, input, 'canDecline'));
   }
 
-  dismissGap(): Promise<CommandResult> {
-    return moved('escalated');
+  decide(input: CollabInput & { readonly decisionId: string }): Promise<CommandResult> {
+    return this.command(
+      input,
+      (view) =>
+        'decisions' in view
+          ? (view.decisions.find((decision) => decision.id === input.decisionId)?.canDecide ??
+            'not-found')
+          : 'wrong-phase',
+      'recording',
+    );
   }
 
-  reassign(): Promise<CommandResult> {
-    return moved('escalated');
+  dismissGap(input: CollabInput & { readonly gapId: string }): Promise<CommandResult> {
+    return this.command(input, (view) =>
+      'gaps' in view
+        ? (view.gaps.find((gap) => gap.id === input.gapId)?.canDismiss ?? 'not-found')
+        : 'wrong-phase',
+    );
   }
 
-  reopen(): Promise<CommandResult> {
-    return moved('escalated');
+  reassign(input: CollabInput & { readonly decisionId: string }): Promise<CommandResult> {
+    return this.command(input, (view) =>
+      'decisions' in view
+        ? (view.decisions.find((decision) => decision.id === input.decisionId)?.canReassign ??
+          'not-found')
+        : 'wrong-phase',
+    );
   }
 
-  retryTurn(): Promise<CommandResult> {
-    return moved('reviewing');
+  reopen(input: CollabInput & { readonly decisionId: string }): Promise<CommandResult> {
+    return this.command(
+      input,
+      (view) =>
+        'decisions' in view
+          ? (view.decisions.find((decision) => decision.id === input.decisionId)?.canReopen ??
+            'not-found')
+          : 'wrong-phase',
+      'escalated',
+    );
   }
 
-  openReplay(): Promise<CommandResult> {
-    return moved('replay');
+  retryTurn(input: CollabInput & { readonly turnId: string }): Promise<CommandResult> {
+    return this.command(input, (view) => {
+      if (view.phase === 'none') return 'wrong-phase';
+      const failed = view.turns.find((candidate) => candidate.turnId === input.turnId);
+      return failed === undefined ? 'not-found' : (failed.retry?.allowed ?? false);
+    });
+  }
+
+  openReplay(input: CollabInput): Promise<CommandResult> {
+    return this.command(
+      input,
+      (view) => (view.phase === 'sealing' ? view.canWatchReplay : 'wrong-phase'),
+      'replay',
+    );
   }
 }
 
-const moved = (key: ScriptedKey): Promise<CommandResult> =>
-  Promise.resolve({
-    ok: true,
-    collabId: scriptedCollabs[key],
-    phase: phaseOf(key),
-    version: versionOf(key),
-  });
+type Verdict = boolean | 'wrong-phase' | 'not-found';
 
-const notFound = <T>(): QueryResult<T> => ({
-  ok: false,
-  error: { code: 'not-found', message: 'No scripted breakout has this id.', retryAt: null },
+const permissionsOnAnyWorkItem = 'KAN-1';
+
+const holdOf = (view: RevealedBase, item: HoldItemRef): HoldView | null | undefined => {
+  switch (item.itemKind) {
+    case 'claim':
+      return [...view.positions.A.claims, ...view.positions.B.claims].find(
+        (claim) => claim.id === item.itemId,
+      )?.hold;
+    case 'gap':
+      return view.gaps.find((gap) => gap.id === item.itemId)?.hold;
+    case 'answer':
+      return view.gaps.flatMap((gap) => gap.answers).find((answer) => answer.askId === item.itemId)
+        ?.hold;
+  }
+};
+
+const holdVerdict = (
+  view: PanelView,
+  item: HoldItemRef,
+  action: 'canShare' | 'canDecline',
+): Verdict => {
+  if (!('gaps' in view)) return 'wrong-phase';
+  const hold = holdOf(view, item);
+  return hold === undefined ? 'not-found' : (hold?.[action] ?? false);
+};
+
+const moved = (key: ScriptedKey): CommandResult => ({
+  ok: true,
+  collabId: scriptedCollabs[key],
+  phase: phaseOf(key),
+  version: versionOf(key),
 });
+
+const refusals: Readonly<Record<'not-allowed' | 'wrong-phase' | 'not-found', string>> = {
+  'not-allowed': "The viewer's seat may not take this action.",
+  'wrong-phase': 'The breakout is in a phase without this action.',
+  'not-found': 'No scripted breakout or item has this id.',
+};
+
+const refused = (
+  code: keyof typeof refusals,
+): { readonly ok: false; readonly error: CommandError } => ({
+  ok: false,
+  error: { code, message: refusals[code], retryAt: null },
+});
+
+const notFound = <T>(): QueryResult<T> => refused('not-found');
