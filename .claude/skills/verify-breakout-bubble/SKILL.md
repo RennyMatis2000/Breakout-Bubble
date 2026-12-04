@@ -22,13 +22,11 @@ Every feature is proven on the development site by driving the real app, as `doc
 
 Run the feature's proof command from `docs/feature-map.md`. Playwright writes screenshots, traces of failures and `results.json` into `BB_PROOF_DIR`. A run passes only when every test passes; report the command, the pass count and the proof folder.
 
+## Smoke check of the stub app (PR-0)
+
+Run `npx playwright test e2e/smoke.spec.ts`. It opens `BB_WORK_ITEM_KEY`, opens the Breakout Bubble issue panel if it is closed, checks the scripted `briefing` and `escalated` breakouts from `FakeEngine`, Alex's agent card and what Alex's agent could see, then opens `BB_ADMIN_PAGE_URL` and checks the setup page and its **Set up demo** button. Both tests fail on any console or bridge error from Forge. Then confirm with `forge sql` that the `sql` module is provisioned for the installation.
+
 ## Features
-
-### foundation
-
-#### Track A
-
-Run `npx playwright test e2e/smoke.spec.ts`. It opens `BB_WORK_ITEM_KEY`, opens the Breakout Bubble issue panel if it is closed, checks the scripted `briefing` and `escalated` breakouts from `FakeEngine`, then opens `BB_ADMIN_PAGE_URL` and checks the setup page and its **Set up demo** button. Both tests fail on any console or bridge error from Forge. Then confirm with `forge sql` that the `sql` module is provisioned for the installation.
 
 ### site-setup
 
@@ -46,7 +44,7 @@ Not built yet: PR-6 fills this section.
 
 #### Track A
 
-Not built yet: PR-3 fills this section, and PR-8 adds the live spec.
+Not built yet: PR-3 fills this section, PR-8 adds the live spec, and PR-24 extends both with the agent card and decision memory.
 
 ### brief
 
