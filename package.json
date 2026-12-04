@@ -18,7 +18,7 @@
     "check:docs": "node scripts/check-docs.ts",
     "check:manifest": "node scripts/check-manifest.ts",
     "test": "vitest run",
-    "secrets": "gitleaks dir . --config .gitleaks.toml --redact --no-banner",
+    "secrets": "node scripts/check-secret-paths.ts && gitleaks dir . --config .gitleaks.toml --redact --no-banner",
     "audit:actions": "uvx zizmor@1.33.1 --offline .",
     "e2e": "playwright test",
     "baseline": "node --import ./scripts/resolve-ts.ts baseline/cli.ts"

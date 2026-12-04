@@ -49,7 +49,7 @@ Each rule in `docs/decisions/guardrails.md` has a check in `npm run ci`:
 - Comments: `scripts/check-comments.ts` (below).
 - Docs: `scripts/check-docs.ts` (below).
 - $0 billing: `scripts/check-manifest.ts` fails on an `llm` or container module, a remote, egress outside `api.cloudflare.com` and `api.groq.com`, or any `allowImpersonation`.
-- Secrets: gitleaks in `npm run ci` and in `.githooks/pre-commit`, which also refuses to commit a git-ignored path. Model API keys live in Forge encrypted variables (`forge variables set --encrypt`); developer keys for the baseline live in a local `.env`, which git ignores.
+- Secrets: gitleaks in `npm run ci` and in `.githooks/pre-commit`, which also refuses to commit a git-ignored path. gitleaks never scans the paths `.gitleaks.toml` allowlists (`.env`, `e2e/.auth/`, `.claude/proof/` and the rest), so `scripts/check-secret-paths.ts` reads that list and fails `npm run secrets` and the hook when any of those paths is tracked or staged; an untracked local `.env` passes. Write each allowlisted path as a `'''…'''` literal the script can read. Model API keys live in Forge encrypted variables (`forge variables set --encrypt`); developer keys for the baseline live in a local `.env`, which git ignores.
 - CI supply chain: zizmor over `.github/`, actions pinned to full commit SHAs, `contents: read`, installs from the lockfile, stale runs cancelled, and a Dependabot cooldown of 7 days (zizmor flags anything shorter).
 
 ## Comments

@@ -14,4 +14,6 @@ if [ -n "$ignored" ]; then
   exit 1
 fi
 
+node scripts/check-secret-paths.ts >/dev/null
+
 exec gitleaks git --pre-commit --staged --redact --no-banner --config .gitleaks.toml
