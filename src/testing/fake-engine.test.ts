@@ -52,4 +52,30 @@ describe('FakeEngine', () => {
     });
     expect(seen).toMatchObject({ ok: true, value: { route: 'replay' } });
   });
+
+  it.each(['A', 'B'] as const)(
+    'scripts one card and two memory items first in seat %s, and its card as present',
+    async (seat) => {
+      const engine = new FakeEngine();
+      const view = await engine.panel({
+        workItemKey: 'KAN-1',
+        collabId: scriptedCollabs.escalated,
+        actor,
+      });
+      expect(view.phase === 'none' ? null : view.seats[seat].cardStatus).toBe('present');
+      const seen = await engine.agentView({
+        collabId: scriptedCollabs.escalated,
+        turnId: `${scriptedCollabs.escalated}:position:${seat}`,
+        actor,
+      });
+      if (!seen.ok) throw new Error(seen.error.message);
+      expect(seen.value.objects.slice(0, 3).map((item) => item.kind)).toEqual([
+        'card',
+        'memory',
+        'memory',
+      ]);
+      expect(seen.value.objects.filter((item) => item.kind === 'card')).toHaveLength(1);
+      expect(seen.value.objects.filter((item) => item.kind === 'memory')).toHaveLength(2);
+    },
+  );
 });

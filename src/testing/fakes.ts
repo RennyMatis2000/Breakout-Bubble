@@ -1,4 +1,5 @@
 import type {
+  CardStatus,
   CollabNotice,
   DecisionPage,
   LensObject,
@@ -57,18 +58,24 @@ export class ScriptedModel implements ModelAdapter {
   }
 }
 
-/** A lens source over fixed objects, readable by the present reader as listed. */
+/** A lens source over fixed objects, readable by the present reader as listed; its card is present when an object has kind `card`. */
 export class FixtureLensSource implements LensSource {
   private readonly objects: readonly LensObject[];
   private readonly readable: ReadonlySet<ObjectId>;
+  private readonly cardStatus: CardStatus;
 
-  constructor(objects: readonly LensObject[], readable: readonly ObjectId[]) {
+  constructor(
+    objects: readonly LensObject[],
+    readable: readonly ObjectId[],
+    noCard: Exclude<CardStatus, 'present'> = 'missing',
+  ) {
     this.objects = objects;
     this.readable = new Set(readable);
+    this.cardStatus = objects.some((object) => object.kind === 'card') ? 'present' : noCard;
   }
 
   read(): Promise<SeatLens> {
-    return Promise.resolve({ objects: structuredClone(this.objects) });
+    return Promise.resolve({ objects: structuredClone(this.objects), cardStatus: this.cardStatus });
   }
 
   readableBy(objectIds: readonly ObjectId[]): Promise<readonly ObjectId[]> {

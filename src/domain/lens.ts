@@ -1,4 +1,4 @@
-import type { AccountId, EvidenceKind, ObjectId, PersonaId, ScenarioId } from './types';
+import type { AccountId, CardStatus, EvidenceKind, ObjectId, PersonaId, ScenarioId } from './types';
 
 /** One object a lens read returned, before it is stored as evidence. */
 export interface LensObject {
@@ -13,9 +13,11 @@ export interface LensObject {
   readonly restricted: boolean;
 }
 
-/** One seat's lens: the objects that seat's agent may read. */
+/** One seat's lens: the objects that seat's agent may read, its agent card first when it has one. */
 export interface SeatLens {
   readonly objects: readonly LensObject[];
+  /** Whether the read found the person's agent card, or why not; the panel says which. */
+  readonly cardStatus: CardStatus;
 }
 
 /** The seat the initiator picks: a persona for a demo collab, an account for a real one. */

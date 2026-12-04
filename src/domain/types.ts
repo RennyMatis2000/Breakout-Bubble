@@ -40,11 +40,26 @@ export type CollabId = string;
 /** A deterministic turn id, as in `c42:review:B` or `c42:publish:7`. */
 export type TurnId = string;
 
-/** A Jira work item, a Jira comment or a Confluence page. */
-export type ObjectId = `jira:${string}` | `jira-comment:${string}` | `confluence:${string}`;
+/**
+ * A Jira work item, a Jira comment or a Confluence page; for a memory item without a decision page,
+ * the earlier collab's decision (`decision:ID`) or a scenario's seeded history (`history:KEY`).
+ */
+export type ObjectId =
+  | `jira:${string}`
+  | `jira-comment:${string}`
+  | `confluence:${string}`
+  | `decision:${string}`
+  | `history:${string}`;
 
-/** The kind of evidence an object id names. */
-export type EvidenceKind = 'jira-issue' | 'jira-comment' | 'confluence-page';
+/**
+ * The kind of one piece of evidence: a Jira work item, a Jira comment, a Confluence page, the
+ * person's agent card, or a decision memory item. A memory item and a linked page with the same id
+ * are stored once, as memory.
+ */
+export type EvidenceKind = 'work_item' | 'comment' | 'page' | 'card' | 'memory';
+
+/** Whether a seat's lens found its person's agent card, or why not. */
+export type CardStatus = 'present' | 'missing' | 'no_confluence';
 
 /** Whether each seat can read an object: the owner always, the other seat as checked while that person was present. */
 export type Readers = Readonly<Record<SeatId, boolean>>;
@@ -83,6 +98,8 @@ export interface Seat {
   readonly displayName: string;
   /** The seat's area for routing decisions, as in `product` or `backend`. */
   readonly domain: string | null;
+  /** Set when the seat's lens is read; null for an invitee who has not accepted. */
+  readonly cardStatus: CardStatus | null;
 }
 
 /** One object of a seat's lens, as stored for the collab. */

@@ -8,9 +8,11 @@ import type {
   CollabId,
   CommandResult,
   DecisionView,
+  EvidenceKind,
   GapView,
   IsoTime,
   LogView,
+  ObjectId,
   ObjectRefView,
   PanelBase,
   PanelView,
@@ -21,6 +23,7 @@ import type {
   RevealedBase,
   SeatId,
   SeatView,
+  SeenObjectView,
   TurnView,
   WaitingDecisionSummary,
 } from '../domain';
@@ -63,36 +66,65 @@ const versionOf = (key: ScriptedKey): number =>
 
 const at = (minute: number): IsoTime => new Date(Date.UTC(2026, 11, 5, 9, minute)).toISOString();
 
-const workItemRef = (workItemKey: string): ObjectRefView => ({
-  kind: 'object',
-  objectId: `jira:${workItemKey}`,
-  objectKind: 'jira-issue',
-  title: 'Sync sidebar settings across devices',
-  url: `/browse/${workItemKey}`,
+const ref = (
+  objectId: ObjectId,
+  objectKind: EvidenceKind,
+  title: string,
+  url: string,
+): ObjectRefView => ({ kind: 'object', objectId, objectKind, title, url });
+
+const workItemRef = (workItemKey: string): ObjectRefView =>
+  ref(
+    `jira:${workItemKey}`,
+    'work_item',
+    'Sync sidebar settings across devices',
+    `/browse/${workItemKey}`,
+  );
+
+const prd = ref(
+  'confluence:1001',
+  'page',
+  'Settings sync: product requirements',
+  '/wiki/pages/1001',
+);
+const conflictNotes = ref(
+  'confluence:1002',
+  'page',
+  'Sync conflict policy notes',
+  '/wiki/pages/1002',
+);
+const loadTicket = ref('jira:SYNC-7', 'work_item', 'Settings endpoint load test', '/browse/SYNC-7');
+const privateObject: ObjectRefView = { kind: 'private' };
+
+const seen = (object: ObjectRefView): SeenObjectView => ({
+  kind: object.kind === 'object' ? object.objectKind : 'page',
+  object,
 });
 
-const prd: ObjectRefView = {
-  kind: 'object',
-  objectId: 'confluence:1001',
-  objectKind: 'confluence-page',
-  title: 'Settings sync: product requirements',
-  url: '/wiki/pages/1001',
+const personal: Readonly<Record<SeatId, readonly ObjectRefView[]>> = {
+  A: [
+    ref('confluence:2001', 'card', "Alex's agent card", '/wiki/pages/2001'),
+    ref('history:alex-offline-mode', 'memory', 'Ship offline mode behind a flag', '/browse/SYNC-2'),
+    ref('history:alex-pricing', 'memory', 'Keep the pricing page this quarter', '/browse/SYNC-3'),
+  ],
+  B: [
+    ref('confluence:2002', 'card', "Sam's agent card", '/wiki/pages/2002'),
+    ref('history:sam-rate-limits', 'memory', 'Rate-limit the public API per key', '/browse/SYNC-2'),
+    ref(
+      'history:sam-db-split',
+      'memory',
+      'Move settings out of the user database',
+      '/browse/SYNC-4',
+    ),
+  ],
 };
-const conflictNotes: ObjectRefView = {
-  kind: 'object',
-  objectId: 'confluence:1002',
-  objectKind: 'confluence-page',
-  title: 'Sync conflict policy notes',
-  url: '/wiki/pages/1002',
-};
-const loadTicket: ObjectRefView = {
-  kind: 'object',
-  objectId: 'jira:SYNC-7',
-  objectKind: 'jira-issue',
-  title: 'Settings endpoint load test',
-  url: '/browse/SYNC-7',
-};
-const privateObject: ObjectRefView = { kind: 'private' };
+
+const lensOf = (seat: SeatId, workItemKey: string): readonly SeenObjectView[] =>
+  [
+    ...personal[seat],
+    workItemRef(workItemKey),
+    ...(seat === 'A' ? [prd, conflictNotes, privateObject] : [conflictNotes, loadTicket]),
+  ].map(seen);
 
 const turn = (
   partial: Partial<TurnView> & Pick<TurnView, 'turnId' | 'kind' | 'status'>,
@@ -157,6 +189,7 @@ export class FakeEngine implements EngineApi {
           persona: null,
           domain: null,
           actable: actor.actAs !== 'B',
+          cardStatus: key === 'invited' ? 'missing' : 'no_confluence',
         },
         B: {
           seat: 'B',
@@ -165,6 +198,7 @@ export class FakeEngine implements EngineApi {
           persona: null,
           domain: null,
           actable: actor.actAs === 'B',
+          cardStatus: null,
         },
       };
     }
@@ -176,6 +210,7 @@ export class FakeEngine implements EngineApi {
         persona: 'alex',
         domain: 'product',
         actable: true,
+        cardStatus: 'present',
       },
       B: {
         seat: 'B',
@@ -184,6 +219,7 @@ export class FakeEngine implements EngineApi {
         persona: 'sam',
         domain: 'backend',
         actable: true,
+        cardStatus: 'present',
       },
     };
   }
@@ -511,17 +547,18 @@ export class FakeEngine implements EngineApi {
     actor: Actor;
   }): Promise<QueryResult<AgentView>> {
     if (keyOf(input.collabId) === undefined) return Promise.resolve(notFound());
+    const seat: SeatId = input.turnId.includes(':B') ? 'B' : 'A';
     return Promise.resolve({
       ok: true,
       value: {
         collabId: input.collabId,
         turnId: input.turnId,
-        seat: input.turnId.includes(':B') ? 'B' : 'A',
+        seat,
         kind: 'position',
         route: input.collabId === scriptedCollabs.replay ? 'replay' : 'cloudflare',
         tokensIn: 3120,
         tokensOut: 640,
-        objects: [workItemRef('KAN-1'), prd, conflictNotes, privateObject],
+        objects: lensOf(seat, 'KAN-1'),
       },
     });
   }

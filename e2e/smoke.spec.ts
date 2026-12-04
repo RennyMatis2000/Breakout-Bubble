@@ -45,6 +45,14 @@ test('the issue panel renders the scripted phases', async ({ page }) => {
   await page.getByRole('button', { name: 'escalated', exact: true }).click();
   await expect(page.getByText('Decisions: 2, 1 open.')).toBeVisible();
 
+  await page.getByRole('button', { name: 'Act as seat A', exact: true }).click();
+  await expect(page.getByText('Alex: agent card present.', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'What Alex could see (position)', exact: true }).click();
+  await expect(page.getByText("card: Alex's agent card", { exact: true })).toBeVisible();
+  await expect(
+    page.getByText('memory: Ship offline mode behind a flag', { exact: true }),
+  ).toBeVisible();
+
   expect(errors).toEqual([]);
 });
 

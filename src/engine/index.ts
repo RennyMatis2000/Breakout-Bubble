@@ -1,4 +1,4 @@
-export type { Actor, CollabInput, EngineApi } from './api';
+export type { Actor, CollabInput, CreateEngine, EngineApi } from './api';
 export { uniqueKeys } from './ports';
 export type {
   Clock,

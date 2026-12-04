@@ -11,9 +11,22 @@ import ForgeReconciler, {
   Text,
 } from '@forge/react';
 import { makeInvoke } from '@forge/bridge';
-import type { CollabId, PanelCalls, PanelView, SeatId } from '../domain';
+import type { AgentView, CardStatus, CollabId, PanelCalls, PanelView, SeatId } from '../domain';
 
 const invoke = makeInvoke<PanelCalls>();
+
+const cardLine = (status: CardStatus | null): string => {
+  switch (status) {
+    case 'present':
+      return 'agent card present.';
+    case 'missing':
+      return 'no agent card.';
+    case 'no_confluence':
+      return 'no agent card, since Confluence is not connected.';
+    case null:
+      return 'agent card not read yet.';
+  }
+};
 
 const detail = (view: PanelView): readonly string[] => {
   switch (view.phase) {
@@ -61,13 +74,23 @@ const App = () => {
   const [collabId, setCollabId] = useState<CollabId | null>(null);
   const [actAs, setActAs] = useState<SeatId | null>(null);
   const [view, setView] = useState<PanelView | null>(null);
+  const [seen, setSeen] = useState<AgentView | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
+    setSeen(null);
     void invoke('getPanel', { collabId, actAs }).then(setView, (cause: unknown) =>
       setError(String(cause)),
     );
   }, [collabId, actAs]);
+
+  const showInputs = (turnId: string): void => {
+    if (collabId === null) return;
+    void invoke('getAgentView', { collabId, actAs, turnId }).then(
+      (result) => (result.ok ? setSeen(result.value) : setError(result.error.message)),
+      (cause: unknown) => setError(String(cause)),
+    );
+  };
 
   if (error !== null) {
     return (
@@ -91,6 +114,31 @@ const App = () => {
         .map((line) => (
           <Text key={line}>{line}</Text>
         ))}
+      {view.phase === 'none' ? null : (
+        <Stack space="space.050">
+          {(['A', 'B'] as const).map((seat) => (
+            <Text key={seat}>
+              {`${view.seats[seat].displayName}: ${cardLine(view.seats[seat].cardStatus)}`}
+            </Text>
+          ))}
+          <Inline space="space.100" shouldWrap>
+            {view.turns.flatMap((turn) =>
+              turn.canSeeInputs && turn.seat !== null
+                ? [
+                    <Button key={turn.turnId} onClick={() => showInputs(turn.turnId)}>
+                      {`What ${view.seats[turn.seat].displayName} could see (${turn.kind})`}
+                    </Button>,
+                  ]
+                : [],
+            )}
+          </Inline>
+          {(seen?.objects ?? []).map((item, index) => (
+            <Text key={`${seen?.turnId ?? ''}:${index}`}>
+              {`${item.kind}: ${item.object.kind === 'object' ? item.object.title : 'private object'}`}
+            </Text>
+          ))}
+        </Stack>
+      )}
       <ButtonGroup label="Act as">
         <Button isSelected={actAs === 'A'} onClick={() => setActAs('A')}>
           Act as seat A

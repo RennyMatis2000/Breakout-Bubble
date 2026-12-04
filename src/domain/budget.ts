@@ -1,0 +1,43 @@
+import type { EvidenceKind } from './types';
+
+/**
+ * The token caps of one model call (architecture.md, Flow 10). `budgetPrompt` estimates tokens as
+ * characters divided by `charsPerToken`, which overcounts. The own lens holds the agent card, then
+ * up to `memoryItems` memory items, then the ranked objects.
+ */
+export const promptBudget = {
+  charsPerToken: 3,
+  protocol: 900,
+  brief: 1_200,
+  ownLens: 1_900,
+  card: 500,
+  memory: 400,
+  revealed: 1_000,
+  prompt: 5_000,
+  output: 1_500,
+  perCall: 6_500,
+} as const;
+
+/** The excerpt lengths and counts the caps assume; `cardChars` bounds the card's excerpt and a seeded card page's body. */
+export const evidenceLimits = {
+  cardChars: 1_500,
+  memoryItems: 3,
+  lensExcerptChars: 600,
+  briefItems: 8,
+  briefExcerptChars: 300,
+} as const;
+
+/** A part of the own lens that `budgetPrompt` may drop. */
+export type TrimmedPart = 'ranked' | 'memory';
+
+/** What `budgetPrompt` drops until the prompt fits: the lowest-ranked lens objects first, then the oldest memory items. */
+export const trimOrder: readonly TrimmedPart[] = ['ranked', 'memory'];
+
+/** What `budgetPrompt` never trims. */
+export const neverTrimmed = ['protocol', 'brief', 'card'] as const;
+
+/** The evidence kinds the brief may hold: never the card or memory, which stay in their own seat's lens. */
+export type BriefKind = Exclude<EvidenceKind, 'card' | 'memory'>;
+
+/** Every kind a brief item may have. */
+export const briefKinds: readonly BriefKind[] = ['work_item', 'comment', 'page'];

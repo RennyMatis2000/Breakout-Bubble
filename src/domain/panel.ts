@@ -2,6 +2,7 @@ import type { RoutePing } from './model';
 import type { ReviewMode } from './visible';
 import type {
   AskStatus,
+  CardStatus,
   CollabId,
   CollabKind,
   DecisionChoice,
@@ -53,6 +54,8 @@ export interface SeatView {
   readonly domain: string | null;
   /** The viewer may act as this seat. */
   readonly actable: boolean;
+  /** Whether the seat's agent has its person's card; the panel says when it has none and why. Null until the seat's lens is read. */
+  readonly cardStatus: CardStatus | null;
 }
 
 /** One breakout on the work item, for the panel's list. */
@@ -312,7 +315,13 @@ export type PanelView =
   | RecordingView
   | ClosedView;
 
-/** "What this agent could see": the objects that went into one turn's prompt after trimming. */
+/** One object that went into a turn's prompt: its kind always, so card and memory items are labelled, and its title and link only when the viewer can read it. */
+export interface SeenObjectView {
+  readonly kind: EvidenceKind;
+  readonly object: ObjectRefView;
+}
+
+/** "What this agent could see": the objects that went into one turn's prompt after trimming, the card and memory first. */
 export interface AgentView {
   readonly collabId: CollabId;
   readonly turnId: TurnId;
@@ -321,7 +330,7 @@ export interface AgentView {
   readonly route: Route | null;
   readonly tokensIn: number;
   readonly tokensOut: number;
-  readonly objects: readonly ObjectRefView[];
+  readonly objects: readonly SeenObjectView[];
 }
 
 /** One audit log entry as one viewer may see it. */
