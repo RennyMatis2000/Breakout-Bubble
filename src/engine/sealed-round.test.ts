@@ -650,8 +650,8 @@ describe('the sealed round', () => {
     await expectRepaired(h);
   });
 
-  it('spends no start on a Retry of a failed turn whose position is stored, and completes it instead', async () => {
-    const h = setup((seat, nth) => (seat === 'A' && nth < 2 ? outsideReply : replies[seat]));
+  it('spends no start on a Retry of a failed turn whose position is stored, and completes it instead, even once the day’s starts are spent', async () => {
+    const h = setup((seat, nth) => (seat === 'A' && nth < 2 ? outsideReply : replies[seat]), 1);
     await h.seal();
     await h.queue.drain(h.worker);
     expect(h.turn('A')).toMatchObject({ status: 'failed', attempts: 2 });
