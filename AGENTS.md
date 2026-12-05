@@ -28,10 +28,10 @@ Each module is a folder under `src/` with one `index.ts`; other modules, `src/in
 
 Two developers build this repository, each on one track. Each PR closes the GitHub issue that reserves it, labelled `track-a` or `track-b` on project board 7, and a pull request belongs to the track of the issue it closes.
 
-| Track   | Owner                 | PRs (issue)                                                                                                                                                                            |
-| ------- | --------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Track A | `RennyMatis2000` (D1) | PR-0 (#1), PR-1 (#2), PR-2 (#3), PR-3 (#4), PR-5 (#6), PR-7 (#8), PR-8 (#9), PR-10 (#11), PR-11 (#12), PR-12 (#13), PR-13 (#14), PR-24 (#20), PR-23 (#21); stretch PR-19, PR-20, PR-22 |
-| Track B | `burgerbobboss` (D2)  | PR-4 (#5), PR-6 (#7), PR-9 (#10), PR-14 (#15), PR-15 (#16), PR-16 (#17), PR-17 (#18), PR-18 (#19); stretch PR-21                                                                       |
+| Track   | Owner                 | PRs (issue)                                                                                                                                                                                         |
+| ------- | --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Track A | `RennyMatis2000` (D1) | PR-0 (#1), PR-1 (#2), PR-2 (#3), PR-3 (#4), PR-25 (#32), PR-5 (#6), PR-7 (#8), PR-8 (#9), PR-10 (#11), PR-11 (#12), PR-12 (#13), PR-13 (#14), PR-24 (#20), PR-23 (#21); stretch PR-19, PR-20, PR-22 |
+| Track B | `burgerbobboss` (D2)  | PR-4 (#5), PR-6 (#7), PR-9 (#10), PR-14 (#15), PR-15 (#16), PR-16 (#17), PR-17 (#18), PR-18 (#19); stretch PR-21                                                                                    |
 
 Track A's pull requests come from `build/pr-<n>-…` branches and form a stack, each based on the one before. They stay open until their owner has tested and merged them, so an open Track A pull request is waiting for its owner, not for anyone else.
 
