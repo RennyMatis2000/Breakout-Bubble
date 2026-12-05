@@ -1,5 +1,5 @@
 import { briefCandidates, isBriefKind, rankObjects, workItemIdOf, workItemTarget } from './brief';
-import { evidenceLimits, promptBudget } from './budget';
+import { citationChars, claimChars, claimLineChars, evidenceLimits, promptBudget } from './budget';
 import { crosses, crossing, isShared, otherSeat, sharedReaders } from './sharing';
 import type {
   BriefItemStatus,
@@ -38,9 +38,9 @@ export interface VisibleContent {
   readonly brief: readonly VisibleObject[];
   /** The seat's own lens, ranked, removed brief items excluded. */
   readonly lens: readonly VisibleObject[];
-  /** The seat's own sealed position, once sealed. */
+  /** The seat's own sealed position, once sealed, cut to its share of the revealed material. */
   readonly ownPosition: { readonly stance: string; readonly claims: readonly Claim[] } | null;
-  /** The other side's claims that cross, after the reveal only. */
+  /** The other side's claims that cross, after the reveal only, cut to their share of the revealed material: the only claims a review's gap may target and whose citations it may cite. */
   readonly otherClaims: readonly Claim[];
   /** The question an answer turn answers. */
   readonly question: { readonly askId: string; readonly text: string } | null;
@@ -104,6 +104,80 @@ const firstPerObject = (rows: readonly EvidenceObject[]): readonly EvidenceObjec
 const freezeClaim = (claim: Claim): Claim =>
   Object.freeze({ id: claim.id, text: claim.text, citations: Object.freeze([...claim.citations]) });
 
+const cutClaim = (claim: Claim, chars: number): Claim | null => {
+  let left = chars - claimLineChars - claim.id.length;
+  if (left <= 0) return null;
+  const citations: ObjectId[] = [];
+  for (const objectId of claim.citations) {
+    if (objectId.length + citationChars > left) break;
+    citations.push(objectId);
+    left -= objectId.length + citationChars;
+  }
+  return freezeClaim({ id: claim.id, text: claim.text.slice(0, left), citations });
+};
+
+const fitClaims = (claims: readonly Claim[], chars: number): readonly Claim[] => {
+  const kept: Claim[] = [];
+  let left = chars;
+  for (const claim of claims) {
+    const size = claimChars(claim);
+    if (size > left) {
+      const cut = cutClaim(claim, left);
+      if (cut !== null) kept.push(cut);
+      break;
+    }
+    kept.push(freezeClaim(claim));
+    left -= size;
+  }
+  return kept;
+};
+
+const sizeOfClaims = (claims: readonly Claim[]): number =>
+  claims.reduce((total, claim) => total + claimChars(claim), 0);
+
+/**
+ * The revealed material of a view cut to its share of `promptBudget` (architecture.md, Flow 10), so
+ * a review or answer turn's prompt fits whatever the sizes of the sealed positions: the question
+ * first, cut to the whole share; then the seat's own position within half of what is left, its
+ * stance cut first and then its claims kept whole in order with the last one that does not fit cut
+ * short; then the other side's claims, in order, in the rest, cut the same way. A claim is cut by
+ * keeping its id, then its citations whole in order while they fit, then as much of its text as
+ * fits, so every id a cut claim shows is one the reply may name.
+ */
+export const fitRevealed = (
+  ownPosition: VisibleContent['ownPosition'],
+  otherClaims: readonly Claim[],
+  question: VisibleContent['question'],
+): Pick<VisibleContent, 'ownPosition' | 'otherClaims' | 'question'> => {
+  const cap = promptBudget.revealed * promptBudget.charsPerToken;
+  const asked =
+    question === null
+      ? null
+      : Object.freeze({
+          askId: question.askId,
+          text: question.text.slice(0, Math.max(0, cap - question.askId.length)),
+        });
+  const afterQuestion = Math.max(
+    0,
+    cap - (asked === null ? 0 : asked.askId.length + asked.text.length),
+  );
+  const ownShare = Math.floor(afterQuestion / 2);
+  const stance = ownPosition === null ? '' : ownPosition.stance.slice(0, ownShare);
+  const own =
+    ownPosition === null
+      ? null
+      : Object.freeze({
+          stance,
+          claims: Object.freeze(fitClaims(ownPosition.claims, ownShare - stance.length)),
+        });
+  const ownChars = own === null ? 0 : own.stance.length + sizeOfClaims(own.claims);
+  return {
+    ownPosition: own,
+    otherClaims: Object.freeze(fitClaims(otherClaims, afterQuestion - ownChars)),
+    question: asked,
+  };
+};
+
 const questionOf = (
   state: CollabState,
   seat: SeatId,
@@ -132,18 +206,16 @@ const otherClaimsOf = (state: CollabState, other: SeatId): readonly Claim[] => {
   if (position === undefined) return [];
   const idCounts = new Map<string, number>();
   for (const claim of position.claims) idCounts.set(claim.id, (idCounts.get(claim.id) ?? 0) + 1);
-  return position.claims
-    .filter((claim) => {
-      const decision = crossing(state, {
-        author: other,
-        text: claim.text,
-        citations: claim.citations,
-      });
-      const key = { collabId, itemKind: 'claim', itemId: claim.id, owner: other } as const;
-      const unique = idCounts.get(claim.id) === 1;
-      return (unique || decision.outcome === 'share') && crosses(decision, state.holds, key);
-    })
-    .map(freezeClaim);
+  return position.claims.filter((claim) => {
+    const decision = crossing(state, {
+      author: other,
+      text: claim.text,
+      citations: claim.citations,
+    });
+    const key = { collabId, itemKind: 'claim', itemId: claim.id, owner: other } as const;
+    const unique = idCounts.get(claim.id) === 1;
+    return (unique || decision.outcome === 'share') && crosses(decision, state.holds, key);
+  });
 };
 
 /**
@@ -166,6 +238,8 @@ const otherClaimsOf = (state: CollabState, other: SeatId): readonly Claim[] => {
  *   carries them.
  * - An answer turn's question appears only when the ask is to this seat, open or answered, its
  *   question crosses and its gap, if any, crosses; otherwise there is no view.
+ * - The revealed material, the own position, the other side's claims and the question, is cut to
+ *   its share of `promptBudget` by `fitRevealed`, so the view is exactly what the prompt shows.
  */
 export const visibleSet = (state: CollabState, step: VisibleStep): VisibleResult => {
   const { collab } = state;
@@ -240,15 +314,11 @@ export const visibleSet = (state: CollabState, step: VisibleStep): VisibleResult
     workItem: toVisible(ownTarget.row, evidenceLimits.briefExcerptChars),
     brief: Object.freeze(brief.map((row) => toVisible(row, evidenceLimits.briefExcerptChars))),
     lens: Object.freeze(lens),
-    ownPosition:
-      position === undefined
-        ? null
-        : Object.freeze({
-            stance: position.stance,
-            claims: Object.freeze(position.claims.map(freezeClaim)),
-          }),
-    otherClaims: Object.freeze(step.kind === 'review' ? otherClaimsOf(state, other) : []),
-    question,
+    ...fitRevealed(
+      position === undefined ? null : { stance: position.stance, claims: position.claims },
+      step.kind === 'review' ? otherClaimsOf(state, other) : [],
+      question,
+    ),
   };
   return { ok: true, view: Object.freeze(content) as VisibleView };
 };

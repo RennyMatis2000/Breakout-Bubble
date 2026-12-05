@@ -1,4 +1,4 @@
-import { evidenceLimits, promptBudget, trimOrder } from './budget';
+import { claimChars, evidenceLimits, promptBudget, trimOrder } from './budget';
 import type { TrimmedPart } from './budget';
 import type { Claim, ObjectId } from './types';
 import type { VisibleContent, VisibleObject, VisibleView } from './visible';
@@ -84,9 +84,6 @@ const tokensOf = (chars: number): number => Math.ceil(chars / promptBudget.chars
 
 const objectChars = (object: VisibleObject): number =>
   object.objectId.length + object.title.length + object.excerpt.length;
-
-const claimChars = (claim: Claim): number =>
-  claim.id.length + claim.text.length + claim.citations.join('').length;
 
 const sum = <T>(items: readonly T[], size: (item: T) => number): number =>
   items.reduce((total, item) => total + size(item), 0);

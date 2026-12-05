@@ -5,6 +5,7 @@ import type {
   Decision,
   NewLogEntry,
   Position,
+  Review,
   Route,
   SiteUsage,
   UtcDay,
@@ -209,7 +210,7 @@ export const insertStatement = (table: TableKey, rows: readonly Fields[]): State
 };
 
 const insertWhere = (
-  table: 'decision' | 'position',
+  table: 'decision' | 'position' | 'review',
   rows: readonly Fields[],
   exists: string,
   existsParams: readonly SqlValue[],
@@ -240,6 +241,15 @@ export const decisionsWhileReviewing = (collabId: CollabId, rows: readonly Decis
 export const positionWhileLeased = (row: Position, leaseToken: string): Statement =>
   insertWhere(
     'position',
+    [row as unknown as Fields],
+    `SELECT 1 FROM ${quote('turn')} WHERE ${quote('id')} = ? AND ${quote('lease_token')} = ? AND ${quote('status')} = 'running'`,
+    [row.turnId, leaseToken],
+  );
+
+/** Inserts a review only while its turn is `running` under the lease token, in one statement. */
+export const reviewWhileLeased = (row: Review, leaseToken: string): Statement =>
+  insertWhere(
+    'review',
     [row as unknown as Fields],
     `SELECT 1 FROM ${quote('turn')} WHERE ${quote('id')} = ? AND ${quote('lease_token')} = ? AND ${quote('status')} = 'running'`,
     [row.turnId, leaseToken],
@@ -355,7 +365,7 @@ export class SqlCollabStore {
   }
 
   insert(
-    table: Exclude<TableKey, 'log_entry' | 'position'>,
+    table: Exclude<TableKey, 'log_entry' | 'position' | 'review'>,
     rows: readonly object[],
   ): Promise<number> {
     if (rows.length === 0) return Promise.resolve(0);
@@ -377,6 +387,11 @@ export class SqlCollabStore {
 
   insertPositionWhileLeased(row: Position, leaseToken: string): Promise<number> {
     const statement = positionWhileLeased(row, leaseToken);
+    return this.sql.modify(statement.query, statement.params);
+  }
+
+  insertReviewWhileLeased(row: Review, leaseToken: string): Promise<number> {
+    const statement = reviewWhileLeased(row, leaseToken);
     return this.sql.modify(statement.query, statement.params);
   }
 

@@ -5,7 +5,9 @@ import type {
   Claim,
   CollabId,
   CollabState,
+  Gap,
   Hold,
+  HoldItemKind,
   IsoTime,
   NewLogEntry,
   ObjectId,
@@ -32,7 +34,7 @@ export const phaseTable: { readonly [P in Phase]: PhaseRow } = {
   withdrawn: { terminal: true, turns: [], next: 'none' },
   briefing: { terminal: false, turns: [], next: 'approve-brief' },
   sealing: { terminal: false, turns: ['position'], next: 'agents' },
-  reviewing: { terminal: false, turns: [], next: 'agents' },
+  reviewing: { terminal: false, turns: ['review'], next: 'agents' },
   escalated: { terminal: false, turns: [], next: 'decisions' },
   recording: { terminal: false, turns: [], next: 'recording' },
   closed: { terminal: true, turns: [], next: 'none' },
@@ -47,6 +49,10 @@ export const turnIdOf = (collabId: CollabId, kind: 'position' | 'review', seat: 
 
 /** A claim's seat-qualified id, as in `A:0`: its `hold` row's item id. */
 export const claimIdOf = (seat: SeatId, index: number): string => `${seat}:${String(index)}`;
+
+/** The deterministic id of a review's gap, the review plus the gap's index, as in `c42:gap:A:0`. */
+export const gapIdOf = (collabId: CollabId, seat: SeatId, index: number): string =>
+  `${collabId}:gap:${seat}:${String(index)}`;
 
 /** A stance's seat-qualified id, as in `A:stance`: the item id of its `hold` row, whose item kind is `claim`. */
 export const stanceIdOf = (seat: SeatId): string => `${seat}:stance`;
@@ -110,8 +116,12 @@ export interface Plan {
   readonly repairTurns: readonly Turn[];
   /** The conditional move from `sealing` to `reviewing`, once both positions are sealed and both position turns are done. */
   readonly reveal: RevealStep | null;
-  /** Missing `hold` rows of revealed claims and stances that crossing holds, written only after the reveal. */
+  /** Missing `gap` rows, each derived from its seat's one stored review by index. */
+  readonly gaps: readonly Gap[];
+  /** Missing `hold` rows of revealed claims, stances and stored gaps that crossing holds, written only after the reveal. */
   readonly holds: readonly Hold[];
+  /** The conditional move from `reviewing` to `escalated`, once both reviews are stored, both review turns are done and every gap is derived. */
+  readonly escalate: boolean;
   /** Log entries the stored state implies but the log lacks, each with its deterministic `effectKey`. */
   readonly log: readonly NewLogEntry[];
   /** Turns to push: queued with no push standing (inserted or resumed now included), or running with an expired lease. */
@@ -151,6 +161,40 @@ export const revealedStances = (state: CollabState): readonly RevealedClaim[] =>
       decision: crossing(state, { author: position.seat, text: position.stance, citations: [] }),
     }));
 
+/** The gap rows each stored review implies, with ids from their index, so every delivery derives the same rows from the one stored reply. */
+export const reviewGaps = (state: CollabState): readonly Gap[] =>
+  state.reviews
+    .filter((review) => review.collabId === state.collab.id)
+    .flatMap((review) =>
+      review.body.gaps.map((gap, index) => ({
+        id: gapIdOf(state.collab.id, review.seat, index),
+        collabId: state.collab.id,
+        raisedBy: review.seat,
+        targetClaim: gap.targetClaim,
+        text: gap.text,
+        citations: gap.citations,
+        severity: gap.severity,
+        needsJudgement: gap.needsJudgement,
+        status: 'open',
+        dismissedReason: null,
+      })),
+    );
+
+/** A stored gap with its crossing decision. */
+export interface RevealedGap {
+  readonly gap: Gap;
+  readonly decision: CrossingDecision;
+}
+
+/** Every stored gap with its crossing decision, computed from the stored row, so a gap citing its raiser's private object is held. */
+export const revealedGaps = (state: CollabState): readonly RevealedGap[] =>
+  state.gaps
+    .filter((gap) => gap.collabId === state.collab.id)
+    .map((gap) => ({
+      gap,
+      decision: crossing(state, { author: gap.raisedBy, text: gap.text, citations: gap.citations }),
+    }));
+
 const unique = (ids: readonly ObjectId[]): readonly ObjectId[] => [...new Set(ids)];
 
 const citationsOf = (position: Position): readonly ObjectId[] =>
@@ -158,9 +202,11 @@ const citationsOf = (position: Position): readonly ObjectId[] =>
 
 const seats: readonly SeatId[] = ['A', 'B'];
 
+const holdKeyOf = (itemKind: HoldItemKind, itemId: string): string => `${itemKind}:${itemId}`;
+
 const impliedLog = (
   state: CollabState,
-  holds: readonly RevealedClaim[],
+  held: ReadonlyMap<string, CrossingDecision>,
   now: IsoTime,
 ): NewLogEntry[] => {
   const { collab } = state;
@@ -245,15 +291,25 @@ const impliedLog = (
       }),
     );
   }
+  for (const review of state.reviews.filter((row) => row.collabId === collab.id)) {
+    entries.push(
+      entry(`review:${review.seat}`, {
+        at: review.submittedAt,
+        actor: `agent:${review.seat}`,
+        effect: 'turn',
+        objectIds: unique(review.body.gaps.flatMap((gap) => gap.citations)),
+        refId: review.turnId,
+      }),
+    );
+  }
   for (const hold of state.holds.filter((row) => row.collabId === collab.id)) {
-    const held = holds.find((item) => hold.itemKind === 'claim' && item.claim.id === hold.itemId);
+    const decision = held.get(holdKeyOf(hold.itemKind, hold.itemId));
     entries.push(
       entry(`hold:${hold.itemKind}:${hold.itemId}`, {
         at: hold.changedAt,
         actor: `agent:${hold.seat}`,
         effect: 'hold',
-        objectIds:
-          held !== undefined && held.decision.outcome === 'hold' ? held.decision.objectIds : [],
+        objectIds: decision !== undefined && decision.outcome === 'hold' ? decision.objectIds : [],
         refId: hold.itemId,
       }),
     );
@@ -266,10 +322,14 @@ const impliedLog = (
  * What should exist next for one collab (architecture.md, Flow 9, step 4), from its stored state and
  * the time alone, so a crash anywhere converges on the next delivery or command:
  *
- * - In `sealing`, a position turn per seat.
+ * - In `sealing`, a position turn per seat; in `reviewing`, a review turn per seat.
  * - The reveal, once both positions are stored and both position turns are done.
- * - After the reveal, a `held` hold row for each revealed claim and stance that `crossing` holds;
- *   until it is written, views fail closed on `crossing` itself.
+ * - The gap rows of each stored review, by index, so a crash between the review insert and the
+ *   gaps re-derives the same rows from the same reply.
+ * - After the reveal, a `held` hold row for each revealed claim, stance and stored gap that
+ *   `crossing` holds; until it is written, views fail closed on `crossing` itself.
+ * - The move to `escalated`, once both reviews are stored, both review turns are done and every gap
+ *   is derived.
  * - Each log entry the state implies and the log lacks (fix A).
  * - Turns waiting for quota since an ended UTC day, back to `queued`.
  * - Failed turns whose result is stored, to `done`.
@@ -278,11 +338,10 @@ const impliedLog = (
 export const plan = (state: CollabState, now: IsoTime): Plan => {
   const { collab } = state;
   const turns = state.turns.filter((turn) => turn.collabId === collab.id);
-  const insertTurns = phaseTable[collab.phase].turns.includes('position')
-    ? seats
-        .map((seat) => queuedTurn(collab.id, 'position', seat))
-        .filter((turn) => !turns.some((row) => row.id === turn.id))
-    : [];
+  const insertTurns = phaseTable[collab.phase].turns
+    .filter((kind) => kind === 'position' || kind === 'review')
+    .flatMap((kind) => seats.map((seat) => queuedTurn(collab.id, kind, seat)))
+    .filter((turn) => !turns.some((row) => row.id === turn.id));
 
   const today = utcDayOf(now);
   const resumeTurns = turns.filter(
@@ -305,25 +364,61 @@ export const plan = (state: CollabState, now: IsoTime): Plan => {
       ? { revealedAt: now, echo: false }
       : null;
 
-  const claims =
-    collab.revealedAt === null ? [] : [...revealedClaims(state), ...revealedStances(state)];
-  const holds: Hold[] = claims
+  const revealed = collab.revealedAt !== null;
+  const storedGapIds = new Set(
+    state.gaps.filter((gap) => gap.collabId === collab.id).map((gap) => gap.id),
+  );
+  const gaps = revealed ? reviewGaps(state).filter((gap) => !storedGapIds.has(gap.id)) : [];
+
+  const crossingItems: readonly {
+    readonly itemKind: HoldItemKind;
+    readonly itemId: string;
+    readonly seat: SeatId;
+    readonly decision: CrossingDecision;
+  }[] = revealed
+    ? [
+        ...[...revealedClaims(state), ...revealedStances(state)].map((item) => ({
+          itemKind: 'claim' as const,
+          itemId: item.claim.id,
+          seat: item.seat,
+          decision: item.decision,
+        })),
+        ...revealedGaps(state).map((item) => ({
+          itemKind: 'gap' as const,
+          itemId: item.gap.id,
+          seat: item.gap.raisedBy,
+          decision: item.decision,
+        })),
+      ]
+    : [];
+  const holds: Hold[] = crossingItems
     .filter((item) => item.decision.outcome === 'hold')
     .filter(
       (item) =>
         !state.holds.some(
           (row) =>
-            row.collabId === collab.id && row.itemKind === 'claim' && row.itemId === item.claim.id,
+            row.collabId === collab.id &&
+            row.itemKind === item.itemKind &&
+            row.itemId === item.itemId,
         ),
     )
     .map((item) => ({
       collabId: collab.id,
-      itemKind: 'claim',
-      itemId: item.claim.id,
+      itemKind: item.itemKind,
+      itemId: item.itemId,
       seat: item.seat,
       status: 'held',
       changedAt: now,
     }));
+
+  const reviewOf = (seat: SeatId) =>
+    state.reviews.find((row) => row.collabId === collab.id && row.seat === seat);
+  const reviewTurnDone = (seat: SeatId): boolean =>
+    turns.some((turn) => turn.id === turnIdOf(collab.id, 'review', seat) && turn.status === 'done');
+  const escalate =
+    collab.phase === 'reviewing' &&
+    gaps.length === 0 &&
+    seats.every((seat) => reviewOf(seat) !== undefined && reviewTurnDone(seat));
 
   const resumed = new Set(resumeTurns.map((turn) => turn.id));
   const push = [
@@ -342,8 +437,14 @@ export const plan = (state: CollabState, now: IsoTime): Plan => {
     resumeTurns,
     repairTurns,
     reveal,
+    gaps,
     holds,
-    log: impliedLog(state, claims, now),
+    escalate,
+    log: impliedLog(
+      state,
+      new Map(crossingItems.map((item) => [holdKeyOf(item.itemKind, item.itemId), item.decision])),
+      now,
+    ),
     push,
   };
 };
@@ -354,6 +455,8 @@ export const planIsEmpty = (step: Plan): boolean =>
   step.resumeTurns.length === 0 &&
   step.repairTurns.length === 0 &&
   step.reveal === null &&
+  step.gaps.length === 0 &&
   step.holds.length === 0 &&
+  !step.escalate &&
   step.log.length === 0 &&
   step.push.length === 0;

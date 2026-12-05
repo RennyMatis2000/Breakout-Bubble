@@ -15,6 +15,15 @@ export interface ProtocolInput {
 const citationForm =
   'Cite an object by its id exactly as it appears at the start of its line, as `jira-comment:10001` or `confluence:65537`, never a bare number.';
 
+const taskRules: Readonly<Record<ModelTurnKind, readonly string[]>> = {
+  position: [],
+  review: [
+    "Review the other side's claims: return each gap you find in them, naming as its target the id of one of the other side's claims exactly as this prompt shows it; any other target is rejected.",
+    "Each gap cites the objects that show it, from your evidence or from the brackets after the other side's claims, and says whether it needs a person’s judgement.",
+  ],
+  answer: [],
+};
+
 const modeRule = (mode: ReviewMode): string =>
   mode === 'devils-advocate'
     ? 'The two sealed positions agree too closely: argue the strongest case against your own side.'
@@ -34,6 +43,7 @@ export const turnProtocol = ({
 }: ProtocolInput): PromptProtocol => ({
   rules: [
     `You are the agent for seat ${seat} in a sealed ${kind} round on one work item.`,
+    ...taskRules[kind],
     `Answer only by calling the ${tool.name} tool.`,
     citationForm,
     'Cite only objects shown in this prompt; a reply citing any other id is rejected.',

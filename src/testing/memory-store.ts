@@ -6,6 +6,7 @@ import type {
   LogEntry,
   NewLogEntry,
   Position,
+  Review,
   Route,
   SiteUsage,
   UtcDay,
@@ -186,6 +187,14 @@ export class InMemoryStore implements CollabStore {
         turn.id === row.turnId && turn.leaseToken === leaseToken && turn.status === 'running',
     );
     return leased ? this.insert('position', [row]) : Promise.resolve(0);
+  }
+
+  insertReviewWhileLeased(row: Review, leaseToken: string): Promise<number> {
+    const leased = this.tables.turn.some(
+      (turn) =>
+        turn.id === row.turnId && turn.leaseToken === leaseToken && turn.status === 'running',
+    );
+    return leased ? this.insert('review', [row]) : Promise.resolve(0);
   }
 
   update<T extends UpdatableTable>(
