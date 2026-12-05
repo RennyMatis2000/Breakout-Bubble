@@ -8,6 +8,7 @@ import {
   plan,
   planIsEmpty,
   rankObjects,
+  reopenerOf,
   revealedAnswers,
   revealedClaims,
   revealedGaps,
@@ -278,8 +279,9 @@ const positionsOf = (
   return { A: positionOf('A'), B: positionOf('B') };
 };
 
-const decisionsOf = (state: CollabState, actor: Actor): readonly DecisionView[] =>
-  state.decisions
+const decisionsOf = (state: CollabState, actor: Actor): readonly DecisionView[] => {
+  const acting = actingSeat(state, actor);
+  return state.decisions
     .filter((row) => row.collabId === state.collab.id)
     .map((row) => {
       const seat = 'seat' in row.owner ? row.owner.seat : null;
@@ -300,9 +302,14 @@ const decisionsOf = (state: CollabState, actor: Actor): readonly DecisionView[] 
         reopenReason: row.reopenReason,
         canDecide: pending,
         canReassign: pending && row.reassignedFrom === null,
-        canReopen: false,
+        canReopen:
+          state.collab.phase === 'closed' &&
+          row.status === 'decided' &&
+          acting !== null &&
+          acting === reopenerOf(state, row),
       };
     });
+};
 
 /** Builds the read queries over the shared core. */
 export const createQueries = (core: Core): Queries => {

@@ -35,7 +35,8 @@ const choices: readonly DecisionChoice[] = ['A', 'B', 'own'];
 
 const openStatuses = ['open', 'reopened'] as const;
 
-const cleanText = (text: string | null): string | null => {
+/** A person's own answer or reason, trimmed, or null when it is blank or longer than `decisionTextChars`. */
+export const cleanText = (text: string | null): string | null => {
   const trimmed = text?.trim() ?? '';
   return trimmed === '' || trimmed.length > decisionTextChars ? null : trimmed;
 };
