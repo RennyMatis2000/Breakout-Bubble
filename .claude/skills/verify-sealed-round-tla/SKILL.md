@@ -13,7 +13,7 @@ Look at the coverage record. If your diff changes a listed function, a SQL state
 
 ## Coverage record
 
-Sync commit: `9cbdb65` (the model was last confirmed against `src/` at this commit). Move it forward only after you have read every function below at the new commit and confirmed each model action still describes it.
+Sync commit: `1f2ca78` (the model was last confirmed against `src/` at this commit). Move it forward only after you have read every function below at the new commit and confirmed each model action still describes it.
 
 | Model action (collab.tla)                                                        | Code                                                                                                                                                           |
 | -------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
