@@ -60,6 +60,10 @@ The protocol has these safeguards:
 
 This example is the main demo scenario: settings sync for a sidebar. Alex is the product manager. Sam is the back-end lead.
 
+![Alex's context goes only to Alex's agent, and Sam's context goes only to Sam's agent. The two agents work in the breakout bubble in four steps: agree the brief, write sealed positions, show both positions at once with an echo check, and review each other. Each decision goes to its owner, and the app records it on a Confluence decision page.](docs/images/how-a-breakout-works.svg)
+
+The steps are:
+
 1. Alex opens a breakout with Sam on the Jira work item. Alex can also ask the Breakout Bubble agent in Rovo chat.
 2. In a breakout between two real accounts, Sam must accept the invitation first. The app reads the data of each person only while that person is present.
 3. The app proposes a brief: the work item and up to eight linked items. Alex removes the items that the agents must not get, then approves the brief.
