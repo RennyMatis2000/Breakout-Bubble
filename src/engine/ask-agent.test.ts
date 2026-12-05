@@ -527,6 +527,21 @@ describe('the asks and answer turns', () => {
     expect(state.collab.phase).toBe('escalated');
   });
 
+  it('resolves once an answer turn has failed', async () => {
+    const h = setup({
+      ...fullScript(),
+      [answerTurn('A', 0)]: [outputOf(null), outputOf(null)],
+    });
+    await h.seal();
+    await h.queue.drain(h.worker);
+    h.clock.advance(3_600_000);
+    await h.work.sweep();
+    await h.queue.drain(h.worker);
+    const state = await h.stateOf();
+    expect(state.turns.find((turn) => turn.id === answerTurn('A', 0))?.status).toBe('failed');
+    expect(state.collab.phase).toBe('escalated');
+  });
+
   it('expires every open ask when an answer turn is claimed after the breakout spent 50k tokens, then resolves with what it has', async () => {
     const h = setup(fullScript(12_500));
     await h.seal();
