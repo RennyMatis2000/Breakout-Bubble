@@ -4,7 +4,7 @@
 
 Breakout Bubble is built from the private `Breakout-Bubble` repository (currently holding only a `README.md`), cloned to `~/projects/breakout-bubble` outside OneDrive, into a single TypeScript Forge app for Jira (with Confluence optional) and a standalone Node baseline harness.
 
-`PR-0` (D1, 5 Dec) establishes the repository scaffold, CI, all non-formal guardrails from `docs/decisions/guardrails.md`, `manifest.yml`, and the fixed cross-track contracts (`src/domain` types, `PanelView` view models, `EngineApi`, ports, scenario format, `src/log`, and `src/testing` fakes including `FakeEngine`). After `PR-0`, development splits into two independent linear stacks — **Track A (D1)** and **Track B (D2)** — whose file footprints never intersect: PR-0 writes `docs/feature-map.md` in full and later PRs leave it alone, and PR-0 writes the verify skill with one fixed section per feature and track, so each PR edits only its own section and the two tracks never touch the same or adjacent lines. Both tracks meet at **Join 1** for the end-to-end slice, built by 9 Dec and verified live by 10 Dec noon, and at **Join 2 (14 Dec AM)** once all committed Track A engine work lands on `main`. `rovo-front-door` follows Join 1; `teamwork-graph-lens`, `mcp-seat`, and `assignable-agent` are stretch features gated on being ahead on 14 Dec (`assignable-agent` also remains blocked on owner approval of an external Forge Remote host).
+`PR-0` (D1, 5 Dec) establishes the repository scaffold, CI, all non-formal guardrails from `docs/decisions/guardrails.md`, `manifest.yml`, and the fixed cross-track contracts (`src/domain` types, `PanelView` view models, `EngineApi`, ports, scenario format, `src/log`, and `src/testing` fakes including `FakeEngine`). After `PR-0`, development splits into two independent linear stacks — **Track A (D1)** and **Track B (D2)** — whose file footprints never intersect: PR-0 writes `docs/feature-map.md` in full and later PRs leave it alone, and PR-0 writes the verify skill with one fixed section per feature and track, so each PR edits only its own section and the two tracks never touch the same or adjacent lines. Both tracks meet at **Join 1** for the end-to-end slice, built by 9 Dec and verified live by 10 Dec noon, and at **Join 2 (14 Dec AM)** once all committed Track A engine work lands on `main`. `rovo-front-door` follows Join 1; `teamwork-graph-lens`, `mcp-seat`, and `assignable-agent` are stretch features gated on being ahead on 14 Dec (`assignable-agent` was skipped by the owner on 6 Dec, so Track A ends with `PR-20`).
 
 ### Prerequisites and tooling notes
 
@@ -20,7 +20,7 @@ Capacity is 13 developer-days per developer (5 to 17 Dec 2026; 26 developer-days
 | Track | Landing order (committed) | Committed days | Capacity | Stretch PRs (only if ahead on 14 Dec) |
 |---|---|---|---|---|
 | Base (D1) | `PR-0` | 1.0 d | — | — |
-| Track A (D1) | `PR-1` -> `PR-2` -> `PR-3` -> `PR-25` -> `PR-5` -> `PR-7` -> `PR-8` (with the Join 1 verification) -> `PR-10` -> `PR-11` -> `PR-12` -> `PR-13` -> `PR-24` -> `PR-23` | 10.25 d (**11.25 d** incl. `PR-0`) | 13.0 d | `PR-19` (1.5 d), `PR-20` (0.5 d), `PR-22` (3.0 d, blocked) |
+| Track A (D1) | `PR-1` -> `PR-2` -> `PR-3` -> `PR-25` -> `PR-5` -> `PR-7` -> `PR-8` (with the Join 1 verification) -> `PR-10` -> `PR-11` -> `PR-12` -> `PR-13` -> `PR-24` -> `PR-23` | 10.25 d (**11.25 d** incl. `PR-0`) | 13.0 d | `PR-19` (1.5 d, merged as #50), `PR-20` (0.5 d), `PR-22` (skipped by the owner, 6 Dec) |
 | Track B (D2) | Day-1 spikes & scenario draft (1.0 d) -> `PR-4` -> `PR-6` -> `PR-9` -> `PR-14` -> `PR-15` -> `PR-16` -> `PR-17` -> `PR-18` | **12.5 d** | 13.0 d | `PR-21` (1.5 d) |
 
 Up to Join 1 both tracks are full, with no slack. If `PR-0` overruns its day, which also holds the guardrails that [0010](0010-guardrails.md) sizes at about a day, its fault-injecting store and queue move to `PR-5`, and the Join 1 box absorbs the rest.
@@ -60,7 +60,7 @@ flowchart TD
     PR23["PR-23: replay run (15 Dec)"]
     PR19["PR-19: teamwork-graph-lens (Stretch, 16 Dec)"]
     PR20["PR-20: mcp-seat A (Stretch, 17 Dec)"]
-    PR22["PR-22: assignable-agent (Stretch, blocked)"]
+    PR22["PR-22: assignable-agent (Stretch, skipped)"]
   end
 
   subgraph TrackB["Track B (D2: screens, story and Rovo)"]
@@ -465,8 +465,9 @@ flowchart TD
 - [ ] **Live verification:** Run the external-MCP scenario in `.claude/skills/verify-breakout-bubble/SKILL.md` from Claude Code against a site with MCP enabled; pass predicate: Claude Code reads its `VisibleView`, an out-of-lens citation is rejected, and a valid position seals and triggers the reveal.
 - [ ] **Perf verification:** n/a.
 
-## PR-22: `assignable-agent` — Jira assignable agent connector (Stretch, blocked)
+## PR-22: `assignable-agent` — Jira assignable agent connector (Stretch, skipped)
 
+- **Skipped:** on 6 Dec the owner chose to build only `PR-19` and `PR-20` of Track A's stretch PRs, so no session builds `PR-22`; Track A's chain ends after `PR-20`. The section below stays as the roadmap item.
 - **Owner / track:** D1 (Track A) · **Feature:** `assignable-agent` · **Review-gated:** Yes (Jira assignment trigger)
 - **Flags:** `risk: security`, `risk: money` · **Estimate:** 3.0 d · **Target:** Roadmap (blocked on owner approval of external Forge Remote host; starts only if approved and Track A is ahead on 14 Dec)
 
@@ -515,6 +516,6 @@ Run after the last feature PR and before freezing the Codegeist submission build
 | `echo-check` | Automatic at reveal -> echo warning banner on the issue panel | With `REPLAY_SET=echo`, run a breakout where both sealed positions take the same stance with citation Jaccard >= 0.5; verify code detects echo without a model call, displays the echo warning, and runs the review round in devil's-advocate mode (`PR-11`). | `npx playwright test e2e/echo-check.spec.ts` and `npx vitest run src/domain` |
 | `baseline` | Local CLI `npm run baseline` and demo panel **Measured comparison** table | Run 5 single-agent and 5 Breakout Bubble trials across each of the 3 scenarios on developer free keys, score caught gaps by planted citation IDs, write `baseline/results/*.json` as measured, and display the table on demo collabs (`PR-18`). | `npm run baseline`, then `npx playwright test e2e/baseline.spec.ts` |
 | `rovo-front-door` | Rovo chat -> Breakout Bubble agent; or another Rovo agent invoking the `rovo:skill` | In Rovo chat, ask Breakout Bubble to open a breakout on a work item, check its phase, and list waiting decisions, confirming every action answers under 20 s; invoke the `rovo:skill` from another Rovo agent and receive a queued breakout back (`PR-14`). | `npx playwright test e2e/rovo-front-door.spec.ts` |
-| `teamwork-graph-lens` | Automatic during present-user lens read (Stretch) | Open a real-account breakout with Teamwork Graph enabled and verify Teamwork Graph objects join REST objects in the lens; repeat with Teamwork Graph unavailable and verify error-free REST fallback (`PR-19`). | `npx playwright test e2e/teamwork-graph-lens.spec.ts` |
-| `assignable-agent` | Jira work item -> Assignee -> Breakout Bubble agent (Stretch, blocked) | Assign a seeded Jira work item to the Breakout Bubble agent and verify one breakout opens and posts its closed decision outcome back to the work item (`PR-22`). | `npx playwright test e2e/assignable-agent.spec.ts` |
+| `teamwork-graph-lens` | Automatic during present-user lens read (Stretch) | Open a real-account breakout with Teamwork Graph enabled and verify Teamwork Graph objects join REST objects in the lens; repeat with Teamwork Graph unavailable and verify error-free REST fallback (`PR-19`, merged as #50). | `npx playwright test e2e/teamwork-graph-lens.spec.ts` |
+| `assignable-agent` | Jira work item -> Assignee -> Breakout Bubble agent (Stretch, skipped) | Assign a seeded Jira work item to the Breakout Bubble agent and verify one breakout opens and posts its closed decision outcome back to the work item (`PR-22`). | `npx playwright test e2e/assignable-agent.spec.ts` |
 | `mcp-seat` | External MCP client (e.g., Claude Code) connected via `rovo:mcp` (Stretch) | With site MCP enabled, join one seat from Claude Code, confirm an out-of-lens citation is rejected, and submit a valid position that seals and passes the identical citation check (`PR-20`, `PR-21`). | `npx playwright test e2e/mcp-seat.spec.ts` |

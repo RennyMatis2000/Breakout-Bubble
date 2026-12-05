@@ -200,7 +200,7 @@ PR-19. A real account's lens, at open and at accept, adds the Jira work items an
 
 #### Track A
 
-Not built yet: PR-22 fills this section (stretch, blocked on an outside host).
+Skipped: on 6 Dec the owner chose not to build PR-22, so this feature has no check.
 
 ### mcp-seat
 
