@@ -93,10 +93,15 @@ export type Guard<R> = Where<R> & { readonly or?: readonly Where<R>[] };
 /** A collab guard may also require that no decision of the collab is open. */
 export type CollabGuard = Guard<Collab> & { readonly noOpenDecision?: true };
 
+/** A turn guard may also require that the turn's result is not stored: no `position` row of a position turn's collab and seat, no `review` row of a review turn's. */
+export type TurnGuard = Guard<Turn> & { readonly noStoredResult?: true };
+
 /** The guard for one table. */
 export type GuardFor<T extends UpdatableTable> = T extends 'collab'
   ? CollabGuard
-  : Guard<Tables[T]>;
+  : T extends 'turn'
+    ? TurnGuard
+    : Guard<Tables[T]>;
 
 /** Column changes: a value, or `{ add }` on a numeric column. */
 export type Patch<R> = {
@@ -251,7 +256,7 @@ export interface TurnWork {
   begin(event: TurnEvent, leaseToken: string): Promise<TurnStart>;
   /** Hands a model call's outcome to the engine: a reply is parsed, checked and stored or fails the attempt; a rate limit or provider error gives the attempt back; a spent quota waits for 00:00 UTC. */
   finish(turn: ClaimedTurn, call: TurnCall): Promise<DeliveryOutcome>;
-  /** Fails the turn without a model call, as when its prompt cannot fit the budget. */
+  /** Fails the turn without a model call, as when its prompt cannot fit the budget; a turn whose result is stored is marked done instead, since no write fails a turn with a stored result. */
   abandon(turn: ClaimedTurn, code: string): Promise<void>;
   ensureFollowUps(collabId: CollabId): Promise<void>;
 }

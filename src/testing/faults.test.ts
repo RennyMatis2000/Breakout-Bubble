@@ -149,6 +149,27 @@ describe('InMemoryStore', () => {
     expect(await record(store)).toBe(1);
   });
 
+  it('fails no turn under a no-stored-result guard once its own result is stored', async () => {
+    const store = new InMemoryStore();
+    const review: Turn = { ...turn, id: 'c1:review:A', kind: 'review' };
+    await store.insert('turn', [turn, review]);
+    const fail = (id: string): Promise<number> =>
+      store.update('turn', { id, status: 'running', noStoredResult: true }, { status: 'failed' });
+    await store.insert('position', [
+      {
+        collabId: 'c1',
+        seat: 'A',
+        stance: 'Ship it',
+        claims: [],
+        sealedAt: '2026-12-05T09:05:00.000Z',
+        turnId: turn.id,
+      },
+    ]);
+    expect(await fail(turn.id)).toBe(0);
+    expect(store.rows('turn', { id: turn.id })[0]?.status).toBe('running');
+    expect(await fail(review.id)).toBe(1);
+  });
+
   it('finds a decision routed to an assignee who holds no seat by its owner, not as a participant', async () => {
     const store = new InMemoryStore();
     const real: Collab = {

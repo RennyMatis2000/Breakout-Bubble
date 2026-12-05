@@ -17,7 +17,7 @@ VARIABLES
   phase, optIn, lensRead, acc, faults,
   tStatus, tLease, tAttempts, tCalls, tOwner, tGen, tMarked, ev,
   cPc, cTurn, cGen,
-  pos, posLog, posChanged, liveExpiry, earlyPrompt, staleWrite,
+  pos, posLog, posChanged, earlyPrompt, staleWrite,
   rv, reveals, revealWriter, revealLog, hold1,
   rev, revRow, gHold, asks, ans, ansTurn, ansPrivate, ansOwnerShared, ansEverRefused, ansDelivered,
   res, dStatus, dOwner, dBy, dVer, collabVer, reopenDec, reopenPending, reopens, reopenedBy,
@@ -26,7 +26,7 @@ VARIABLES
 gOpen   == <<phase, optIn, lensRead, acc, faults>>
 gTurn   == <<tStatus, tLease, tAttempts, tCalls, tOwner, tGen, tMarked, ev>>
 gCons   == <<cPc, cTurn, cGen>>
-gPos    == <<pos, posLog, posChanged, liveExpiry, earlyPrompt, staleWrite>>
+gPos    == <<pos, posLog, posChanged, earlyPrompt, staleWrite>>
 gReveal == <<rv, reveals, revealWriter, revealLog, hold1>>
 gRev    == <<rev, revRow, gHold, asks, ans, ansTurn, ansPrivate, ansOwnerShared, ansEverRefused, ansDelivered>>
 gDec    == <<res, dStatus, dOwner, dBy, dVer, collabVer, reopenDec, reopenPending, reopens, reopenedBy,
@@ -80,7 +80,6 @@ Init ==
   /\ pos = <<0, 0>>
   /\ posLog = <<0, 0>>
   /\ posChanged = FALSE
-  /\ liveExpiry = FALSE
   /\ earlyPrompt = FALSE
   /\ staleWrite = FALSE
   /\ rv = 0
@@ -261,7 +260,7 @@ Claim(i) ==
           /\ earlyPrompt' = (earlyPrompt \/ (pos[t] = 0 /\ PromptShowsPeer("position", t) /\ ~BothSealed))
      ELSE /\ cPc' = [cPc EXCEPT ![i] = "reload"]
           /\ UNCHANGED <<tStatus, tLease, tAttempts, tOwner, tMarked, cGen, earlyPrompt>>
-  /\ UNCHANGED <<gOpen, tCalls, tGen, ev, cTurn, pos, posLog, posChanged, liveExpiry, staleWrite, gReveal, gRev, gDec>>
+  /\ UNCHANGED <<gOpen, tCalls, tGen, ev, cTurn, pos, posLog, posChanged, staleWrite, gReveal, gRev, gDec>>
 
 \* worker.ts model.call: output (valid or not) uses the attempt; a rate limit or provider error
 \* returns no output.
@@ -296,7 +295,7 @@ SavePosition(i) ==
   /\ pos' = [pos EXCEPT ![t] = IF @ = 0 THEN i ELSE @]
   /\ posChanged' = (posChanged \/ (pos[t] # 0 /\ pos'[t] # pos[t]))
   /\ cPc' = [cPc EXCEPT ![i] = "saved"]
-  /\ UNCHANGED <<gOpen, gTurn, cTurn, cGen, posLog, liveExpiry, earlyPrompt, staleWrite, gReveal, gRev, gDec>>
+  /\ UNCHANGED <<gOpen, gTurn, cTurn, cGen, posLog, earlyPrompt, staleWrite, gReveal, gRev, gDec>>
 
 \* markDone, fix A: appendResultLog (unique effect_key position:<seat>) before the done update.
 AppendPositionLog(i) ==
@@ -305,7 +304,7 @@ AppendPositionLog(i) ==
   /\ cPc[i] = "saved"
   /\ posLog' = [posLog EXCEPT ![t] = IF @ = 0 THEN 1 ELSE @]
   /\ cPc' = [cPc EXCEPT ![i] = "logged"]
-  /\ UNCHANGED <<gOpen, gTurn, cTurn, cGen, pos, posChanged, liveExpiry, earlyPrompt, staleWrite, gReveal, gRev, gDec>>
+  /\ UNCHANGED <<gOpen, gTurn, cTurn, cGen, pos, posChanged, earlyPrompt, staleWrite, gReveal, gRev, gDec>>
 
 \* markDone's fenced UPDATE turn SET status = 'done'; with no row changed it logs lease-lost.
 MarkDone(i) ==
@@ -319,7 +318,7 @@ MarkDone(i) ==
           /\ StaleIf(i)
      ELSE UNCHANGED <<tStatus, tLease, tOwner, staleWrite>>
   /\ ToIdle(i)
-  /\ UNCHANGED <<gOpen, tAttempts, tCalls, tGen, tMarked, ev, pos, posLog, posChanged, liveExpiry, earlyPrompt, gReveal, gRev, gDec>>
+  /\ UNCHANGED <<gOpen, tAttempts, tCalls, tGen, tMarked, ev, pos, posLog, posChanged, earlyPrompt, gReveal, gRev, gDec>>
 
 \* The 4 Dec design (no fix A): done first, log after, nothing repairs a lost entry.
 MarkDoneFirst(i) ==
@@ -333,7 +332,7 @@ MarkDoneFirst(i) ==
           /\ StaleIf(i)
      ELSE UNCHANGED <<tStatus, tLease, tOwner, staleWrite>>
   /\ cPc' = [cPc EXCEPT ![i] = "marked"]
-  /\ UNCHANGED <<gOpen, tAttempts, tCalls, tGen, tMarked, ev, cTurn, cGen, pos, posLog, posChanged, liveExpiry, earlyPrompt, gReveal, gRev, gDec>>
+  /\ UNCHANGED <<gOpen, tAttempts, tCalls, tGen, tMarked, ev, cTurn, cGen, pos, posLog, posChanged, earlyPrompt, gReveal, gRev, gDec>>
 
 AppendLogAfterDone(i) ==
   LET t == cTurn[i] IN
@@ -341,21 +340,26 @@ AppendLogAfterDone(i) ==
   /\ cPc[i] = "marked"
   /\ posLog' = [posLog EXCEPT ![t] = IF @ = 0 THEN 1 ELSE @]
   /\ ToIdle(i)
-  /\ UNCHANGED <<gOpen, gTurn, pos, posChanged, liveExpiry, earlyPrompt, staleWrite, gReveal, gRev, gDec>>
+  /\ UNCHANGED <<gOpen, gTurn, pos, posChanged, earlyPrompt, staleWrite, gReveal, gRev, gDec>>
 
-\* failAttempt: a rejected reply (parse or checkCitations). Fenced: back to 'queued' with
-\* lease_until NULL (so plan pushes it), or 'failed' after the second attempt.
+\* failAttempt: a rejected reply (parse or checkCitations), through settleOrTakeOver. Fenced
+\* AND NOT EXISTS the seat's position (noStoredResult): back to 'queued' with lease_until NULL
+\* (so plan pushes it), or 'failed' after the second attempt. When no row changed and the
+\* position is stored (a consumer that outlived its lease saved it), the stored result is taken
+\* over without another attempt: markDone, log first, then the fenced done.
 FailAttempt(i) ==
   LET t == cTurn[i] IN
   /\ cPc[i] = "invalid"
-  /\ IF Fenced(i)
-     THEN /\ tStatus' = [tStatus EXCEPT ![t] = IF tAttempts[t] >= 2 THEN "failed" ELSE "queued"]
-          /\ tLease' = [tLease EXCEPT ![t] = FALSE]
-          /\ tOwner' = [tOwner EXCEPT ![t] = 0]
-          /\ StaleIf(i)
-     ELSE UNCHANGED <<tStatus, tLease, tOwner, staleWrite>>
-  /\ ToIdle(i)
-  /\ UNCHANGED <<gOpen, tAttempts, tCalls, tGen, tMarked, ev, pos, posLog, posChanged, liveExpiry, earlyPrompt, gReveal, gRev, gDec>>
+  /\ CASE pos[t] # 0 -> /\ cPc' = [cPc EXCEPT ![i] = "saved"]
+                        /\ UNCHANGED <<tStatus, tLease, tOwner, staleWrite, cTurn, cGen>>
+       [] Fenced(i)  -> /\ tStatus' = [tStatus EXCEPT ![t] = IF tAttempts[t] >= 2 THEN "failed" ELSE "queued"]
+                        /\ tLease' = [tLease EXCEPT ![t] = FALSE]
+                        /\ tOwner' = [tOwner EXCEPT ![t] = 0]
+                        /\ StaleIf(i)
+                        /\ ToIdle(i)
+       [] OTHER      -> /\ UNCHANGED <<tStatus, tLease, tOwner, staleWrite>>
+                        /\ ToIdle(i)
+  /\ UNCHANGED <<gOpen, tAttempts, tCalls, tGen, tMarked, ev, pos, posLog, posChanged, earlyPrompt, gReveal, gRev, gDec>>
 
 \* finish on a rate limit or provider error: fenced, back to 'queued' with attempts - 1 and
 \* lease_until at the reset time; the consumer returns retry, so the event comes back.
@@ -372,7 +376,7 @@ GiveBack(i) ==
           /\ StaleIf(i)
      ELSE UNCHANGED <<tStatus, tAttempts, tLease, tOwner, tMarked, ev, staleWrite>>
   /\ ToIdle(i)
-  /\ UNCHANGED <<gOpen, tCalls, tGen, pos, posLog, posChanged, liveExpiry, earlyPrompt, gReveal, gRev, gDec>>
+  /\ UNCHANGED <<gOpen, tCalls, tGen, pos, posLog, posChanged, earlyPrompt, gReveal, gRev, gDec>>
 
 \* takeOverOrExhaust after a claim changed no row: it loads the turn again and decides from that
 \* snapshot (settled, busy, take over a stored result, or exhaust).
@@ -401,15 +405,21 @@ TakeOver(i) ==
   /\ UNCHANGED <<gOpen, tStatus, tAttempts, tCalls, tGen, tMarked, ev, gPos, gReveal, gRev, gDec>>
 
 \* fix B: UPDATE turn SET status = 'failed' WHERE id AND status = 'running' AND
-\* lease_until < now AND attempts >= 2.
+\* lease_until < now AND attempts >= 2 AND NOT EXISTS the seat's position (noStoredResult).
+\* When no row changed and the position is stored by now, the stored result is taken over.
 Exhaust(i) ==
   LET t == cTurn[i] IN
   /\ cPc[i] = "exhaust"
-  /\ IF tStatus[t] = "running" /\ ~tLease[t] /\ tAttempts[t] >= 2
-     THEN /\ tStatus' = [tStatus EXCEPT ![t] = "failed"]
-          /\ tOwner' = [tOwner EXCEPT ![t] = 0]
-     ELSE UNCHANGED <<tStatus, tOwner>>
-  /\ ToIdle(i)
+  /\ CASE tStatus[t] = "running" /\ ~tLease[t] /\ tAttempts[t] >= 2 /\ pos[t] = 0 ->
+            /\ tStatus' = [tStatus EXCEPT ![t] = "failed"]
+            /\ tOwner' = [tOwner EXCEPT ![t] = 0]
+            /\ ToIdle(i)
+       [] pos[t] # 0 ->
+            /\ cPc' = [cPc EXCEPT ![i] = "takeover"]
+            /\ UNCHANGED <<tStatus, tOwner, cTurn, cGen>>
+       [] OTHER ->
+            /\ UNCHANGED <<tStatus, tOwner>>
+            /\ ToIdle(i)
   /\ UNCHANGED <<gOpen, tLease, tAttempts, tCalls, tGen, tMarked, ev, gPos, gReveal, gRev, gDec>>
 
 \* A consumer dies at any step; its lease stays until it expires and Forge redelivers the event.
@@ -427,13 +437,12 @@ ConsumerOn(t) == \E i \in Consumer : cTurn[i] = t /\ cPc[i] # "idle"
 
 \* lease_until passes. leaseSeconds (960) outlasts the consumer's timeoutSeconds (900), so a
 \* lease expiring while a consumer is still working on the turn is a fault (clock skew or a
-\* consumer outliving its timeout); liveExpiry records it.
+\* consumer outliving its timeout).
 ExpireLease(t) ==
   /\ t \in FaultyTurns
   /\ tStatus[t] = "running"
   /\ tLease[t]
   /\ IF ConsumerOn(t) THEN Fault ELSE UNCHANGED faults
-  /\ liveExpiry' = (liveExpiry \/ ConsumerOn(t))
   /\ tLease' = [tLease EXCEPT ![t] = FALSE]
   /\ UNCHANGED <<phase, optIn, lensRead, acc, tStatus, tAttempts, tCalls, tOwner, tGen, tMarked, ev, gCons,
                  pos, posLog, posChanged, earlyPrompt, staleWrite, gReveal, gRev, gDec>>
@@ -487,9 +496,7 @@ RevealWrite ==
           /\ cGen' = <<0, 0>>
           /\ pos' = [t \in Seat |-> IF pos[t] # 0 THEN 1 ELSE 0]
           /\ faults' = 0
-          /\ liveExpiry' = FALSE
-     ELSE UNCHANGED <<phase, reveals, revealWriter, tLease, tAttempts, tCalls, tOwner, tGen, tMarked, ev, gCons, pos, faults,
-                      liveExpiry>>
+     ELSE UNCHANGED <<phase, reveals, revealWriter, tLease, tAttempts, tCalls, tOwner, tGen, tMarked, ev, gCons, pos, faults>>
   /\ UNCHANGED <<optIn, lensRead, acc, tStatus, posLog, posChanged, earlyPrompt, staleWrite, revealLog, hold1, gRev, gDec>>
 
 \* A follow-up run that planned the reveal dies before its UPDATE.
@@ -521,7 +528,7 @@ RepairLogs ==
   /\ posLog' = [t \in Seat |-> IF pos[t] # 0 /\ posLog[t] = 0 THEN 1 ELSE posLog[t]]
   /\ revealLog' = IF reveals > 0 /\ revealLog = 0 THEN 1 ELSE revealLog
   /\ revealWriter' = (revealWriter /\ revealLog' = 0)
-  /\ UNCHANGED <<gOpen, gTurn, gCons, pos, posChanged, liveExpiry, earlyPrompt, staleWrite, rv, reveals, hold1, gRev, gDec>>
+  /\ UNCHANGED <<gOpen, gTurn, gCons, pos, posChanged, earlyPrompt, staleWrite, rv, reveals, hold1, gRev, gDec>>
 
 \* plan(state).holds: INSERT IGNORE INTO hold, only once revealed_at is set.
 WriteClaimHold ==
@@ -559,7 +566,7 @@ StoreReview(s, r) ==
   /\ revRow' = [revRow EXCEPT ![s] = r]
   /\ rev' = [rev EXCEPT ![s] = "stored"]
   /\ earlyPrompt' = (earlyPrompt \/ (PromptShowsPeer("review", s) /\ ~BothSealed))
-  /\ UNCHANGED <<gOpen, gTurn, gCons, pos, posLog, posChanged, liveExpiry, staleWrite, gReveal, gHold, asks, ans,
+  /\ UNCHANGED <<gOpen, gTurn, gCons, pos, posLog, posChanged, staleWrite, gReveal, gHold, asks, ans,
                  ansTurn, ansPrivate, ansOwnerShared, ansEverRefused, ansDelivered, gDec>>
 
 \* The gap and ask rows derived from the stored review row (never from the consumer's own
@@ -954,13 +961,11 @@ StaleLeaseWritesNothing == ~staleWrite
 \* owner shares it, including between the reveal and its hold row.
 HeldClaimNeverCrosses == PeerSeesClaim1 => hold1 = "shared"
 
-\* A turn is never marked failed once its result is stored, as long as no consumer outlived a
-\* lease. That proviso is a finding: the position insert is not fenced, and neither failAttempt
-\* nor the exhaust update in takeOverOrExhaust (decided on an earlier snapshot) checks for a
-\* stored result, so a consumer that outlived a lease can leave a stored position on a failed
-\* turn, which then waits for Retry.
+\* A turn is never marked failed once its result is stored, even when a consumer outlived its
+\* lease and saved the position unfenced: every update that fails a turn carries NOT EXISTS
+\* the seat's position in its own WHERE clause.
 NoFailAfterResultStored ==
-  [][\A t \in Seat : (tStatus'[t] = "failed" /\ tStatus[t] # "failed") => (pos[t] = 0 \/ liveExpiry)]_vars
+  [][\A t \in Seat : (tStatus'[t] = "failed" /\ tStatus[t] # "failed") => pos[t] = 0]_vars
 
 \* No collab records or closes with an open decision (decisions inserted only while reviewing,
 \* recording only when none is undecided).

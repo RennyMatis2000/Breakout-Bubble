@@ -80,6 +80,44 @@ export const turnWorkOf = (core: Core): TurnWork => {
     if (state !== null) await core.notify(state.collab);
   };
 
+  const storedNow = async (event: TurnEvent): Promise<Turn | null> => {
+    const state = await store.load(event.collabId);
+    const turn = state === null ? undefined : turnOf(state, event.turnId);
+    return state !== null && turn !== undefined && storedResult(state, turn) ? turn : null;
+  };
+
+  const settleOrTakeOver = async (
+    event: TurnEvent,
+    leaseToken: string,
+    seat: string,
+    patch: TurnPatch,
+    kept: TurnPatch,
+  ): Promise<'changed' | 'taken-over' | 'lease-lost'> => {
+    const changed = await store.update(
+      'turn',
+      { id: event.turnId, status: 'running', leaseToken, noStoredResult: true },
+      patch,
+    );
+    if (changed > 0) return 'changed';
+    if ((await storedNow(event)) === null) return 'lease-lost';
+    await markDone(event, leaseToken, seat, kept);
+    return 'taken-over';
+  };
+
+  const takeOver = async (
+    event: TurnEvent,
+    turn: Turn,
+    now: string,
+    leaseToken: string,
+  ): Promise<void> => {
+    const taken = await store.update(
+      'turn',
+      { id: turn.id, status: 'running', leaseUntil: { lt: now } },
+      { leaseUntil: addSeconds(now, leaseSeconds), leaseToken },
+    );
+    if (taken > 0) await markDone(event, leaseToken, turn.seat ?? '', {});
+  };
+
   const takeOverOrExhaust = async (event: TurnEvent, leaseToken: string): Promise<TurnStart> => {
     const state = await store.load(event.collabId);
     const turn = state === null ? undefined : turnOf(state, event.turnId);
@@ -93,17 +131,18 @@ export const turnWorkOf = (core: Core): TurnWork => {
       return { kind: 'busy', retryAfterSeconds: secondsUntil(now, turn.leaseUntil) };
     }
     if (storedResult(state, turn)) {
-      const taken = await store.update(
-        'turn',
-        { id: turn.id, status: 'running', leaseUntil: { lt: now } },
-        { leaseUntil: addSeconds(now, leaseSeconds), leaseToken },
-      );
-      if (taken > 0) await markDone(event, leaseToken, turn.seat ?? '', {});
+      await takeOver(event, turn, now, leaseToken);
       return settled;
     }
     const failed = await store.update(
       'turn',
-      { id: turn.id, status: 'running', leaseUntil: { lt: now }, attempts: { gte: 2 } },
+      {
+        id: turn.id,
+        status: 'running',
+        leaseUntil: { lt: now },
+        attempts: { gte: 2 },
+        noStoredResult: true,
+      },
       {
         status: 'failed',
         leaseUntil: null,
@@ -111,6 +150,13 @@ export const turnWorkOf = (core: Core): TurnWork => {
         errorCode: turn.errorCode ?? 'lease-expired',
       },
     );
+    if (failed === 0) {
+      const stored = await storedNow(event);
+      if (stored !== null) {
+        await takeOver(event, stored, now, leaseToken);
+        return settled;
+      }
+    }
     const after = await core.ensureFollowUps(event.collabId);
     if (failed > 0 && after !== null) await core.notify(after.collab);
     return settled;
@@ -165,9 +211,10 @@ export const turnWorkOf = (core: Core): TurnWork => {
         ? mine.errorCode.slice(replyErrorPrefix.length)
         : null;
     if (!visible.ok) {
-      await store.update(
-        'turn',
-        { id: turn.id, status: 'running', leaseToken },
+      await settleOrTakeOver(
+        event,
+        leaseToken,
+        turn.seat,
         {
           status: 'failed',
           attempts: { add: -1 },
@@ -175,6 +222,7 @@ export const turnWorkOf = (core: Core): TurnWork => {
           leaseToken: null,
           errorCode: `view:${visible.reason}`,
         },
+        {},
       );
       return settled;
     }
@@ -214,19 +262,25 @@ export const turnWorkOf = (core: Core): TurnWork => {
     patch: TurnPatch,
   ): Promise<DeliveryOutcome> => {
     const exhausted = turn.attempt >= 2;
-    const changed = await fenced(turn, {
-      ...patch,
-      status: exhausted ? 'failed' : 'queued',
-      leaseUntil: null,
-      leaseToken: null,
-      errorCode: `${replyErrorPrefix}${reason}`,
-    });
+    const settledAs = await settleOrTakeOver(
+      turn.event,
+      turn.leaseToken,
+      turn.view.seat,
+      {
+        ...patch,
+        status: exhausted ? 'failed' : 'queued',
+        leaseUntil: null,
+        leaseToken: null,
+        errorCode: `${replyErrorPrefix}${reason}`,
+      },
+      patch,
+    );
     logger.warn('turn.reply-rejected', {
       turnId: turn.event.turnId,
       attempts: turn.attempt,
-      status: changed === 0 ? 'lease-lost' : exhausted ? 'failed' : 'queued',
+      status: settledAs !== 'changed' ? settledAs : exhausted ? 'failed' : 'queued',
     });
-    if (changed > 0) {
+    if (settledAs === 'changed') {
       const state = await core.ensureFollowUps(turn.event.collabId);
       if (exhausted && state !== null) await core.notify(state.collab);
     }
@@ -321,14 +375,20 @@ export const turnWorkOf = (core: Core): TurnWork => {
   };
 
   const abandon = async (turn: ClaimedTurn, code: string): Promise<void> => {
-    const changed = await fenced(turn, {
-      status: 'failed',
-      attempts: { add: -1 },
-      leaseUntil: null,
-      leaseToken: null,
-      errorCode: code,
-    });
-    if (changed > 0) {
+    const settledAs = await settleOrTakeOver(
+      turn.event,
+      turn.leaseToken,
+      turn.view.seat,
+      {
+        status: 'failed',
+        attempts: { add: -1 },
+        leaseUntil: null,
+        leaseToken: null,
+        errorCode: code,
+      },
+      {},
+    );
+    if (settledAs === 'changed') {
       const state = await core.ensureFollowUps(turn.event.collabId);
       if (state !== null) await core.notify(state.collab);
     }

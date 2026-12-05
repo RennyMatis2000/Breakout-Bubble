@@ -25,8 +25,8 @@ Sync commit: `9cbdb65` (the model was last confirmed against `src/` at this comm
 | CallValid, CallInvalid, CallLimited                                              | `src/turns/worker.ts` model call                                                                                                                               |
 | SavePosition                                                                     | `turn-work.ts` `submitPosition` (`INSERT IGNORE` into `position`)                                                                                              |
 | AppendPositionLog, MarkDone                                                      | `turn-work.ts` `appendResultLog`, `markDone` (fenced)                                                                                                          |
-| FailAttempt, GiveBack                                                            | `turn-work.ts` `failAttempt`, `finish` (rate limit gives the attempt back)                                                                                     |
-| Reload, TakeOver, Exhaust                                                        | `turn-work.ts` `takeOverOrExhaust`                                                                                                                             |
+| FailAttempt, GiveBack                                                            | `turn-work.ts` `failAttempt` through `settleOrTakeOver` (`noStoredResult` guard, stored result taken over), `finish` (rate limit gives the attempt back)       |
+| Reload, TakeOver, Exhaust                                                        | `turn-work.ts` `takeOverOrExhaust` (exhaust under `noStoredResult`, then `takeOver` when a result is stored)                                                   |
 | RetryTurn                                                                        | `commands.ts` `retryTurn`                                                                                                                                      |
 | PromptShowsPeer                                                                  | `src/domain/visible.ts` `visibleSet` (otherClaims only on review turns; `not-revealed` refusal)                                                                |
 | Crosses1, PeerSeesClaim1                                                         | `src/domain/sharing.ts` `crosses` (fails closed), `views.ts` `collabView`                                                                                      |
@@ -44,7 +44,7 @@ java -XX:+UseParallelGC -cp "$TLA2TOOLS" tlc2.TLC -workers auto -config collab.c
 java -XX:+UseParallelGC -cp "$TLA2TOOLS" tlc2.TLC -workers auto -config collab-unfixed.cfg collab.tla
 ```
 
-`collab.cfg` must end in `Model checking completed. No error has been found.`: at sync it found 1,286,640 states, 328,847 distinct, depth 53, in 1 min 03 s on 24 workers and 3 min 24 s with `-workers 4`. `collab-unfixed.cfg` (Fixed = FALSE, the 4 Dec design) must fail with `is violated`; CI fails if it ever passes, since that means the model lost the bugs fixes A, B and C cure. A state count that jumps by ten times or more after your change usually means a new action left a variable unbounded.
+`collab.cfg` must end in `Model checking completed. No error has been found.`: at sync it found 1,100,492 states, 274,452 distinct, depth 53, in 3 min 22 s with `-workers 4`. `collab-unfixed.cfg` (Fixed = FALSE, the 4 Dec design) must fail with `is violated`; CI fails if it ever passes, since that means the model lost the bugs fixes A, B and C cure. A state count that jumps by ten times or more after your change usually means a new action left a variable unbounded.
 
 Read every result with the `/statechart` skill: on a violation it tells the shortest trace in plain words; on a pass it draws how the flow moves between states.
 
@@ -56,9 +56,9 @@ Two seats (seat 1 the initiator), two consumers, two follow-up runners, two deci
 
 Invariants (each a plain sentence in the TLA+ comment above it): RevealAtMostOnce, NoEarlyPositionInPrompt, NoPositionVisibleBeforeBothSealed, SealedPositionImmutable, AsksBoundedAfterReveal, HeldAnswerGated, LogAtMostOnce, TurnAttemptBudget, ClosedHasDecisionAndPage, ReopenByNonDecider, OptInBeforeLensRead, StaleLeaseWritesNothing, HeldClaimNeverCrosses, NoOpenDecisionWhileRecording, AsksFromStoredReview. Action property: NoFailAfterResultStored. Liveness: EveryEffectLogged, EventuallyCloses, NoQueuedTurnStranded, RevealEventually.
 
-## Known finding
+## A stored result never fails its turn
 
-NoFailAfterResultStored holds only while no consumer outlives a lease (`liveExpiry`). Without that proviso TLC shows a turn marked failed with its valid position stored, which then waits for a person's Retry and spends a daily start. Two paths: a stale consumer saves the position (`submitPosition`'s insert is not fenced) and the newer attempt's invalid reply reaches `failAttempt`, which does not check for a stored result; or `takeOverOrExhaust` decides to exhaust from a snapshot with no stored result and its exhaust `UPDATE` has no `NOT EXISTS` position check. Dropping the proviso is the way to confirm a fix: once the insert is fenced or both updates check for a stored result, the unscoped property must pass.
+NoFailAfterResultStored has no proviso: it holds even when a consumer outlives its lease and saves its position through `submitPosition`'s unfenced insert. Every update that sets a turn `failed` (`failAttempt` and `abandon` through `settleOrTakeOver`, `begin`'s view refusal, and `takeOverOrExhaust`'s exhaust) carries the `noStoredResult` guard, `NOT EXISTS` the seat's `position` row in the same `WHERE` clause, and when it changes no row because the result is stored the turn is taken over and marked done through `markDone` without another attempt. Until 5 Dec the property was scoped to runs where no consumer outlived a lease, and TLC showed two paths to a failed turn with its position stored: a stale consumer's save followed by the newer attempt's invalid reply in `failAttempt`, and a save between `takeOverOrExhaust`'s load and its exhaust update. FailAttempt and Exhaust carry the same condition as the code; `abandon` and the view refusal are not modelled.
 
 ## Real bug or modelling error
 
@@ -77,10 +77,13 @@ After changing the model, plant one break that copies a real code mistake in a c
 | AcceptStore storing the lens before AcceptMove                         | OptInBeforeLensRead               |
 | Fenced without the `lease_token` owner check                           | StaleLeaseWritesNothing           |
 | Crosses1 true with no hold row (fails open)                            | HeldClaimNeverCrosses             |
-| Claim without the stored-result check                                  | NoFailAfterResultStored           |
+| FailAttempt without the stored-result condition                        | NoFailAfterResultStored           |
+| Exhaust without the stored-result condition                            | NoFailAfterResultStored           |
 | InsertDecisions in any phase                                           | NoOpenDecisionWhileRecording      |
 | QueueAnswer for a withheld ask                                         | AsksFromStoredReview              |
 | Position log append without its unique key                             | LogAtMostOnce                     |
 | Reveal log append without its unique key, in both writers              | LogAtMostOnce                     |
 | No re-push after a lost push (LapseMark off), run with `-deadlock`     | NoQueuedTurnStranded              |
 | StartRecording gated on every decision's version, run with `-deadlock` | EventuallyCloses                  |
+
+Claim without its stored-result check passes since the `noStoredResult` guard: the claimed turn then makes one model call it did not need, but no property counts that call, and the guarded writes still finish the turn done.

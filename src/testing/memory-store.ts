@@ -185,10 +185,14 @@ export class InMemoryStore implements CollabStore {
     patch: Patch<Tables[T]>,
   ): Promise<number> {
     const target = asRows(this.tables[table]);
-    const { or, noOpenDecision, ...columns } = asRow(guard) as Row & {
+    const { or, noOpenDecision, noStoredResult, ...columns } = asRow(guard) as Row & {
       or?: readonly Row[];
       noOpenDecision?: true;
+      noStoredResult?: true;
     };
+    if (noStoredResult === true && table !== 'turn') {
+      return Promise.reject(new Error('noStoredResult guards only a turn'));
+    }
     const after = target.map((row) => {
       if (!matchesWhere(row, columns)) return row;
       if (or !== undefined && !or.some((alternative) => matchesWhere(row, alternative))) return row;
@@ -200,6 +204,7 @@ export class InMemoryStore implements CollabStore {
       ) {
         return row;
       }
+      if (noStoredResult === true && this.resultStored(row)) return row;
       const next: Row = { ...row };
       for (const [column, value] of Object.entries(asRow(patch))) {
         const current = next[column];
@@ -222,6 +227,16 @@ export class InMemoryStore implements CollabStore {
       changed += 1;
     });
     return Promise.resolve(changed);
+  }
+
+  private resultStored(turn: Row): boolean {
+    const results: readonly { collabId: string; seat: string }[] =
+      turn['kind'] === 'position'
+        ? this.tables.position
+        : turn['kind'] === 'review'
+          ? this.tables.review
+          : [];
+    return results.some((row) => row.collabId === turn['collabId'] && row.seat === turn['seat']);
   }
 
   appendLog(entry: NewLogEntry): Promise<boolean> {

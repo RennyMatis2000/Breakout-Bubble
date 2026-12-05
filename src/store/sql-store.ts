@@ -129,7 +129,13 @@ const condition = (spec: TableSpec, field: string, value: unknown, params: SqlVa
 const whereOf = (spec: TableSpec, where: Fields, params: SqlValue[]): string[] =>
   Object.entries(where).map(([field, value]) => condition(spec, field, value, params));
 
-/** The `UPDATE` of one conditional statement: every column condition, one of `or` when given, and for a collab `noOpenDecision`. */
+const noResultIn = (result: 'position' | 'review'): string => {
+  const t = quote('turn');
+  const r = quote(result);
+  return `NOT EXISTS (SELECT 1 FROM ${r} WHERE ${t}.${quote('kind')} = '${result}' AND ${r}.${quote('collab_id')} = ${t}.${quote('collab_id')} AND ${r}.${quote('seat')} = ${t}.${quote('seat')})`;
+};
+
+/** The `UPDATE` of one conditional statement: every column condition, one of `or` when given, for a collab `noOpenDecision` and for a turn `noStoredResult`. */
 export const updateStatement = (table: TableKey, guard: Fields, patch: Fields): Statement => {
   const spec = tables[table];
   const params: SqlValue[] = [];
@@ -144,9 +150,10 @@ export const updateStatement = (table: TableKey, guard: Fields, patch: Fields): 
     return col.kind === 'json' ? `${name} = CAST(? AS JSON)` : `${name} = ?`;
   });
   if (sets.length === 0) throw new Error(`an update of ${table} sets nothing`);
-  const { or, noOpenDecision, ...columns } = guard as Fields & {
+  const { or, noOpenDecision, noStoredResult, ...columns } = guard as Fields & {
     or?: readonly Fields[];
     noOpenDecision?: true;
+    noStoredResult?: true;
   };
   const conditions = whereOf(spec, columns, params);
   if (or !== undefined) {
@@ -159,6 +166,10 @@ export const updateStatement = (table: TableKey, guard: Fields, patch: Fields): 
     conditions.push(
       `NOT EXISTS (SELECT 1 FROM ${quote('decision')} WHERE ${quote('decision')}.${quote('collab_id')} = ${quote('collab')}.${quote('id')} AND ${quote('decision')}.${quote('status')} <> 'decided')`,
     );
+  }
+  if (noStoredResult === true) {
+    if (table !== 'turn') throw new Error('noStoredResult guards only a turn');
+    conditions.push(noResultIn('position'), noResultIn('review'));
   }
   return {
     query: `UPDATE ${quote(table)} SET ${sets.join(', ')} WHERE ${conditions.join(' AND ') || 'TRUE'}`,

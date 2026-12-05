@@ -24,9 +24,45 @@ import {
 import { createTurnsWorker } from '../turns';
 import type { Actor } from './api';
 import { createEngine, createTurnWork } from './ports';
-import type { ClaimedTurn, ModelAdapter, Ports, TurnEvent } from './ports';
+import type {
+  ClaimedTurn,
+  GuardFor,
+  ModelAdapter,
+  Patch,
+  Ports,
+  Tables,
+  TurnEvent,
+  UpdatableTable,
+} from './ports';
 
 type Answer = (seat: SeatId, nth: number) => ModelOutcome;
+
+type UpdatePick = (table: UpdatableTable, patch: object) => boolean;
+
+class InterleavingStore extends FaultyStore {
+  private pending: { readonly pick: UpdatePick; readonly run: () => Promise<unknown> } | null =
+    null;
+
+  beforeUpdate(pick: UpdatePick, run: () => Promise<unknown>): void {
+    this.pending = { pick, run };
+  }
+
+  override async update<T extends UpdatableTable>(
+    table: T,
+    guard: GuardFor<T>,
+    patch: Patch<Tables[T]>,
+  ): Promise<number> {
+    const { pending } = this;
+    if (pending?.pick(table, patch) === true) {
+      this.pending = null;
+      await pending.run();
+    }
+    return super.update(table, guard, patch);
+  }
+}
+
+const failsTurn: UpdatePick = (table, patch) =>
+  table === 'turn' && 'status' in patch && patch.status === 'failed';
 
 class SeatModel implements ModelAdapter {
   readonly calls: { readonly seat: SeatId; readonly call: ModelCall }[] = [];
@@ -138,7 +174,7 @@ const neverRead = (): Promise<never> => Promise.reject(new Error('lens-read-not-
 const setup = (answer: Answer = valid, startsPerDay = 3) => {
   const clock = new FixedClock('2026-12-05T09:00:00.000Z');
   const memory = new InMemoryStore();
-  const store = new FaultyStore(memory);
+  const store = new InterleavingStore(memory);
   const queue = new InlineQueue(clock);
   const notifier = new RecordingNotifier();
   const model = new SeatModel(answer);
@@ -348,6 +384,56 @@ describe('the sealed round', () => {
     expect(h.model.callsOf('A')).toBe(2);
     expect(h.turn('A')).toMatchObject({ status: 'done', attempts: 2 });
     expect((await h.stateOf()).collab.phase).toBe('reviewing');
+  });
+
+  it('finishes with the position a consumer that outlived its lease stored when the second attempt’s reply is invalid (collab_failedpos, path A)', async () => {
+    const h = setup((seat) => (seat === 'A' ? outsideReply : replies[seat]));
+    await h.seal();
+    const stale = await h.claim('A', 'lease-stale');
+    h.memory.expireLeases();
+    h.store.beforeUpdate(failsTurn, () =>
+      h.work.finish(stale, { outcome: replies.A, objectIds: [] }),
+    );
+    await h.queue.drain(h.worker);
+    const state = await h.stateOf();
+    expect(h.model.callsOf('A')).toBe(1);
+    expect(h.turn('A')).toMatchObject({
+      status: 'done',
+      attempts: 2,
+      leaseToken: null,
+      errorCode: null,
+    });
+    expect(h.memory.rows('position', { seat: 'A' })[0]?.stance).toBe('Ship it behind a flag');
+    expect(state.collab.phase).toBe('reviewing');
+    expect(h.memory.rows('site_usage')[0]?.collabsStarted).toBe(1);
+    expect(effectKeys(state.log)).toContain('position:A');
+    expectLogOnce(state.log);
+  });
+
+  it('takes over a position stored between the exhaust check’s load and its update instead of failing the turn (collab_failedpos, path B)', async () => {
+    const h = setup();
+    await h.seal();
+    const stale = await h.claim('A', 'lease-stale');
+    h.memory.expireLeases();
+    await h.claim('A', 'lease-dead');
+    h.memory.expireLeases();
+    h.store.beforeUpdate(failsTurn, () =>
+      h.work.finish(stale, { outcome: replies.A, objectIds: [] }),
+    );
+    await h.queue.drain(h.worker);
+    const state = await h.stateOf();
+    expect(h.model.callsOf('A')).toBe(0);
+    expect(h.turn('A')).toMatchObject({
+      status: 'done',
+      attempts: 2,
+      leaseToken: null,
+      errorCode: null,
+    });
+    expect(h.memory.rows('position', { seat: 'A' })[0]?.stance).toBe('Ship it behind a flag');
+    expect(state.collab.phase).toBe('reviewing');
+    expect(h.memory.rows('site_usage')[0]?.collabsStarted).toBe(1);
+    expect(effectKeys(state.log)).toContain('position:A');
+    expectLogOnce(state.log);
   });
 
   it('builds no position prompt from the other seat’s position (NoEarlyPositionInPrompt)', async () => {
