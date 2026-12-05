@@ -1,6 +1,7 @@
 import type { CardStatus, LensObject, ObjectId, ReaderCheck, SeatLens } from '../domain';
+import { cardLabel, evidenceLimits } from '../domain';
 import type { PageCheck, PageRead } from './confluence';
-import { confluenceLimits, cqlString, readablePages, searchEach } from './confluence';
+import { confluenceLimits, cqlString, readablePages, searchEach, searchPages } from './confluence';
 import type { BatchOutcome, CommentRead, IssueRead, WorkItemRead, WorkItemRef } from './jira';
 import { bulkFetch, listComments, readComments, readLinkedPageIds, readWorkItem } from './jira';
 import type { Rest } from './rest';
@@ -40,7 +41,7 @@ export const commentObject = (
   parentWorkItemKey: comment.workItemKey,
 });
 
-/** A page's lens object; a card page arrives here as an ordinary page. */
+/** A page's lens object; `cardObject` makes an agent card's. */
 export const pageObject = (
   page: PageRead,
   seedKey: string | null,
@@ -56,6 +57,36 @@ export const pageObject = (
   restricted: false,
   parentWorkItemKey: null,
 });
+
+/** An agent card's lens object: its page as kind `card`, its excerpt cut to `evidenceLimits.cardChars`. */
+export const cardObject = (page: PageRead, seedKey: string | null): LensObject => ({
+  ...pageObject(page, seedKey, false),
+  kind: 'card',
+  excerpt: page.excerpt.slice(0, evidenceLimits.cardChars),
+});
+
+/** The CQL that finds the present user's agent card: pages labelled `cardLabel` that they created, newest first. */
+export const cardQuery = `type = page and label = ${cqlString(cardLabel)} and creator = currentUser() order by created desc`;
+
+/** What the card search found: the card, or why the seat has none. */
+export interface CardRead {
+  readonly card: LensObject | null;
+  readonly status: CardStatus;
+}
+
+/** Finds the present user's newest agent card with one CQL search of one result as them; Confluence absent gives `no_confluence`, no page `missing`, and any other failure fails the read. */
+export const readCard = async (rest: Rest): Promise<CardRead> => {
+  const found = await searchPages(rest, 'user', cardQuery, 'body.storage', 1, 1);
+  if (found.kind === 'failed') throw new LensError(`card-${found.code}`);
+  if (found.kind === 'absent') {
+    rest.logger.warn('lens.confluence-absent', { errorCode: found.code });
+    return { card: null, status: 'no_confluence' };
+  }
+  const [page] = found.pages;
+  return page === undefined
+    ? { card: null, status: 'missing' }
+    : { card: cardObject(page, null), status: 'present' };
+};
 
 /** What the batch reader check asks for one of the other seat's objects. */
 export type CheckTarget =
@@ -93,10 +124,11 @@ const noComments: BatchOutcome<CommentRead> = { ok: true, found: new Map() };
 const noPages: PageCheck = { kind: 'found', ids: new Set() };
 
 /**
- * A real account's lens, read as the present user with `asUser()`: the work items linked to the
- * collab's work item, its newest comments (a role or group restriction marked), and the pages its
- * remote links point to or that mention its key. Every read runs as the person, so the lens holds
- * only what they can read. Confluence absent leaves a Jira-only lens with `no_confluence`.
+ * A real account's lens, read as the present user with `asUser()`: their agent card first, then
+ * the work items linked to the collab's work item, its newest comments (a role or group
+ * restriction marked), and the pages its remote links point to or that mention its key, the card
+ * page not again. Every read runs as the person, so the lens holds only what they can read.
+ * Confluence absent leaves a Jira-only lens with `no_confluence`.
  */
 export class AccountLensSource {
   private readonly rest: Rest;
@@ -110,9 +142,10 @@ export class AccountLensSource {
     return this.readOn(await readWorkItem(this.rest, 'user', workItemKey));
   }
 
-  /** Reads the lens on a work item already read as the present user. */
+  /** Reads the lens on a work item already read as the present user, the person's agent card first. */
   async readOn(workItem: WorkItemRead): Promise<SeatLens> {
-    const [linked, comments, pages] = await Promise.all([
+    const [card, linked, comments, pages] = await Promise.all([
+      readCard(this.rest),
       bulkFetch(this.rest, 'user', workItem.linkedKeys, fields),
       readComments(this.rest, workItem.key),
       readLinkedPageIds(this.rest, 'user', workItem.key).then(async (ids) => ({
@@ -129,17 +162,19 @@ export class AccountLensSource {
     if (pages.search.kind === 'failed') throw new LensError(`pages-${pages.search.code}`);
     if (pages.search.kind === 'absent')
       this.rest.logger.warn('lens.confluence-absent', { errorCode: pages.search.code });
-    const cardStatus: CardStatus = pages.search.kind === 'absent' ? 'no_confluence' : 'missing';
+    const cardStatus: CardStatus =
+      card.card === null && pages.search.kind === 'absent' ? 'no_confluence' : card.status;
     return {
       objects: [
+        ...(card.card === null ? [] : [card.card]),
         ...workItem.linkedKeys.flatMap((key) => {
           const item = linked.found.get(key);
           return item === undefined ? [] : [workItemObject(item, null, true)];
         }),
         ...comments.map((comment) => commentObject(comment, null, workItem.key)),
-        ...(pages.search.kind === 'found' ? pages.search.pages : []).map((page) =>
-          pageObject(page, null, pages.ids.has(page.id)),
-        ),
+        ...(pages.search.kind === 'found' ? pages.search.pages : [])
+          .filter((page) => card.card?.objectId !== `confluence:${page.id}`)
+          .map((page) => pageObject(page, null, pages.ids.has(page.id))),
       ],
       cardStatus,
     };

@@ -58,6 +58,12 @@ const cql = (as: string, query: string, expand: string) =>
     limit: '100',
     ...(expand === '' ? {} : { expand }),
   })}`;
+const cardSearch = `user confluence GET /wiki/rest/api/content/search?${q({
+  cql: 'type = page and label = "breakout-bubble-card" and creator = currentUser() order by created desc',
+  limit: '1',
+  expand: 'body.storage',
+})}`;
+const noCard = ok({ results: [], _links: {} });
 const myself = 'user jira GET /rest/api/3/myself';
 const commentList = (
   as: string,
@@ -130,6 +136,7 @@ describe('the lenses of two real accounts on recorded Jira and Confluence respon
 
   const shared: Recorded = {
     [getRemoteLinks('user', 'KAN-1')]: ok([remoteLink('501'), remoteLink('502')]),
+    [cardSearch]: noCard,
   };
   const asAna: Recorded = {
     ...shared,
@@ -235,7 +242,7 @@ describe('the lenses of two real accounts on recorded Jira and Confluence respon
       excerpt: 'Quarterly roadmap & its notes.',
       sourceUrl: '/wiki/spaces/ENG/pages/503',
     });
-    expect(site.calls).toHaveLength(7);
+    expect(site.calls).toHaveLength(8);
   });
 
   it('reads the invitee lens as the invitee at accept, and which of the initiator objects they can read', async () => {
@@ -264,7 +271,7 @@ describe('the lenses of two real accounts on recorded Jira and Confluence respon
       'confluence:501',
       'confluence:503',
     ]);
-    expect(site.calls).toHaveLength(9);
+    expect(site.calls).toHaveLength(10);
   });
 
   it('checks as the initiator at approve which of the invitee objects they can read', async () => {
@@ -376,7 +383,7 @@ describe('the lenses of two real accounts on recorded Jira and Confluence respon
     });
     if (lenses.kind !== 'real') throw new Error('expected a real open');
     expect(site.unrecorded).toEqual([]);
-    expect(site.calls).toHaveLength(7);
+    expect(site.calls).toHaveLength(8);
     expect(
       lenses.initiator.lens.objects
         .filter((o) => o.kind === 'page')
@@ -422,6 +429,63 @@ describe('the lenses of two real accounts on recorded Jira and Confluence respon
       expect(ids(accepted.invitee.objects)).toEqual(['jira:KAN-2', 'jira-comment:10001']);
       expect(accepted.invitee.cardStatus).toBe('no_confluence');
     }
+  });
+
+  it("puts the person's newest agent card first as kind card, once, with an excerpt of at most 1,500 characters", async () => {
+    const card = {
+      ...page('701', "Ana's agent card"),
+      body: { storage: { value: `<p>${'Ship safely. '.repeat(200)}KAN-1</p>` } },
+    };
+    const site = recordedSite({
+      ...asAna,
+      [cardSearch]: ok({ results: [card], _links: {} }),
+      [cql('user', pageQuery, 'body.storage')]: ok({
+        results: [open501, restricted502, mention503, card],
+        _links: {},
+      }),
+    });
+    const lenses = await createLensReads({
+      request: site.request,
+      scenarios: [],
+      logger: quietLogger,
+    }).readForOpen({
+      workItemKey: 'KAN-1',
+      initiator: ana.accountId,
+      other: { kind: 'account', accountId: ben.accountId },
+    });
+    if (lenses.kind !== 'real') throw new Error('expected a real open');
+    expect(site.unrecorded).toEqual([]);
+    expect(site.calls).toContain(cardSearch);
+    const [first, ...rest] = lenses.initiator.lens.objects;
+    expect(first).toMatchObject({
+      objectId: 'confluence:701',
+      kind: 'card',
+      title: "Ana's agent card",
+      linkedToWorkItem: false,
+      seedKey: null,
+    });
+    expect(first?.excerpt).toHaveLength(1_500);
+    expect(ids(rest)).not.toContain('confluence:701');
+    expect(lenses.initiator.lens.cardStatus).toBe('present');
+  });
+
+  it('says why a seat has no card: no labelled page, or no Confluence for the card search, and fails the read when the search fails', async () => {
+    const accept = (recorded: Recorded) =>
+      createLensReads({
+        request: recordedSite(recorded).request,
+        scenarios: [],
+        logger: quietLogger,
+      }).readForAccept({ workItemKey: 'KAN-1', invitee: ben.accountId, initiatorObjects: [] });
+    const missing = await accept(asBen);
+    expect(missing.invitee.cardStatus).toBe('missing');
+    expect(missing.invitee.objects.some((object) => object.kind === 'card')).toBe(false);
+    for (const absent of [status(404), status(401), 'rejected' as const]) {
+      const none = await accept({ ...asBen, [cardSearch]: absent });
+      expect(none.invitee.cardStatus).toBe('no_confluence');
+    }
+    await expect(accept({ ...asBen, [cardSearch]: status(500) })).rejects.toThrow(
+      new LensError('card-http-500'),
+    );
   });
 });
 
@@ -762,30 +826,37 @@ describe('the persona lenses of a demo open on recorded responses', () => {
     });
     expect(lenses.other).toMatchObject({ persona: 'sam', displayName: 'Sam', domain: 'backend' });
     expect(ids(lenses.initiator.lens.objects)).toEqual([
+      'confluence:602',
       'jira:DEMO-2',
       'jira-comment:20001',
       'confluence:601',
-      'confluence:602',
     ]);
     expect(ids(lenses.other.lens.objects)).toEqual([
+      'confluence:603',
       'jira:DEMO-3',
       'jira-comment:20002',
       'jira-comment:20003',
-      'confluence:603',
       'confluence:604',
       'confluence:605',
     ]);
     expect(lenses.initiator.lens.objects.map((o) => o.seedKey)).toEqual([
+      'alex-card',
       'sync-usage',
       'sync-ask',
       'sync-prd',
-      'alex-card',
     ]);
+    expect(lenses.initiator.lens.objects.map((o) => o.kind)).toEqual([
+      'card',
+      'work_item',
+      'comment',
+      'page',
+    ]);
+    expect(lenses.other.lens.objects[0]).toMatchObject({ kind: 'card', seedKey: 'sam-card' });
     expect(lenses.initiator.lens.objects.map((o) => o.linkedToWorkItem)).toEqual([
-      true,
-      true,
-      true,
       false,
+      true,
+      true,
+      true,
     ]);
     expect([lenses.initiator.lens.cardStatus, lenses.other.lens.cardStatus]).toEqual([
       'present',

@@ -8,10 +8,17 @@ import type {
   SeatLens,
   SeedTag,
 } from '../domain';
-import { seedTagAliases, seedTagKey } from '../domain';
+import { evidenceLimits, seedTagAliases, seedTagKey } from '../domain';
 import type { PageCheck } from './confluence';
 import { confluenceLimits, cqlString, readablePages, searchPages } from './confluence';
 import { commentObject, pageObject, workItemObject } from './account';
+
+const asCard = (page: LensObject): LensObject => ({
+  ...page,
+  kind: 'card',
+  linkedToWorkItem: false,
+  excerpt: page.excerpt.slice(0, evidenceLimits.cardChars),
+});
 import type { BatchOutcome, IssueRead, WorkItemRead, WorkItemRef } from './jira';
 import { bulkFetch, jiraLimits, listComments, readLinkedPageIds, searchScenario } from './jira';
 import type { Rest } from './rest';
@@ -198,8 +205,8 @@ export const readScenario = async (
 
 /**
  * A persona's lens: exactly the scenario's objects tagged for that persona, with readers from the
- * tags. A persona's card page arrives as an ordinary page; the lens's card status says whether it
- * was found.
+ * tags. A persona's card is its tagged page with the card seed key, read like any page and put
+ * first as kind `card`; the lens's card status says whether it was found.
  */
 export class PersonaLensSource {
   private readonly snapshot: () => Promise<ScenarioSnapshot>;
@@ -212,19 +219,28 @@ export class PersonaLensSource {
     this.cardSeedKey = cardSeedKey;
   }
 
-  /** Reads the persona's tagged objects around the snapshot's work item. */
+  /** Reads the persona's tagged objects around the snapshot's work item, its card page first as kind `card`. */
   async read(workItemKey: string): Promise<SeatLens> {
     const snapshot = await this.snapshot();
     if (snapshot.workItemKey !== workItemKey) throw new LensError('other-work-item');
+    const isCard = (object: LensObject): boolean =>
+      object.kind === 'page' && object.seedKey === this.cardSeedKey;
     const objects = snapshot.objects
       .filter((tagged) => tagged.persona === this.persona)
       .map((tagged) => tagged.object);
+    const card = objects.find(isCard);
     const cardStatus: CardStatus = !snapshot.confluence
       ? 'no_confluence'
-      : objects.some((object) => object.kind === 'page' && object.seedKey === this.cardSeedKey)
-        ? 'present'
-        : 'missing';
-    return { objects, cardStatus };
+      : card === undefined
+        ? 'missing'
+        : 'present';
+    return {
+      objects: [
+        ...(card === undefined ? [] : [asCard(card)]),
+        ...objects.filter((object) => !isCard(object)),
+      ],
+      cardStatus,
+    };
   }
 
   /** Which of the given objects this persona can read, from their tags: an object the snapshot does not hold, or a restricted comment, never. */

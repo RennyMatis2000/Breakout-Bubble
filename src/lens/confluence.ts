@@ -46,20 +46,21 @@ const cursorOf = (body: unknown): string | null => {
   return query === undefined ? null : new URLSearchParams(query).get('cursor');
 };
 
-/** Runs one CQL content search, as the app or the present user, over at most `pages` result pages, expanding `expand` on each; it never throws. */
+/** Runs one CQL content search, as the app or the present user, over at most `pages` result pages of `limit` results, expanding `expand` on each; it never throws. */
 export const searchPages = async (
   rest: Rest,
   as: LensActor,
   cql: string,
   expand: string,
   pages = 1,
+  limit: number = confluenceLimits.pageSize,
 ): Promise<SearchOutcome> => {
   const found: PageRead[] = [];
   let cursor: string | null = null;
   for (let page = 0; page < pages; page += 1) {
     const query = new URLSearchParams({
       cql,
-      limit: String(confluenceLimits.pageSize),
+      limit: String(limit),
       ...(expand === '' ? {} : { expand }),
       ...(cursor === null ? {} : { cursor }),
     });

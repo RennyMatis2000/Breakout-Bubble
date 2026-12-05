@@ -155,8 +155,11 @@ const openReal = async (
  * The three lens reads of Flow 2. Every read, demo or real, runs while the account the request
  * names is the present user, and refuses otherwise. A demo open reads the work item as the
  * initiator, so nobody opens a breakout on a work item they cannot read, then both persona lenses
- * as the app with readers from the tags, keeping only the objects the initiator can read now. A
- * real read runs every lens read and reader check as the present user.
+ * as the app with readers from the tags, keeping only the objects the initiator can read now, each
+ * persona's tagged card page first as its card. A real read runs every lens read and reader check
+ * as the present user, and each lens it reads, the initiator's at open and the invitee's at accept,
+ * starts with that person's agent card from one CQL search as them. The approve read reads no lens,
+ * so it searches for no card: the initiator's was stored at open.
  */
 export const createLensReads = (deps: LensDeps): LensReads => ({
   readForOpen: (request: OpenLensRequest): Promise<OpenLenses> =>
