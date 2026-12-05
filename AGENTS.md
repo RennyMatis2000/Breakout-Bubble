@@ -40,10 +40,11 @@ Track A's pull requests come from `build/pr-<n>-…` branches and form a stack, 
 - Track B's agents never merge a Track A pull request. How Track B's own pull requests are merged is the Track B owner's choice; merging by hand is recommended.
 - When the track of a pull request is unclear, read the label on the issue it closes. If it closes none, leave it alone and ask its author.
 
-The plan comes first. Every agent builds from `docs/decisions/plan.md`, so a new PR, a change to the landing order or a change to a PR's dependencies goes into the plan before anything else.
+One pull request per planned issue, and no others. Every agent builds from `docs/decisions/plan.md`, and each pull request maps to one planned issue, closes it, and is done when its feature is done.
 
-- One docs pull request carries the change: the PR's section in `docs/decisions/plan.md` and its rows in the plan's tracks table, dependency graph, schedule and Feature map, the same Feature map row in `docs/feature-map.md`, and the tracks table above. A GitHub issue for each new PR, labelled with its track and on project board 7, is opened with it and named in the pull request.
-- The owner of the track merges that docs pull request before any agent builds the change. Agents build only what the plan on `main` says.
+- No agent opens a new pull request or issue for a fix, a follow-up, a plan edit, a docs change or a landing.
+- A change to an earlier feature whose pull request is still open goes into that pull request as new commits, with a comment on the pull request saying what changed. When that pull request is already merged, the change goes into the pull request being built, as its own commit whose message says `Refs #<issue>`, with a comment on that issue.
+- An edit to `docs/decisions/plan.md` or to this file goes into the current feature pull request as its own commit.
 - No agent edits the other track's entries in the plan without that track's owner.
 
 Branches that are no longer useful are deleted. At the start of each session, and after the owner merges, an agent deletes its own track's head branches of merged pull requests, on `origin` (`git push origin --delete <branch>`) and locally (`git branch -D <branch>`), after removing any git worktree on them (`git worktree remove <path>`), then runs `git worktree prune` and `git fetch --prune`. Before deleting a branch it checks:
