@@ -13,7 +13,23 @@ export type { BudgetedPrompt, DroppedObject, PromptProtocol, PromptTokens } from
 export type * from './schemas';
 export type { RankedObject, RankTarget } from './brief';
 export type * from './sharing';
+export type * from './phase';
+export type * from './citations';
 export { buildBrief, rankObjects } from './brief';
+export { checkCitations, visibleObjectIds } from './citations';
+export {
+  addSeconds,
+  claimIdOf,
+  nextUtcMidnight,
+  phaseTable,
+  plan,
+  planIsEmpty,
+  pushLapseSeconds,
+  queuedTurn,
+  revealedClaims,
+  turnIdOf,
+  utcDayOf,
+} from './phase';
 export { briefKinds, evidenceLimits, neverTrimmed, promptBudget, trimOrder } from './budget';
 export { budgetPrompt } from './prompt';
 export { resolveSeedRefs, seedObjectsOf, seedRefPrefix } from './replay';
