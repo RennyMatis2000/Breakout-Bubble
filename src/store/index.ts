@@ -1,5 +1,11 @@
 import { Queue } from '@forge/events';
 import { migrationRunner } from '@forge/sql';
+import { forgeSql } from './forge';
+import { createTable, tables } from './schema';
+import { SqlCollabStore } from './sql-store';
+
+export { SqlCollabStore } from './sql-store';
+export type { SqlExecutor, SqlRow, SqlValue, Statement } from './sql-store';
 
 /** The queue whose consumer runs the migrations. */
 export const migrationQueue = 'migrations';
@@ -10,8 +16,11 @@ export interface Migration {
   readonly statement: string;
 }
 
-/** The schema, in order; the store PR adds the collab tables. */
-export const migrations: readonly Migration[] = [];
+/** The schema, in order: one `CREATE TABLE IF NOT EXISTS` per table of architecture.md's data model, each safe to run twice, since the runner takes no lock (0002). */
+export const migrations: readonly Migration[] = Object.values(tables).map((spec, at) => ({
+  name: `v001-${String(at + 1).padStart(2, '0')}-create-${spec.name}`,
+  statement: createTable(spec),
+}));
 
 const runner = migrations.reduce(
   (queued, migration) => queued.enqueue(migration.name, migration.statement),
@@ -25,3 +34,6 @@ export const runMigrations = (): Promise<readonly string[]> => runner.run();
 export const requestMigration = async (reason: 'lifecycle' | 'hourly'): Promise<void> => {
   await new Queue({ key: migrationQueue }).push({ body: { reason } });
 };
+
+/** The collab store on the app's Forge SQL database. */
+export const createForgeStore = (): SqlCollabStore => new SqlCollabStore(forgeSql);

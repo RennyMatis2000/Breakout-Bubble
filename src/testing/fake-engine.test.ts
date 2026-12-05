@@ -278,7 +278,11 @@ describe('FakeEngine revealed scripts', () => {
         );
       const [a, b] = [cited('A'), cited('B')];
       const jaccard = [...a].filter((id) => b.has(id)).length / new Set([...a, ...b]).size;
-      const echo = view.positions.A.stance === view.positions.B.stance && jaccard >= 0.5;
+      const stanceOf = (seat: SeatId) => {
+        const { stance } = view.positions[seat];
+        return stance.visibility === 'visible' ? stance.text : null;
+      };
+      const echo = stanceOf('A') !== null && stanceOf('A') === stanceOf('B') && jaccard >= 0.5;
       expect(view.echo).toEqual({ detected: echo, mode: echo ? 'devils-advocate' : 'normal' });
       expect(echo).toBe(key === 'replay');
     },

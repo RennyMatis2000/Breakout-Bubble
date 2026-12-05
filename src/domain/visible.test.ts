@@ -1,6 +1,7 @@
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
-import { evidenceLimits } from './budget';
+import { evidenceLimits, promptBudget } from './budget';
+import { budgetPrompt } from './prompt';
 import { crosses, crossing } from './sharing';
 import type {
   Ask,
@@ -16,7 +17,7 @@ import type {
   Position,
   SeatId,
 } from './types';
-import { visibleSet } from './visible';
+import { visibleLimits, visibleSet } from './visible';
 import type { VisibleStep, VisibleView } from './visible';
 
 const collab: Collab = {
@@ -397,12 +398,36 @@ describe('visibleSet', () => {
       'jira-comment:40',
       'confluence:30',
     ]);
-    expect(view.lens[0]?.excerpt).toHaveLength(evidenceLimits.cardChars);
+    expect(view.lens[0]?.excerpt).toHaveLength(
+      promptBudget.card * promptBudget.charsPerToken - 2 * 'confluence:2001'.length,
+    );
     expect(view.brief.map((object) => object.objectId)).toEqual(['confluence:50']);
     expect(view.brief[0]?.excerpt).toHaveLength(evidenceLimits.briefExcerptChars);
     expect(viewOf(state, { kind: 'position', seat: 'B' }).lens.map((o) => o.objectId)).toEqual([
       'confluence:60',
     ]);
+  });
+
+  it('cuts a card stored at its full length so that budgetPrompt counts it within the card cap', () => {
+    for (const title of ['Card', 't'.repeat(visibleLimits.titleChars + 50)]) {
+      const state = stateOf({
+        evidence: [
+          ...workItemRows,
+          row('A', 'confluence:2001', {
+            kind: 'card',
+            title,
+            excerpt: 'c'.repeat(evidenceLimits.cardChars),
+          }),
+        ],
+      });
+      const view = viewOf(state, { kind: 'position', seat: 'A' });
+      const budgeted = budgetPrompt(view, {
+        rules: 'Answer.',
+        tool: { name: 'answer', description: '', parameters: {} },
+      });
+      expect(budgeted.lens.map((object) => object.kind)).toEqual(['card']);
+      expect(budgeted.tokens.card).toBe(promptBudget.card);
+    }
   });
 
   it('drops a removed item from the lens of the seat that did not propose it', () => {

@@ -5,6 +5,8 @@ import type {
   Decision,
   LogEntry,
   NewLogEntry,
+  Position,
+  Route,
   SiteUsage,
   UtcDay,
 } from '../domain';
@@ -16,6 +18,7 @@ import type {
   Patch,
   TableName,
   Tables,
+  TokenCount,
   UpdatableTable,
   Where,
 } from '../engine/ports';
@@ -177,16 +180,34 @@ export class InMemoryStore implements CollabStore {
     return this.insert('decision', rows);
   }
 
+  insertPositionWhileLeased(row: Position, leaseToken: string): Promise<number> {
+    const leased = this.tables.turn.some(
+      (turn) =>
+        turn.id === row.turnId && turn.leaseToken === leaseToken && turn.status === 'running',
+    );
+    return leased ? this.insert('position', [row]) : Promise.resolve(0);
+  }
+
   update<T extends UpdatableTable>(
     table: T,
     guard: GuardFor<T>,
     patch: Patch<Tables[T]>,
   ): Promise<number> {
     const target = asRows(this.tables[table]);
-    const { or, noOpenDecision, ...columns } = asRow(guard) as Row & {
+    const { or, noOpenDecision, noStoredResult, hasStoredResult, ...columns } = asRow(
+      guard,
+    ) as Row & {
       or?: readonly Row[];
       noOpenDecision?: true;
+      noStoredResult?: true;
+      hasStoredResult?: true;
     };
+    if (noStoredResult === true && table !== 'turn') {
+      return Promise.reject(new Error('noStoredResult guards only a turn'));
+    }
+    if (hasStoredResult === true && table !== 'turn') {
+      return Promise.reject(new Error('hasStoredResult guards only a turn'));
+    }
     const after = target.map((row) => {
       if (!matchesWhere(row, columns)) return row;
       if (or !== undefined && !or.some((alternative) => matchesWhere(row, alternative))) return row;
@@ -198,6 +219,8 @@ export class InMemoryStore implements CollabStore {
       ) {
         return row;
       }
+      if (noStoredResult === true && this.resultStored(row)) return row;
+      if (hasStoredResult === true && !this.resultStored(row)) return row;
       const next: Row = { ...row };
       for (const [column, value] of Object.entries(asRow(patch))) {
         const current = next[column];
@@ -222,6 +245,16 @@ export class InMemoryStore implements CollabStore {
     return Promise.resolve(changed);
   }
 
+  private resultStored(turn: Row): boolean {
+    const results: readonly { collabId: string; seat: string }[] =
+      turn['kind'] === 'position'
+        ? this.tables.position
+        : turn['kind'] === 'review'
+          ? this.tables.review
+          : [];
+    return results.some((row) => row.collabId === turn['collabId'] && row.seat === turn['seat']);
+  }
+
   appendLog(entry: NewLogEntry): Promise<boolean> {
     if (
       this.logEntries.some(
@@ -233,6 +266,27 @@ export class InMemoryStore implements CollabStore {
     this.logEntries.push({ ...structuredClone(entry), id: this.nextLogId });
     this.nextLogId += 1;
     return Promise.resolve(true);
+  }
+
+  addUsage(day: UtcDay, route: Route, tokens: TokenCount): Promise<number> {
+    const index = this.tables.site_usage.findIndex((row) => row.day === day);
+    const usage = this.tables.site_usage[index];
+    if (usage === undefined) return Promise.resolve(0);
+    const prior = usage.byRoute[route] ?? { calls: 0, tokensIn: 0, tokensOut: 0 };
+    this.tables.site_usage[index] = {
+      ...usage,
+      tokensIn: usage.tokensIn + tokens.tokensIn,
+      tokensOut: usage.tokensOut + tokens.tokensOut,
+      byRoute: {
+        ...usage.byRoute,
+        [route]: {
+          calls: prior.calls + 1,
+          tokensIn: prior.tokensIn + tokens.tokensIn,
+          tokensOut: prior.tokensOut + tokens.tokensOut,
+        },
+      },
+    };
+    return Promise.resolve(1);
   }
 
   /** Expires every running turn's lease, as if its consumer had stalled past it. */
