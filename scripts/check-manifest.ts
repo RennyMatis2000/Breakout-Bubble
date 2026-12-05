@@ -23,6 +23,18 @@ export const scopesForCalls: readonly {
     anyOf: [['write:jira-work']],
   },
   { call: 'GET /rest/api/3/search/jql and the work item reads', anyOf: [['read:jira-work']] },
+  {
+    call: 'the lens reads: GET /rest/api/3/issue/{key}, its /comment and /remotelink, POST /rest/api/3/issue/bulkfetch and POST /rest/api/3/comment/list',
+    anyOf: [['read:jira-work']],
+  },
+  {
+    call: 'GET /rest/api/3/myself and GET /rest/api/3/user, the present user and the invitee',
+    anyOf: [['read:jira-user']],
+  },
+  {
+    call: 'GET /wiki/rest/api/content/search, the lens CQL searches',
+    anyOf: [['search:confluence']],
+  },
 ];
 
 type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
