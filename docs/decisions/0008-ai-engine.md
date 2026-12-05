@@ -32,3 +32,4 @@ Prototype to settle it: Day 1: from a Forge async consumer, call Cloudflare Work
 - Demo collabs for the video are recorded early; the baseline harness's many runs must not exhaust the shared quota (settled in the architecture).
 - Structured output uses tool calling with a JSON schema, validated by the domain core; output that fails validation is retried once.
 - Refined 4 Dec 2026 after the Claude review: a Retry takes one of the site's daily breakout starts, so the cap of 3 a day also bounds retried turns, and one site takes at most about 228k tokens a day.
+- Refined 5 Dec 2026 when building PR-1: Cloudflare runs alone until a Groq key exists. A route whose key is unset is absent: calls skip it and send it nothing, the setup report lists it as not configured, and Cloudflare's daily quota spent alone moves a turn to waiting_quota. Setting GROQ_API_KEY turns the fallback on with no code change.

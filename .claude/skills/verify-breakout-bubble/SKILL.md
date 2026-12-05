@@ -56,7 +56,11 @@ Not built yet: PR-2 fills this section, and PR-8 adds the live spec.
 
 #### Track A
 
-Not built yet: PR-1 fills this section, and PR-5 and PR-23 extend it.
+PR-1 (PR-5 and PR-23 extend this section):
+
+- Unit: `npx vitest run src/model src/domain/prompt.test.ts src/domain/schemas.test.ts`. It passes when every test passes; `npm run ci` runs the same tests.
+- Live: `npm run test:live` with `BB_ENV_FILE` set to the path of a local env file, outside the repo or git-ignored, holding `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN` and `GROQ_API_KEY`. Without `BB_ENV_FILE` it skips and says why; `npm run ci` never runs it.
+- Live pass: the one test passes, which means both routes answered `ping()`, Cloudflare and Groq each returned a tool call that `parsePosition` accepts, and every request went to `https://api.cloudflare.com/client/v4/accounts/<account>/ai/v1/chat/completions` with `@cf/openai/gpt-oss-120b` or `https://api.groq.com/openai/v1/chat/completions` with `openai/gpt-oss-120b`. Report the per-route latency and token counts it prints; it prints no key, header or prompt.
 
 ### sealed-round
 

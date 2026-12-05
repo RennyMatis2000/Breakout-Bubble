@@ -1,0 +1,29 @@
+{
+  "scenarioId": "settings-sync",
+  "replies": [
+    {
+      "kind": "position",
+      "persona": "alex",
+      "index": 0,
+      "mode": "normal",
+      "output": {
+        "stance": "Ship settings sync behind a flag this release.",
+        "claims": [{ "text": "Customers ask for it in every renewal call.", "citations": [] }]
+      }
+    },
+    {
+      "kind": "position",
+      "persona": "sam",
+      "index": 0,
+      "mode": "normal",
+      "output": {
+        "claims": [
+          {
+            "text": "The sync service has never been load tested.",
+            "citations": ["seed:sync-1"]
+          }
+        ]
+      }
+    }
+  ]
+}
