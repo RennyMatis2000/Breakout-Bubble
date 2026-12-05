@@ -44,6 +44,7 @@ type UpdatePick = (table: UpdatableTable, patch: object) => boolean;
 class InterleavingStore extends FaultyStore {
   private pending: { readonly pick: UpdatePick; readonly run: () => Promise<unknown> } | null =
     null;
+  readonly changed: { readonly table: UpdatableTable; readonly patch: object }[] = [];
 
   beforeUpdate(pick: UpdatePick, run: () => Promise<unknown>): void {
     this.pending = { pick, run };
@@ -59,7 +60,9 @@ class InterleavingStore extends FaultyStore {
       this.pending = null;
       await pending.run();
     }
-    return super.update(table, guard, patch);
+    const count = await super.update(table, guard, patch);
+    if (count > 0) this.changed.push({ table, patch });
+    return count;
   }
 }
 
@@ -82,6 +85,9 @@ class SkewedMemory extends InMemoryStore {
 
 const failsTurn: UpdatePick = (table, patch) =>
   table === 'turn' && 'status' in patch && patch.status === 'failed';
+
+const turnsFailed = (store: InterleavingStore) =>
+  store.changed.filter(({ table, patch }) => failsTurn(table, patch)).length;
 
 class SeatModel implements ModelAdapter {
   readonly calls: { readonly seat: SeatId; readonly call: ModelCall }[] = [];
@@ -476,6 +482,7 @@ describe('the sealed round', () => {
     );
     await h.queue.drain(h.worker);
     const state = await h.stateOf();
+    expect(turnsFailed(h.store)).toBe(0);
     expect(h.model.callsOf('A')).toBe(2);
     expect(h.turn('A')).toMatchObject({
       status: 'done',
@@ -506,6 +513,7 @@ describe('the sealed round', () => {
     await h.work.finish(stale, { outcome: outsideReply, objectIds: [] });
     await h.work.finish(stale, { outcome: replies.B, objectIds: [] });
     const state = await h.stateOf();
+    expect(turnsFailed(h.store)).toBe(0);
     expect(h.model.callsOf('A')).toBe(0);
     expect(h.turn('A')).toMatchObject({
       status: 'done',
@@ -1122,6 +1130,7 @@ describe('the sealed round', () => {
     const claimed = await h.claim('A', 'lease-1');
     await h.memory.insert('position', [positionOf('A', 'Stored elsewhere')]);
     await h.work.abandon(claimed, 'prompt-over-budget');
+    expect(turnsFailed(h.store)).toBe(0);
     expect(h.turn('A')).toMatchObject({ status: 'done', errorCode: null });
   });
 });
