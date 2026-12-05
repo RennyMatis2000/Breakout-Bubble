@@ -285,28 +285,29 @@ const askHeld = (state: CollabState, seat: SeatId, body: ReviewBody, ask: Review
  * index, so every delivery derives the same rows from the one stored reply: at most
  * `replyLimits.asks` per side, each to the other seat, about the gap of the same review its
  * `gapIndex` names, and `withheld` when its question, checked like a claim with no citations, or
- * that gap does not cross, so it gets no answer turn. The rest are `open`.
+ * that gap does not cross, so it gets no answer turn. The rest are `open`. An ask that names no
+ * gap of its review derives no row, since its answer would have no gap to attach to.
  */
 export const reviewAsks = (state: CollabState): readonly Ask[] =>
   state.reviews
     .filter((review) => review.collabId === state.collab.id)
     .flatMap((review) =>
-      review.body.asks.slice(0, replyLimits.asks).map((ask, index): Ask => {
+      review.body.asks.slice(0, replyLimits.asks).flatMap((ask, index): readonly Ask[] => {
+        if (ask.gapIndex === null || ask.gapIndex >= review.body.gaps.length) return [];
         const held = askHeld(state, review.seat, review.body, ask);
-        return {
-          id: askIdOf(state.collab.id, review.seat, index),
-          collabId: state.collab.id,
-          fromSeat: review.seat,
-          toSeat: review.seat === 'A' ? 'B' : 'A',
-          gapId:
-            ask.gapIndex !== null && ask.gapIndex < review.body.gaps.length
-              ? gapIdOf(state.collab.id, review.seat, ask.gapIndex)
-              : null,
-          question: ask.question,
-          status: held ? 'withheld' : 'open',
-          answer: null,
-          citations: [],
-        };
+        return [
+          {
+            id: askIdOf(state.collab.id, review.seat, index),
+            collabId: state.collab.id,
+            fromSeat: review.seat,
+            toSeat: review.seat === 'A' ? 'B' : 'A',
+            gapId: gapIdOf(state.collab.id, review.seat, ask.gapIndex),
+            question: ask.question,
+            status: held ? 'withheld' : 'open',
+            answer: null,
+            citations: [],
+          },
+        ];
       }),
     );
 

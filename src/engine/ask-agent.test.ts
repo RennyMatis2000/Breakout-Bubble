@@ -141,7 +141,7 @@ const reviewA: ReviewBody = {
   ],
   asks: [
     { gapIndex: 0, question: openQuestionA },
-    { gapIndex: null, question: privateQuestionA },
+    { gapIndex: 0, question: privateQuestionA },
   ],
 };
 
@@ -303,7 +303,7 @@ const asksOf = async (h: ReturnType<typeof setup>) =>
 
 const expectedAsks = [
   { id: askId('A', 0), fromSeat: 'A', toSeat: 'B', gapId: gapId('A', 0), status: 'answered' },
-  { id: askId('A', 1), fromSeat: 'A', toSeat: 'B', gapId: null, status: 'withheld' },
+  { id: askId('A', 1), fromSeat: 'A', toSeat: 'B', gapId: gapId('A', 0), status: 'withheld' },
   { id: askId('B', 0), fromSeat: 'B', toSeat: 'A', gapId: gapId('B', 0), status: 'withheld' },
   { id: askId('B', 1), fromSeat: 'B', toSeat: 'A', gapId: gapId('B', 1), status: 'answered' },
 ];
@@ -370,6 +370,37 @@ describe('the asks and answer turns', () => {
     await h.queue.drain(h.worker);
     expect(h.model.callsOf(turnIdOf('review', 'A'))).toBe(2);
     expect(await asksOf(h)).toEqual(expectedAsks);
+  });
+
+  it('derives no ask, no answer turn and no model call from an ask that names no gap, and keeps the index of the next', async () => {
+    const gapless = 'Who signs off the rollout date?';
+    const review: ReviewBody = {
+      ...reviewA,
+      asks: [
+        { gapIndex: null, question: gapless },
+        { gapIndex: 0, question: openQuestionA },
+      ],
+    };
+    const h = setup({
+      ...fullScript(),
+      [turnIdOf('review', 'A')]: [outputOf(review)],
+      [answerTurn('A', 0)]: [outputOf(sharedAnswer)],
+      [answerTurn('A', 1)]: [outputOf(heldAnswer)],
+    });
+    await h.seal();
+    await h.queue.drain(h.worker);
+    const state = await h.stateOf();
+    expect(state.asks.map((ask) => ask.id)).not.toContain(askId('A', 0));
+    expect(state.turns.map((turn) => turn.id)).not.toContain(answerTurn('A', 0));
+    expect(h.model.callsOf(answerTurn('A', 0))).toBe(0);
+    expect(state.log.filter((entry) => entry.refId === askId('A', 0))).toEqual([]);
+    const prompts = h.model.calls.map((call) => `${call.prompt.system}\n${call.prompt.user}`);
+    expect(prompts.filter((prompt) => prompt.includes(gapless))).toEqual([]);
+    expect((await asksOf(h)).filter((ask) => ask.fromSeat === 'A')).toEqual([
+      { id: askId('A', 1), fromSeat: 'A', toSeat: 'B', gapId: gapId('A', 0), status: 'answered' },
+    ]);
+    expect(h.model.callsOf(answerTurn('A', 1))).toBe(1);
+    expect(state.collab.phase).toBe('escalated');
   });
 
   it('never sends a withheld ask to the other agent: one overlapping the asker’s private excerpts, or one about a held gap', async () => {

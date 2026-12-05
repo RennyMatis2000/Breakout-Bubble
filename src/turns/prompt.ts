@@ -20,7 +20,7 @@ const taskRules: Readonly<Record<ModelTurnKind, readonly string[]>> = {
   review: [
     "Review the other side's claims: return each gap you find in them, naming as its target the id of one of the other side's claims exactly as this prompt shows it; any other target is rejected.",
     "Each gap cites the objects that show it, from your evidence or from the brackets after the other side's claims, and says whether it needs a person’s judgement.",
-    'You may ask the other side at most two questions, each naming by its index in your gaps the gap it is about, or none.',
+    'You may ask the other side at most two questions, and each must name by its index in your gaps the gap it is about.',
   ],
   answer: [
     'The other side asked the question at the end of this prompt: answer it from your own evidence and your sealed position, citing every object your answer relies on, or none.',
