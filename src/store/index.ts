@@ -4,6 +4,8 @@ import { forgeSql } from './forge';
 import { createTable, tables } from './schema';
 import { SqlCollabStore } from './sql-store';
 
+export { appendLogStatement, readLogStatement } from './log';
+export type { LogStatement } from './log';
 export { SqlCollabStore } from './sql-store';
 export type { SqlExecutor, SqlRow, SqlValue, Statement } from './sql-store';
 

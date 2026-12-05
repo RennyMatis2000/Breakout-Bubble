@@ -76,7 +76,12 @@ export const createTurnsWorker =
     );
     const { prompt } = budgeted;
     const shown = [turn.view.workItem, ...turn.view.brief, ...budgeted.lens];
-    const objectIds = [...new Set(shown.map((object) => object.objectId))];
+    const objectIds = [
+      ...new Set([
+        ...shown.map((object) => object.objectId),
+        ...turn.view.otherClaims.flatMap((claim) => claim.citations),
+      ]),
+    ];
     const over = [
       ...overCaps(budgeted.tokens),
       ...(budgeted.fits ? [] : ['fit']),

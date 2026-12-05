@@ -12,6 +12,7 @@ import type {
   SiteUsage,
   UtcDay,
 } from '../domain';
+import { appendLogStatement, readLogStatement, refuseLogWrite } from './log';
 import { quote, tables } from './schema';
 import type { ColumnSpec, TableKey, TableSpec } from './schema';
 
@@ -145,9 +146,9 @@ const answerIn = (): string => {
   return `EXISTS (SELECT 1 FROM ${a} WHERE ${t}.${quote('kind')} = 'answer' AND ${a}.${quote('collab_id')} = ${t}.${quote('collab_id')} AND CONCAT(${a}.${quote('id')}, '${answerTurnIdOf('')}') = ${t}.${quote('id')} AND ${a}.${quote('status')} <> 'open')`;
 };
 
-/** The `UPDATE` of one conditional statement: every column condition, one of `or` when given, for a collab `noOpenDecision` and for a turn `noStoredResult` or `hasStoredResult`: a stored position or review of the turn's collab and seat, or for an answer turn its ask no longer `open`. */
+/** The `UPDATE` of one conditional statement: every column condition, one of `or` when given, for a collab `noOpenDecision` and for a turn `noStoredResult` or `hasStoredResult`: a stored position or review of the turn's collab and seat, or for an answer turn its ask no longer `open`. It refuses `log_entry`. */
 export const updateStatement = (table: TableKey, guard: Fields, patch: Fields): Statement => {
-  const spec = tables[table];
+  const spec = tables[refuseLogWrite(table, 'update')];
   const params: SqlValue[] = [];
   const sets = Object.entries(patch).map(([field, value]) => {
     const col = specOf(spec, field);
@@ -199,10 +200,8 @@ export const updateStatement = (table: TableKey, guard: Fields, patch: Fields): 
 const valuesOf = (
   table: TableKey,
   rows: readonly Fields[],
-): { cols: ColumnSpec[]; params: SqlValue[]; tuples: string[] } => {
-  const cols = tables[table].columns.filter(
-    (col) => !(table === 'log_entry' && col.field === 'id'),
-  );
+): { cols: readonly ColumnSpec[]; params: SqlValue[]; tuples: string[] } => {
+  const { columns: cols } = tables[table];
   const params: SqlValue[] = [];
   const tuples = rows.map((row) => {
     const flat = flatten(table, row);
@@ -212,9 +211,9 @@ const valuesOf = (
   return { cols, params, tuples };
 };
 
-/** The `INSERT IGNORE` of rows into one table. */
+/** The `INSERT IGNORE` of rows into one table; a log entry goes through `appendLogStatement` instead. */
 export const insertStatement = (table: TableKey, rows: readonly Fields[]): Statement => {
-  const { cols, params, tuples } = valuesOf(table, rows);
+  const { cols, params, tuples } = valuesOf(refuseLogWrite(table, 'insert'), rows);
   return {
     query: `INSERT IGNORE INTO ${quote(table)} (${cols.map((col) => quote(col.column)).join(', ')}) VALUES ${tuples.join(', ')}`,
     params,
@@ -305,7 +304,18 @@ export class SqlCollabStore {
     this.sql = sql;
   }
 
+  private modify(build: () => Statement): Promise<number> {
+    let statement: Statement;
+    try {
+      statement = build();
+    } catch (error) {
+      return Promise.reject(error instanceof Error ? error : new Error(String(error)));
+    }
+    return this.sql.modify(statement.query, statement.params);
+  }
+
   async load(collabId: CollabId): Promise<CollabState | null> {
+    const log = readLogStatement(collabId);
     const [collabs, ...rest] = await Promise.all([
       this.sql.select(`SELECT * FROM ${quote('collab')} WHERE ${quote('id')} = ?`, [collabId]),
       ...childTables.map((table) =>
@@ -313,10 +323,7 @@ export class SqlCollabStore {
           collabId,
         ]),
       ),
-      this.sql.select(
-        `SELECT * FROM ${quote('log_entry')} WHERE ${quote('collab_id')} = ? ORDER BY ${quote('at')}, ${quote('id')}`,
-        [collabId],
-      ),
+      this.sql.select(log.query, log.params),
     ]);
     const collab = collabs?.[0];
     if (collab === undefined) return null;
@@ -389,8 +396,7 @@ export class SqlCollabStore {
     rows: readonly object[],
   ): Promise<number> {
     if (rows.length === 0) return Promise.resolve(0);
-    const statement = insertStatement(table, rows as readonly Fields[]);
-    return this.sql.modify(statement.query, statement.params);
+    return this.modify(() => insertStatement(table, rows as readonly Fields[]));
   }
 
   insertDecisionsWhileReviewing(collabId: CollabId, rows: readonly Decision[]): Promise<number> {
@@ -416,12 +422,11 @@ export class SqlCollabStore {
   }
 
   update(table: Exclude<TableKey, 'log_entry'>, guard: object, patch: object): Promise<number> {
-    const statement = updateStatement(table, guard as Fields, patch as Fields);
-    return this.sql.modify(statement.query, statement.params);
+    return this.modify(() => updateStatement(table, guard as Fields, patch as Fields));
   }
 
   async appendLog(entry: NewLogEntry): Promise<boolean> {
-    const statement = insertStatement('log_entry', [entry as unknown as Fields]);
+    const statement = appendLogStatement(entry);
     return (await this.sql.modify(statement.query, statement.params)) > 0;
   }
 
