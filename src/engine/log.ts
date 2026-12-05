@@ -2,6 +2,7 @@ import { crosses, otherSeat, revealedClaims, sharedReaders } from '../domain';
 import type {
   AgentView,
   CollabState,
+  DecisionOwner,
   EvidenceKind,
   EvidenceObject,
   LogEntry,
@@ -17,6 +18,7 @@ import type {
 } from '../domain';
 import type { CollabInput } from './api';
 import type { Core } from './core';
+import { accountName } from './decision';
 import { actingSeat, isParticipant } from './seats';
 
 /** The log queries: the audit log and "what this agent could see", each built for one viewer. */
@@ -95,13 +97,58 @@ const crossingCitations = (
       .flatMap((item) => item.claim.citations),
   );
 
-const actorName = (state: CollabState, actor: string): string => {
+const isSeat = (value: string | null): value is SeatId => value === 'A' || value === 'B';
+
+const ownerSeat = (owner: DecisionOwner | null | undefined): SeatId | null =>
+  owner !== null && owner !== undefined && 'seat' in owner ? owner.seat : null;
+
+const seatOfEntry = (state: CollabState, entry: LogEntry): SeatId | null => {
+  const { collab } = state;
+  const invitee = otherSeat(collab.initiatorSeat);
+  const decision = state.decisions.find(
+    (row) => row.collabId === collab.id && row.id === entry.refId,
+  );
+  switch (entry.effect) {
+    case 'invite':
+    case 'withdraw':
+      return collab.initiatorSeat;
+    case 'accept':
+      return invitee;
+    case 'read':
+      return isSeat(entry.refId) ? entry.refId : null;
+    case 'decide':
+      return ownerSeat(decision?.owner);
+    case 'reassign':
+      return ownerSeat(decision?.reassignedFrom);
+    case 'share':
+    case 'decline': {
+      if (entry.effectKey === 'decline') return invitee;
+      const hold = state.holds.find(
+        (row) =>
+          row.collabId === collab.id &&
+          entry.effectKey === `${entry.effect}:${row.itemKind}:${row.itemId}`,
+      );
+      return hold?.seat ?? null;
+    }
+    default:
+      return null;
+  }
+};
+
+const actorName = (state: CollabState, entry: LogEntry): string => {
+  const { actor } = entry;
   if (actor === 'app') return 'Breakout Bubble';
   if (actor.startsWith('agent:')) {
-    const seat = state.seats.find((row) => `agent:${row.seat}` === actor);
+    const seat = state.seats.find(
+      (row) => row.collabId === state.collab.id && `agent:${row.seat}` === actor,
+    );
     return seat === undefined ? 'An agent' : `${seat.displayName}'s agent`;
   }
-  return state.seats.find((row) => row.accountId === actor)?.displayName ?? 'Someone';
+  const seat = seatOfEntry(state, entry);
+  const row = state.seats.find(
+    (candidate) => candidate.collabId === state.collab.id && candidate.seat === seat,
+  );
+  return row?.accountId === actor ? row.displayName : accountName(state, actor);
 };
 
 /** The log's order: by `at`, then by the auto-increment id, whatever order the store returned. */
@@ -173,7 +220,7 @@ export const createLogQueries = (core: Core): LogQueries => {
           .map((entry) => ({
             id: entry.id,
             at: entry.at,
-            actor: actorName(state, entry.actor),
+            actor: actorName(state, entry),
             effect: entry.effect,
             objects: (byPeer(entry.actor)
               ? entry.objectIds.filter((objectId) => peerCitations.has(objectId))

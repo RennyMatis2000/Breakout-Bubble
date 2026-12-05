@@ -558,6 +558,107 @@ describe('the append-only log', () => {
       expect.arrayContaining(['invite', 'read', 'accept']),
     );
   });
+
+  it('names the persona that acted on a demo breakout, as the panel does, though one account holds both seats', async () => {
+    const h = setup();
+    await h.seal();
+    await h.queue.drain(h.worker);
+    const answer = { collabId, itemKind: 'answer', itemId: askId('A', 0) } as const;
+    expect((await h.stateOf()).holds).toContainEqual(
+      expect.objectContaining({ itemKind: 'answer', itemId: askId('A', 0), seat: 'B' }),
+    );
+    expect(await h.engine.share({ ...answer, actor: asB })).toMatchObject({ ok: true });
+    expect(
+      await h.engine.reassign({ collabId, actor: asA, decisionId: stanceDecision }),
+    ).toMatchObject({ ok: true });
+    await h.decideAll();
+    for (const viewer of [asA, asB]) {
+      const actorOf = async (effectKey: string) => (await viewOf(h, viewer, effectKey)).actor;
+      expect(await actorOf('read:A')).toBe('Alex');
+      expect(await actorOf('read:B')).toBe('Sam');
+      expect(await actorOf(`share:answer:${askId('A', 0)}`)).toBe('Sam');
+      expect(await actorOf(`reassign:${stanceDecision}`)).toBe('Alex');
+      const decided = (await h.stateOf()).log.filter((entry) => entry.effect === 'decide');
+      const byDecision = new Map(
+        await Promise.all(
+          decided.map(async (entry) => [entry.refId, await actorOf(entry.effectKey)] as const),
+        ),
+      );
+      expect(byDecision.get(stanceDecision)).toBe('Sam');
+      expect(byDecision.get(`${collabId}:decision:${gapId('A', 0)}`)).toBe('Alex');
+      const panel = await h.engine.panel({ workItemKey: 'KAN-1', collabId, actor: viewer });
+      if (!('decisions' in panel)) throw new Error(`no decisions in ${panel.phase}`);
+      for (const decision of panel.decisions) {
+        expect(byDecision.get(decision.id)).toBe(decision.decidedBy);
+      }
+    }
+  });
+
+  it('names the assignee who decided on a real breakout, as the panel does, and each seat’s person for its own acts', async () => {
+    const h = setup({
+      script: {
+        [turnIdOf('position', 'A')]: [
+          outputOf(position('Ship it behind a flag', 'confluence:100')),
+        ],
+        [turnIdOf('position', 'B')]: [outputOf(position('Wait one sprint', 'confluence:200'))],
+        [turnIdOf('review', 'A')]: [outputOf({ gaps: [], asks: [] })],
+        [turnIdOf('review', 'B')]: [outputOf({ gaps: [], asks: [] })],
+      },
+    });
+    const cara: Actor = { accountId: 'acc-3', actAs: null };
+    expect(
+      await h.engine.openCollab({
+        workItemKey: 'KAN-1',
+        actor: ana,
+        other: { kind: 'account', accountId: 'acc-2' },
+        readLenses: () =>
+          Promise.resolve({
+            kind: 'real',
+            workItem,
+            assignee: { accountId: 'acc-3', displayName: 'Cara' },
+            initiator: {
+              displayName: 'Ana',
+              lens: { objects: lenses.initiator.lens.objects, cardStatus: 'missing' },
+            },
+            other: { accountId: 'acc-2', displayName: 'Ben' },
+          }),
+      }),
+    ).toMatchObject({ ok: true });
+    expect(await h.acceptReal()).toMatchObject({ ok: true });
+    expect(
+      await h.engine.approveBrief({
+        collabId,
+        actor: ana,
+        removedObjectIds: [],
+        readLenses: () => Promise.resolve({ inviteeReadable: ['confluence:200'] }),
+      }),
+    ).toMatchObject({ ok: true });
+    await h.queue.drain(h.worker);
+    const decisions = (await h.stateOf()).decisions;
+    expect(decisions.map((row) => row.owner)).toContainEqual({ accountId: 'acc-3' });
+    for (const decision of decisions) {
+      expect(
+        await h.engine.decide({
+          collabId,
+          actor: cara,
+          decisionId: decision.id,
+          choice: 'A',
+          ownText: null,
+        }),
+      ).toMatchObject({ ok: true });
+    }
+    for (const viewer of [ana, ben]) {
+      const log = await h.logOf(viewer);
+      const actorOf = (effect: LogEffect) =>
+        log.filter((entry) => entry.effect === effect).map((entry) => entry.actor);
+      expect(actorOf('invite')).toEqual(['Ana']);
+      expect(actorOf('accept')).toEqual(['Ben']);
+      expect(actorOf('decide')).toEqual(decisions.map(() => 'Cara'));
+      const panel = await h.engine.panel({ workItemKey: 'KAN-1', collabId, actor: viewer });
+      if (!('decisions' in panel)) throw new Error(`no decisions in ${panel.phase}`);
+      expect(panel.decisions.map((row) => row.decidedBy)).toEqual(decisions.map(() => 'Cara'));
+    }
+  });
 });
 
 describe('what each agent could see', () => {
