@@ -53,8 +53,21 @@ describe('the prompt guard', () => {
     const countPrompt = (items: readonly VisibleObject[]): Prompt =>
       // @ts-expect-error A turn builder cannot write a Prompt from objects it was handed, only take one from budgetPrompt.
       ({ system: 'Count', user: String(items.length) });
-    const countInputs = (state: CollabState): Prompt => countPrompt(state.evidence);
+    const countInputs = (state: CollabState): Prompt =>
+      // @ts-expect-error A stored EvidenceObject is not a VisibleObject: only visibleSet makes one.
+      countPrompt(state.evidence);
     expectTypeOf(countInputs).returns.toEqualTypeOf<Prompt>();
+  });
+
+  it('refuses stored evidence fed to a protocol builder as visible objects', () => {
+    const rulesFor = (items: readonly VisibleObject[]): string =>
+      `Cite only:\n${items.map((item) => `${item.objectId}: ${item.excerpt}`).join('\n')}`;
+    const protocolOf = (state: CollabState): PromptProtocol => ({
+      // @ts-expect-error A stored EvidenceObject is not a VisibleObject, so whatever a builder returns, it cannot take state.evidence.
+      rules: rulesFor(state.evidence),
+      tool: domain.modelTools.position,
+    });
+    expectTypeOf(protocolOf).returns.toEqualTypeOf<PromptProtocol>();
   });
 
   it('refuses a model call whose prompt is a plain system and user pair', () => {
