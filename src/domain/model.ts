@@ -1,19 +1,9 @@
+import type { ModelTool, Prompt } from './prompt';
 import type { SeedObjects } from './replay';
 import type { LiveRoute, ModelTurnKind, PersonaId, Route, ScenarioId, TurnId } from './types';
 import type { ReviewMode } from './visible';
 
-/** A prompt built from a `VisibleView` by the domain's prompt budget. */
-export interface Prompt {
-  readonly system: string;
-  readonly user: string;
-}
-
-/** The tool the model must answer through, with the JSON schema of its arguments. */
-export interface ModelTool {
-  readonly name: string;
-  readonly description: string;
-  readonly parameters: Readonly<Record<string, unknown>>;
-}
+export type { ModelTool } from './prompt';
 
 /** Which recorded reply the replay route returns. */
 export interface ReplayKey {
@@ -40,6 +30,7 @@ export interface ModelCall {
   readonly turnId: TurnId;
   /** Set for every call of a demo collab; null for a real collab, which has no recorded replies. */
   readonly replay: ReplayRequest | null;
+  /** `budgetPrompt(view, protocol).prompt`, built from the turn's seat's `VisibleView`. */
   readonly prompt: Prompt;
   readonly tool: ModelTool;
   readonly maxCompletionTokens: number;

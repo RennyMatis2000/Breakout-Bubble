@@ -1,7 +1,14 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import type { ModelCall } from '../domain';
-import { modelTools, promptBudget } from '../domain';
+import type {
+  CollabState,
+  EvidenceKind,
+  EvidenceObject,
+  ModelCall,
+  ObjectId,
+  SeatId,
+} from '../domain';
+import { budgetPrompt, modelTools, promptBudget, visibleSet } from '../domain';
 import { createLogger } from '../log';
 import type { LiveAttempt } from './live-check';
 import { liveAttemptLimit, positionAttempts } from './live-check';
@@ -30,18 +37,99 @@ const freeEndpoint = (env: ModelEnv): ReadonlySet<string> =>
     'https://api.groq.com/openai/v1/chat/completions openai/gpt-oss-120b',
   ]);
 
+const sampleRow = (
+  seat: SeatId,
+  objectId: ObjectId,
+  kind: EvidenceKind,
+  title: string,
+  excerpt: string,
+): EvidenceObject => ({
+  collabId: 'live',
+  seat,
+  objectId,
+  seedKey: null,
+  kind,
+  title,
+  excerpt,
+  sourceUrl: '',
+  linkedToWorkItem: kind === 'comment',
+  restricted: false,
+  parentWorkItemKey: kind === 'comment' ? 'DEMO-1' : null,
+  readers: { A: true, B: true },
+  fetchedAt: '2026-12-05T09:00:00.000Z',
+});
+
+const sampleState: CollabState = {
+  collab: {
+    id: 'live',
+    workItemKey: 'DEMO-1',
+    activeKey: 'DEMO-1:A:B',
+    kind: 'demo',
+    replayed: false,
+    scenarioId: null,
+    assignee: null,
+    initiatorSeat: 'A',
+    phase: 'sealing',
+    version: 1,
+    echo: false,
+    revealedAt: null,
+    closedAt: null,
+    pageId: null,
+    pageVersion: null,
+    reopenDecisionId: null,
+    reopenReason: null,
+    createdAt: '2026-12-05T09:00:00.000Z',
+  },
+  seats: (['A', 'B'] as const).map((seat) => ({
+    collabId: 'live',
+    seat,
+    kind: 'persona',
+    persona: null,
+    accountId: null,
+    displayName: seat,
+    domain: null,
+    cardStatus: 'missing',
+  })),
+  evidence: [
+    ...(['A', 'B'] as const).map((seat) =>
+      sampleRow(
+        seat,
+        'jira:DEMO-1',
+        'work_item',
+        'Sync settings across devices',
+        'customers want their settings on every device.',
+      ),
+    ),
+    sampleRow(
+      'A',
+      'jira-comment:10001',
+      'comment',
+      'Load test',
+      'the sync service has not been load tested yet.',
+    ),
+  ],
+  briefItems: [],
+  turns: [],
+  positions: [],
+  reviews: [],
+  gaps: [],
+  asks: [],
+  holds: [],
+  decisions: [],
+  log: [],
+};
+
+const sampleView = visibleSet(sampleState, { kind: 'position', seat: 'A' });
+if (!sampleView.ok) throw new Error(`the live sample builds no view: ${sampleView.reason}`);
+
 const sample: ModelCall = {
   turnId: 'live:position:A',
   replay: null,
-  prompt: {
-    system:
-      'You are one agent in a two-agent review. Answer only by calling submit_position. Cite only the object ids given, each written exactly as it appears before its title, such as jira-comment:10001, never a bare number.',
-    user: [
-      'Question: should settings sync ship this release?',
-      'jira:DEMO-1 (work_item) Sync settings across devices: customers want their settings on every device.',
-      'jira-comment:10001 (comment) Load test: the sync service has not been load tested yet.',
-    ].join('\n'),
-  },
+  prompt: budgetPrompt(sampleView.view, {
+    rules:
+      'You are one agent in a two-agent review. Question: should settings sync ship this release? Answer only by calling submit_position. Cite only the object ids given, each written exactly as it appears before its title, such as jira-comment:10001, never a bare number.',
+    tool: modelTools.position,
+  }).prompt,
   tool: modelTools.position,
   maxCompletionTokens: promptBudget.output,
 };
