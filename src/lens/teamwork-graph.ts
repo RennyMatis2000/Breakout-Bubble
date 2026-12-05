@@ -14,16 +14,34 @@ export const teamworkGraphQueryKeyVariable = 'TWG_LENS_QUERY_KEY';
 /** The bounds of the Teamwork Graph source: one query of at most `first` rows, `timeoutMs` for the query and its REST reads together, and at most `objects` objects added to a lens. */
 export const teamworkGraphLimits = { first: 25, timeoutMs: 3_000, objects: 10 } as const;
 
+const workItemRelationships = [
+  'jira_work_item_links_jira_work_item',
+  'jira_work_item_blocks_jira_work_item',
+  'jira_work_item_has_child_jira_work_item',
+  'content_entity_links_entity',
+].join('|');
+
+const neighbours = (pattern: string): string =>
+  [
+    `MATCH (item:JiraWorkItem {ari: $workItemAri})${pattern}`,
+    'RETURN target',
+    `LIMIT ${teamworkGraphLimits.first}`,
+  ].join('\n');
+
 /**
  * The persisted Cypher query the owner registers for the app, with `workItemAri` as a required
  * `ARI` parameter: the Jira work items and Confluence pages one hop from the collab's work item
- * through a link, a block, a parent or child, or a content link, in either direction.
+ * through a link, a block, a parent or child, or a content link, in either direction. Teamwork
+ * Graph's Cypher rejects an undirected relationship, a label alternative on a node
+ * (`JiraWorkItem|ConfluencePage`) and a label test in `WHERE`, so each direction and target type
+ * is its own branch, and `UNION` keeps a target that two branches find once.
  */
 export const teamworkGraphLensCypher = [
-  'MATCH (item:JiraWorkItem {ari: $workItemAri})-[:jira_work_item_links_jira_work_item|jira_work_item_blocks_jira_work_item|jira_work_item_has_child_jira_work_item|content_entity_links_entity]-(target:JiraWorkItem|ConfluencePage)',
-  'RETURN DISTINCT target',
-  `LIMIT ${teamworkGraphLimits.first}`,
-].join('\n');
+  neighbours(`-[:${workItemRelationships}]->(target:JiraWorkItem)`),
+  neighbours(`<-[:${workItemRelationships}]-(target:JiraWorkItem)`),
+  neighbours('-[:content_entity_links_entity]->(target:ConfluencePage)'),
+  neighbours('<-[:content_entity_links_entity]-(target:ConfluencePage)'),
+].join('\nUNION\n');
 
 /** The GraphQL request that runs the registered query by its key. */
 export const teamworkGraphLensQuery = `query breakoutBubble_lensNeighbours($queryKey: String!, $queryParams: CypherRequestParams) {

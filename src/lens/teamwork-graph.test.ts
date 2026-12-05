@@ -5,7 +5,11 @@ import type { LensDeps } from './reads';
 import { createLensReads } from './reads';
 import type { LensCall, LensRequest, LensResponse } from './rest';
 import type { TeamworkGraphDeps, TeamworkGraphRequest } from './teamwork-graph';
-import { teamworkGraphLensQuery, teamworkGraphLimits } from './teamwork-graph';
+import {
+  teamworkGraphLensCypher,
+  teamworkGraphLensQuery,
+  teamworkGraphLimits,
+} from './teamwork-graph';
 
 type Recorded = Readonly<Record<string, LensResponse>>;
 
@@ -425,5 +429,29 @@ describe('the REST fallback when Teamwork Graph does not answer', () => {
     vi.useFakeTimers();
     await openAsAna(restSite, { request: graphSite(answer()).request });
     expect(vi.getTimerCount()).toBe(0);
+  });
+});
+
+describe('the persisted query the owner registers', () => {
+  const branches = teamworkGraphLensCypher.split('\nUNION\n');
+
+  it('uses only the Cypher Teamwork Graph accepts: directed relationships, one label a node, no label test in WHERE', () => {
+    expect(teamworkGraphLensCypher).not.toMatch(/(?<!<)-\[[^\]]*\]-(?!>)/);
+    expect(teamworkGraphLensCypher).not.toMatch(/\(\w*:\w+\|/);
+    expect(teamworkGraphLensCypher).not.toMatch(/\bWHERE\b/);
+  });
+
+  it('reads work items and pages one hop from the work item ARI both ways, each branch capped', () => {
+    expect(branches.map((branch) => branch.split('\n')[0]?.replace(/\[:[^\]]*\]/, '[…]'))).toEqual([
+      'MATCH (item:JiraWorkItem {ari: $workItemAri})-[…]->(target:JiraWorkItem)',
+      'MATCH (item:JiraWorkItem {ari: $workItemAri})<-[…]-(target:JiraWorkItem)',
+      'MATCH (item:JiraWorkItem {ari: $workItemAri})-[…]->(target:ConfluencePage)',
+      'MATCH (item:JiraWorkItem {ari: $workItemAri})<-[…]-(target:ConfluencePage)',
+    ]);
+    for (const branch of branches)
+      expect(branch.split('\n').slice(1)).toEqual([
+        'RETURN target',
+        `LIMIT ${teamworkGraphLimits.first}`,
+      ]);
   });
 });
