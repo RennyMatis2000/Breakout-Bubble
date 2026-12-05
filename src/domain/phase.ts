@@ -102,6 +102,20 @@ export const addSeconds = (time: IsoTime, seconds: number): IsoTime =>
 export const publishTurnIdOf = (collabId: CollabId, version: number): TurnId =>
   `${collabId}:publish:${String(version)}`;
 
+/** The deterministic id of a demo collab's replay, as in `c42:replay`, so a second press, a retried call or two presses at once open the same replay. */
+export const replayIdOf = (collabId: CollabId): CollabId => `${collabId}:replay`;
+
+/**
+ * Whether a breakout offers **Watch a recorded run**: a demo collab with a scenario, not itself a
+ * replay and not ended, with a turn waiting for the free quota.
+ */
+export const offersReplay = (state: CollabState): boolean =>
+  state.collab.kind === 'demo' &&
+  !state.collab.replayed &&
+  state.collab.scenarioId !== null &&
+  !phaseTable[state.collab.phase].terminal &&
+  state.turns.some((turn) => turn.collabId === state.collab.id && turn.status === 'waiting_quota');
+
 /** The subject of the decision between the two stances. */
 export const stanceSubject = 'stance';
 

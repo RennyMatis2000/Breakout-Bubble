@@ -3,6 +3,7 @@ import {
   askCrosses,
   crosses,
   isShareable,
+  offersReplay,
   otherSeat,
   phaseTable,
   plan,
@@ -369,7 +370,7 @@ export const createQueries = (core: Core): Queries => {
       turns: turnViewOf(state, acting, budget),
       canWithdraw:
         collab.kind === 'real' && collab.phase === 'invited' && acting === collab.initiatorSeat,
-      canWatchReplay: false,
+      canWatchReplay: acting !== null && offersReplay(state),
       canSeeLog: acting !== null,
     };
     if (collab.phase === 'invited') {
