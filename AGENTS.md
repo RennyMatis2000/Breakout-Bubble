@@ -100,7 +100,7 @@ Code carries no comments except these, which `scripts/check-comments.ts` recogni
 
 ## Docs
 
-Markdown lives only in `docs/decisions/`, `docs/feature-map.md`, `README.md`, `AGENTS.md`, `CLAUDE.md`, `.claude/skills/*/SKILL.md`, `skills/*/SKILL.md` and `skills/*/references/*.md`. `scripts/check-docs.ts` fails on any other tracked or untracked `*.md`. `docs/feature-map.md` is fixed by PR-0; each PR edits only its own section of `.claude/skills/verify-breakout-bubble/SKILL.md`.
+Markdown lives only in `docs/decisions/`, `docs/feature-map.md`, `docs/solution-design.md`, `README.md`, `AGENTS.md`, `CLAUDE.md`, `.claude/skills/*/SKILL.md`, `skills/*/SKILL.md` and `skills/*/references/*.md`. `scripts/check-docs.ts` fails on any other tracked or untracked `*.md`. `docs/feature-map.md` is fixed by PR-0; each PR edits only its own section of `.claude/skills/verify-breakout-bubble/SKILL.md`.
 
 ## Verification
 

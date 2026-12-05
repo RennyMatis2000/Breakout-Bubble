@@ -4,9 +4,11 @@
 
 # Breakout Bubble
 
-**Shared memory, separate minds.** Breakout Bubble is an Atlassian Forge app for Jira, with Confluence optional. It helps the AI agents of two people find the answer to a cross-team question on a Jira work item. Each agent works for one person and sees only what that person can see. The agents make their views separately and then check each other. Each judgement call goes to the person who owns it.
+Breakout Bubble is an Atlassian Forge app for Jira, with Confluence optional. It helps the AI agents of two people answer a cross-team question on a Jira work item. Each agent works for one person and sees only what that person can see. The agents make their views separately and then check each other. Each judgement call goes to the person who owns it.
 
 Breakout Bubble is a Codegeist 2026 entry in the Apps for Software Teams category.
+
+The first sections explain the problem, the use case and the value for business readers. The Architecture section explains the design for technical readers.
 
 ## The business problem
 
@@ -20,9 +22,9 @@ Software teams have this problem when work crosses from one owner to another. So
 
 ### What goes wrong
 
-- **Work stops at the handover.** One person needs knowledge that another person has. The usual fix is a meeting. People book it, wait, brief each other and then do it again.
-- **Shared AI context makes the same mistakes faster.** Many companies connect all their AI agents to one shared company brain. Agents with the same context follow the same patterns and miss the same risks. We call this groupthink at machine speed.
-- **Decisions have no clear owner and no record.** A group discussion often ends without one person who decides. Later, a different team asks the same question again.
+- Work stops at the handover. One person needs knowledge that another person has. The usual fix is a meeting. People book it, wait, brief each other and then do it again.
+- Shared AI context makes the same mistakes faster. Many companies connect all their AI agents to one shared company brain. Agents with the same context follow the same patterns and miss the same risks. We call this groupthink at machine speed.
+- Decisions have no clear owner and no record. A group discussion often ends without one person who decides. Later, a different team asks the same question again.
 
 ### What it costs
 
@@ -33,13 +35,13 @@ Software teams have this problem when work crosses from one owner to another. So
 
 ## How Breakout Bubble solves it
 
-Breakout Bubble keeps the shared company knowledge in Jira and Confluence. It adds the part that a shared brain does not have: a separate point of view for each person.
+Breakout Bubble keeps the shared company knowledge in Jira and Confluence. It adds a separate point of view for each person, which a shared brain does not have.
 
-A **breakout** is a sealed discussion between two agents about one Jira work item. Each agent works for one person. Each agent starts from the context of its person:
+A breakout is a sealed discussion between two agents about one Jira work item. Each agent works for one person and starts from the context of that person:
 
-- the Jira work items, Confluence pages and comments that its person can read;
-- an **agent card**, a Confluence page where the person writes their role, priorities and constraints;
-- the **decisions** that the person owned in earlier breakouts.
+- the Jira work items, Confluence pages and comments that the person can read;
+- an agent card, a Confluence page where the person writes their role, priorities and constraints;
+- the decisions that the person owned in earlier breakouts.
 
 The protocol has these safeguards:
 
@@ -67,19 +69,53 @@ This example is the main demo scenario: settings sync for a sidebar. Alex is the
 7. The app records the gaps that need no judgement as agreed. Each judgement call becomes a decision that holds both positions.
 8. The app sends each decision to its owner. Product decisions go to Alex, and back-end decisions go to Sam.
 9. The owner selects position A or position B, or writes a new answer. The app writes a Confluence decision page and links it to the work item.
-10. Later, the other person can select **I disagree** and give a reason. The decision then goes back to its owner.
+10. Later, the other person can select "I disagree" and give a reason. The decision then goes back to its owner.
+
+This diagram shows the same breakout as messages between the people, the app and the two agents.
+
+```mermaid
+sequenceDiagram
+  actor Alex as Alex, product manager
+  participant App as Breakout Bubble
+  participant AgentA as Alex's agent
+  participant AgentS as Sam's agent
+  actor Sam as Sam, back-end lead
+  Alex->>App: Opens a breakout with Sam on the work item
+  App->>Sam: Sends the invitation
+  Sam->>App: Accepts
+  App->>Alex: Proposes the brief
+  Alex->>App: Removes items and approves the brief
+  par Sealed round
+    App->>AgentA: Brief and Alex's context
+    AgentA-->>App: Sealed position
+  and
+    App->>AgentS: Brief and Sam's context
+    AgentS-->>App: Sealed position
+  end
+  Note over App: Shows both positions at the same time and runs the echo check
+  App->>AgentA: Sam's position
+  AgentA-->>App: Gaps, with evidence
+  App->>AgentS: Alex's position
+  AgentS-->>App: Gaps, with evidence
+  Note over AgentA,AgentS: Each agent can ask up to two questions
+  App->>Alex: Product decisions
+  App->>Sam: Back-end decisions
+  Alex->>App: Selects position A or B, or writes a new answer
+  Sam->>App: Decides the back-end calls
+  Note over Alex,Sam: The app writes the Confluence decision page and links it to the work item
+```
 
 The [architecture document](docs/decisions/architecture.md#system-overview) shows how the system does each step.
 
 ## The value
 
-- **Fewer meetings.** The agents brief, ask and check. People get decisions, not chores.
-- **Better decisions.** Two independent views meet only when both are complete. The agent that did not write a position finds its gaps.
-- **Earlier risk detection.** Cross-review and the echo check find gaps before the work continues.
-- **Clear ownership.** Each decision has one owner and a Confluence record that links to the work item.
-- **Trust and privacy.** No private item crosses without the consent of its owner. The log shows what each agent could see.
-- **No AI bill.** The agents use free open-weight models. The app is designed to stay inside the free Forge allowances.
-- **Measured results.** A test harness compares Breakout Bubble with one agent that has the context of both people. It counts the planted gaps that each finds. The write-up gives the results as measured, also the runs where the single agent does as well.
+- The agents brief, ask and check. People go to fewer meetings and spend their time on the decisions.
+- Two independent views meet only when both are complete. The agent that did not write a position finds its gaps.
+- Cross-review and the echo check find gaps before the work continues.
+- Each decision has one owner and a Confluence record that links to the work item.
+- No private item crosses without the consent of its owner. The log shows what each agent could see.
+- The agents use free open-weight models, so there is no AI bill. The app is designed to stay inside the free Forge allowances.
+- A test harness compares Breakout Bubble with one agent that has the context of both people. It counts the planted gaps that each finds. The write-up gives all results as measured, including the runs where the single agent does as well.
 
 ## What the app is
 
@@ -100,16 +136,166 @@ The demo has three scenarios with the same two personas:
 
 In the demo, one account can act as Alex and as Sam.
 
+This diagram shows who uses the app and which systems it connects to.
+
+```mermaid
+flowchart LR
+  person([Person on a Jira work item])
+  admin([Jira site admin])
+  rovo[Rovo<br/>Atlassian's agent platform]
+  bb[Breakout Bubble<br/>Forge app on the Jira site]
+  jira[Jira<br/>work items, comments, links]
+  conf[Confluence<br/>pages and decision pages]
+  models[Free AI models<br/>Cloudflare Workers AI, Groq]
+  person -->|opens breakouts, approves briefs, decides| bb
+  person -->|asks in chat| rovo
+  rovo -->|calls the app's actions| bb
+  admin -->|sets up the demo| bb
+  bb -->|reads as the person| jira
+  bb -->|reads pages, writes the decision page| conf
+  bb -->|sends prompts| models
+```
+
 ## Architecture
 
-The full design is in [docs/decisions/architecture.md](docs/decisions/architecture.md). It has the diagrams, the modules, the data model, the flows and the terms. In summary:
+Breakout Bubble runs on the Atlassian Forge platform, in the `nodejs24.x` runtime. The [architecture document](docs/decisions/architecture.md) gives the decisions, the data model, the breakout lifecycle and each flow. The [solution design](docs/solution-design.md) gives the full C4 model, with each version.
 
-- **One Forge app in module folders.** A CI check controls which folder can import which folder.
-- **The engine is the only writer of breakout state.** It keeps the state in Forge SQL. A pure domain core holds the rules.
-- **Each model call is one queue event.** An async worker runs it, so the resolvers and Rovo actions stay fast.
-- **Free models.** The model adapter calls `gpt-oss-120b` on Cloudflare Workers AI first and on Groq second. A replay route runs recorded replies.
-- **Content-free notices.** Forge Realtime tells the panel that something changed. The panel then reads again through a resolver, which shows each viewer only what the sharing rules allow.
-- **Prompts from a `VisibleView` only.** Only `visibleSet()` can make a `VisibleView`, so a prompt cannot hold an item that its agent must not see.
+### Application architecture
+
+```mermaid
+flowchart LR
+  subgraph site[Atlassian site]
+    person[Person on a<br/>Jira work item]
+    rovo[Rovo chat<br/>agent and skill]
+    admin[Admin page<br/>set up the demo]
+    jc[(Jira and Confluence<br/>work items, pages, agent cards)]
+  end
+  subgraph app[Breakout Bubble on Forge]
+    doors[Resolvers and<br/>Rovo actions]
+    engine[Engine<br/>domain rules, sharing checks]
+    sql[(Forge SQL<br/>breakouts, turns, log)]
+    queue[[Queue<br/>one event per turn]]
+    worker[Turns worker<br/>hands results to the engine]
+  end
+  subgraph ai[Free models]
+    cf[Cloudflare Workers AI<br/>gpt-oss-120b]
+    groq[Groq<br/>fallback]
+  end
+  page[Confluence<br/>decision page]
+
+  person --> doors
+  rovo --> doors
+  admin --> doors
+  jc -->|lens, read as<br/>each person| doors
+  doors --> engine --> sql -->|push| queue --> worker
+  worker -->|positions, reviews,<br/>answers| cf
+  cf -.->|quota or error| groq
+  worker -->|publish turn| page
+```
+
+- The issue panel and the admin page call resolvers. Rovo chat calls Rovo actions. Each one takes the account from Forge's context and reads the context of that person as that person.
+- All changes to a breakout go through the engine. The engine applies the pure rules of the domain core and writes to Forge SQL. Nothing else writes breakout state.
+- Each model call and the Confluence page run as turns, with one queue event for each turn. An async consumer runs them, with retries and a 900 s limit. Each result goes back to an engine command.
+- A prompt holds only a `VisibleView`. Only `visibleSet()` can make one, so a prompt cannot hold an item that its agent must not see.
+- The engine will send a Realtime notice with no content (planned, PR-6). The panel then reads again through a resolver, which shows each viewer only what the sharing rules allow.
+
+### Physical design
+
+```mermaid
+flowchart LR
+  subgraph browser[Browser]
+    panel[Jira issue panel<br/>UI Kit]
+    adminpage[Jira admin page<br/>UI Kit]
+    chat[Rovo chat]
+  end
+  subgraph forge[Forge platform, nodejs24.x]
+    fns[Functions<br/>2 resolvers, 3 Rovo actions]
+    triggers[Triggers<br/>install, upgrade, hourly]
+    queues[[Async events<br/>turns and migrations queues]]
+    consumers[Queue consumers<br/>900 s timeout]
+    sql[(Forge SQL<br/>MySQL engine, 13 tables)]
+  end
+  subgraph products[Atlassian products]
+    rest[Jira and Confluence<br/>REST APIs]
+  end
+  subgraph providers[Model providers, egress]
+    cf[Cloudflare Workers AI<br/>api.cloudflare.com]
+    groq[Groq<br/>api.groq.com]
+  end
+  panel -->|invoke| fns
+  adminpage -->|invoke| fns
+  chat -->|action call| fns
+  fns -->|push| queues
+  triggers -->|push| queues
+  queues --> consumers
+  fns --> sql
+  consumers --> sql
+  fns -->|asUser or asApp| rest
+  consumers -->|fetch| cf
+  consumers -.->|fallback| groq
+```
+
+| Tier                | What runs there                                                       | Technology                                                  |
+| ------------------- | --------------------------------------------------------------------- | ----------------------------------------------------------- |
+| Browser             | The Jira issue panel, the admin page and Rovo chat                    | UI Kit, with `@forge/react` 12 and React 18                 |
+| Forge functions     | 2 resolvers, 3 Rovo actions, 2 queue consumers and 2 trigger handlers | Node 24, `@forge/resolver`, `@forge/events`                 |
+| Forge SQL           | All breakout state, in 13 tables                                      | MySQL engine, through `@forge/sql`                          |
+| Jira and Confluence | The reads for each agent, as the person or as the app                 | REST APIs, through `@forge/api`                             |
+| Model providers     | Positions, reviews and answers                                        | `gpt-oss-120b` on Cloudflare Workers AI first, then on Groq |
+| GitHub              | `npm run ci` and the TLC model check on each pull request             | GitHub Actions and Dependabot                               |
+
+The app keeps its state only in Forge SQL. It sends prompts only to the two addresses that `manifest.yml` allows.
+
+### Code structure
+
+Each module is a folder under `src/` with one `index.ts`. A module imports another module only through that file. dependency-cruiser checks these rules in `npm run ci`. `src/index.ts` connects the modules and exports the Forge handlers.
+
+In this diagram, a solid arrow is an allowed import. A dotted arrow is a call at run time through a port. All modules can import `src/domain` and `src/log`.
+
+```mermaid
+flowchart TB
+  frontend[src/frontend<br/>UI Kit screens, in the browser]
+  resolvers[src/resolvers<br/>panel and admin resolvers]
+  rovo[src/rovo<br/>Rovo actions]
+  testing[src/testing<br/>fakes, tests only]
+  lens[src/lens<br/>Jira and Confluence reads]
+  seed[src/seed<br/>scenarios, stub]
+  engine[src/engine<br/>commands, queries, turn work]
+  turns[src/turns<br/>turns worker, queue adapter]
+  store[src/store<br/>Forge SQL]
+  notify[src/notify<br/>Realtime, stub]
+  model[src/model<br/>model routes]
+  confluence[src/confluence<br/>decision page, stub]
+  subgraph shared[Imported by every module]
+    domain[src/domain<br/>types and pure rules]
+    log[src/log<br/>logger]
+  end
+  frontend -.->|invoke| resolvers
+  resolvers --> lens
+  resolvers --> seed
+  resolvers --> engine
+  resolvers --> model
+  resolvers --> notify
+  rovo --> lens
+  rovo --> engine
+  testing --> engine
+  turns --> engine
+  engine -.->|store port| store
+  engine -.->|notifier port| notify
+  engine -.->|queue port| turns
+  turns -.->|model port| model
+  turns -.->|publisher port| confluence
+```
+
+This is how one request moves through the code:
+
+1. The panel calls a resolver in `src/resolvers`. The Rovo actions in `src/rovo` use the same engine.
+2. The resolver reads the context of the person from Jira and Confluence, through `src/lens`.
+3. The engine in `src/engine` runs the command. `src/store` writes the result to Forge SQL.
+4. The engine pushes one queue event for each model turn.
+5. The turns worker in `src/turns` makes the prompt and calls the model through `src/model`.
+6. The worker gives the reply to the engine. The engine stores it and plans the next step.
+7. Each hour, a sweep sends again any turn whose queue event was lost.
 
 ### What is built on main
 
@@ -126,10 +312,10 @@ This table shows the status on `main` on 5 December 2026. The [plan](docs/decisi
 | `owner-decision`                                      | Routing, resolution, the publish turn and the real engine wiring            | Engine built (PR-8). The decision page and screens are planned (PR-9). |
 | `site-setup`                                          | Demo seeder and admin page                                                  | Planned (PR-4)                                                         |
 | `collab-panel`                                        | Live issue panel                                                            | Planned (PR-6)                                                         |
-| `ask-agent`                                           | Questions, answers and held answers                                         | Planned (PR-10, PR-15)                                                 |
-| `echo-check`                                          | Echo flag and the devil's-advocate round                                    | Planned (PR-11)                                                        |
+| `ask-agent`                                           | Questions, answers and held answers                                         | Engine built (PR-10). The screens are planned (PR-15).                 |
+| `echo-check`                                          | Echo flag and the devil's-advocate round                                    | Built (PR-11)                                                          |
 | `collab-log`                                          | Audit log and the view of what each agent could see                         | Planned (PR-12, PR-16)                                                 |
-| `review-reopen`                                       | **I disagree** and reopen                                                   | Planned (PR-13, PR-17)                                                 |
+| `review-reopen`                                       | "I disagree" and reopen                                                     | Planned (PR-13, PR-17)                                                 |
 | `rovo-front-door`                                     | Rovo agent, actions and skill                                               | Planned (PR-14)                                                        |
 | `baseline`                                            | The measured comparison                                                     | Planned (PR-18)                                                        |
 | `teamwork-graph-lens`, `mcp-seat`, `assignable-agent` | Teamwork Graph context, an outside agent in a seat, a Jira assignable agent | Stretch (PR-19 to PR-22)                                               |
@@ -193,7 +379,7 @@ This table shows the status on `main` on 5 December 2026. The [plan](docs/decisi
 
    If the scopes or the egress change, run `forge install --upgrade`.
 
-4. Open a Jira work item and find the **Breakout Bubble** panel.
+4. Open a Jira work item and find the Breakout Bubble panel.
 
 Do not set `REPLAY_SET` on a site that judges use. It is only for live checks on the development site.
 
@@ -210,7 +396,8 @@ Do not set `REPLAY_SET` on a site that judges use. It is only for live checks on
 ## Documents
 
 - [Decision summary](docs/decisions/README.md): the goal, the features and the decision records.
-- [Architecture](docs/decisions/architecture.md): the diagrams, modules, data model, flows and terms.
+- [Architecture](docs/decisions/architecture.md): the decisions, modules, data model, flows and terms.
+- [Solution design](docs/solution-design.md): the C4 model, with the tech stack and versions of each part, the modules and the files.
 - [Breakout flow](docs/decisions/flows/collab.md): the state chart of a breakout and the rules that TLC checks.
 - [Plan](docs/decisions/plan.md): the pull requests in landing order.
 - [Guardrails](docs/decisions/guardrails.md): each rule and the check that enforces it.

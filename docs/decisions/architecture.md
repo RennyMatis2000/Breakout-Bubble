@@ -4,7 +4,7 @@ Breakout Bubble is one Forge app for Jira, with Confluence optional. Inside it, 
 
 ## Overview
 
-### In plain English
+### What the app does
 
 A team's shared knowledge in Jira and Confluence is valuable. But when every AI agent reads the same shared knowledge, the agents tend to agree for the wrong reason: the same context gives them the same blind spots. Breakout Bubble keeps the shared knowledge and gives each person's agent its own view first. Two agents, one for each person, work through a question on one Jira work item the way two colleagues would in a breakout room, without needing a meeting.
 
@@ -57,7 +57,7 @@ flowchart LR
 
 Throughout, anything that would cross to the other side citing something that person cannot read is held until its owner shares it, and every read, share, ask and decision goes into an append-only log.
 
-### At a glance
+### Main technical choices
 
 | Topic | Choice |
 |---|---|
@@ -84,7 +84,7 @@ Each safeguard is enforced in code, not left to the model.
 | **Owner routing, dissent kept.** Each judgement call goes to the owner of its domain, and the decision carries both positions. | The wrong person, or nobody, deciding; false consensus | Flows 6, 7 |
 | **Append-only log and "what this agent could see".** Every effect is logged once and never edited; each turn records the evidence that went into its prompt. | Agent behaviour nobody can check | Data model (`log_entry`, `turn`), Flow 9 |
 
-## How the parts work together
+## Request path and runtime split
 
 How one request moves: a person presses **Start a breakout** on a work item. The resolver takes the acting account from Forge's context ([0003](0003-seats-identity.md)), reads that person's lens as them, led by their agent card, and calls `engine.openCollab`, which adds the decisions that person owned in earlier breakouts ([0013](0013-personal-context.md)). The engine checks the rules in the domain core, writes the collab and the lens to Forge SQL ([0002](0002-data-model-storage.md)), appends to the log and publishes a notice. From the brief approval on, the work that needs a model or Confluence is written as turns and pushed as one queue event per turn. Each turn runs in the turns worker, an async consumer ([0006](0006-collab-runtime.md)): it calls a free model ([0008](0008-ai-engine.md)) or writes the Confluence page, and hands the result back to an engine command. The panel never receives content in a notice. It re-reads through a resolver, which shows each viewer only what the sharing rules allow ([0004](0004-sharing-rules.md)).
 
@@ -254,7 +254,7 @@ A queue event carries only the collab id and the turn id. The consumer:
 3. Before calling the model it checks whether the turn's result is already stored, since an attempt whose lease expired may have saved it; if so it skips the call. Then it calls the engine command, which inserts the result idempotently, appends its log entry, and only then marks the turn done and runs `ensureFollowUps`.
 4. `ensureFollowUps` asks the domain's `plan(state)` what should exist next: it appends any log entry the stored state implies but the log lacks (each has a deterministic `effect_key`, so a crash between a write and its log append is repaired on the next delivery), inserts the missing turns with `INSERT IGNORE`, applies the conditional phase change and pushes an event for every turn still queued. A crash anywhere leaves the event unacknowledged, Forge redelivers it, and the steps converge on the same end state. Pushing a turn twice is harmless, since step 2 lets only one delivery work.
 5. An invalid model answer gets one retry. A rate-limit or provider error carries no output, so it does not use up an attempt: one fenced update puts the turn back to `queued` and gives the attempt back (`attempts = attempts - 1`), and the consumer retries after the provider's reset time. When both routes report their daily quota spent, the turn goes to `waiting_quota` with `waiting_since`. After two attempts with invalid output the turn is marked failed, and the panel offers **Retry**. `retryTurn` resets the attempts with a conditional update from `failed`, and a Retry takes one of the site's daily breakout starts, so Retry stays inside the per-site bound (Flow 10); when the day's starts are spent, the panel says Retry is available after 00:00 UTC.
-6. A resolver command has no queue behind it. Every command, repeated after its phase has already moved, runs `ensureFollowUps` instead of failing, so the person's retry repairs a crash. The panel's re-read also runs it when a turn has sat queued for over a minute, so a lost push is re-sent, and when a turn has waited for quota since a UTC day that has ended: `ensureFollowUps` sets it back to `queued` and pushes it, so a breakout paused by the quota resumes the next time someone opens it after 00:00 UTC. No scheduled trigger is needed for this.
+6. A resolver command has no queue behind it. Every command, repeated after its phase has already moved, runs `ensureFollowUps` instead of failing, so the person's retry repairs a crash. The panel's re-read also runs it when a turn has sat queued for over a minute, so a lost push is re-sent, and when a turn has waited for quota since a UTC day that has ended: `ensureFollowUps` sets it back to `queued` and pushes it, so a breakout paused by the quota resumes the next time someone opens it after 00:00 UTC. Because a lost push or an ended quota wait must not depend on someone opening the panel, an hourly scheduled trigger (`turns-sweep-hourly`, handler `sweepTurns`) also runs the sweep: it finds every breakout in `sealing`, `reviewing`, `escalated` or `recording` and runs `ensureFollowUps` on each one whose stored state plans a step. A lost push is then re-sent within the hour, and a breakout paused by the quota resumes at the first sweep after 00:00 UTC, even when nobody reads its panel. A breakout with nothing planned is skipped, so a sweep with nothing to repair changes nothing.
 
 ### 10. Model calls, the prompt budget and the free quota (`model-adapter`)
 
