@@ -2,7 +2,7 @@ import { budgetPrompt, modelTools, promptBudget } from '../domain';
 import type { ModelTool, Prompt, PromptTokens } from '../domain';
 import type { DeliveryOutcome, ModelAdapter, TurnEvent, TurnWork } from '../engine';
 import type { Logger } from '../log';
-import { buildPrompt, protocolRules } from './prompt';
+import { turnProtocol } from './prompt';
 
 /** What the turns worker drives: the engine's turn steps and the model adapter. */
 export interface TurnsWorkerPorts {
@@ -54,14 +54,19 @@ export const createTurnsWorker =
     if (start.kind === 'busy') return { status: 'retry', afterSeconds: start.retryAfterSeconds };
     const { turn } = start;
     const tool = modelTools[turn.kind];
-    const rules = protocolRules(turn.kind, turn.view.seat, turn.view.mode, tool);
-    const budgeted = budgetPrompt(turn.view, { rules, tool });
-    const { prompt, objectIds } = buildPrompt({
-      view: turn.view,
-      lens: budgeted.lens,
-      rules,
-      previousError: turn.previousError,
-    });
+    const budgeted = budgetPrompt(
+      turn.view,
+      turnProtocol({
+        kind: turn.kind,
+        seat: turn.view.seat,
+        mode: turn.view.mode,
+        tool,
+        previousError: turn.previousError,
+      }),
+    );
+    const { prompt } = budgeted;
+    const shown = [turn.view.workItem, ...turn.view.brief, ...budgeted.lens];
+    const objectIds = [...new Set(shown.map((object) => object.objectId))];
     const over = [
       ...overCaps(budgeted.tokens),
       ...(budgeted.fits ? [] : ['fit']),

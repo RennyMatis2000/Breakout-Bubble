@@ -12,8 +12,8 @@ export {
   turnsQueue,
 } from './forge';
 export type { QueuePusher } from './forge';
-export { buildPrompt, protocolRules } from './prompt';
-export type { BuiltPrompt, PromptInput } from './prompt';
+export { previousErrorChars, turnProtocol } from './prompt';
+export type { ProtocolInput } from './prompt';
 export { callTokens, createTurnsWorker, overCaps } from './worker';
 export type { TurnsWorker, TurnsWorkerPorts } from './worker';
 
