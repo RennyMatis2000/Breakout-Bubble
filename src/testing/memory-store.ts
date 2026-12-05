@@ -5,6 +5,7 @@ import type {
   Decision,
   LogEntry,
   NewLogEntry,
+  Route,
   SiteUsage,
   UtcDay,
 } from '../domain';
@@ -16,6 +17,7 @@ import type {
   Patch,
   TableName,
   Tables,
+  TokenCount,
   UpdatableTable,
   Where,
 } from '../engine/ports';
@@ -233,6 +235,27 @@ export class InMemoryStore implements CollabStore {
     this.logEntries.push({ ...structuredClone(entry), id: this.nextLogId });
     this.nextLogId += 1;
     return Promise.resolve(true);
+  }
+
+  addUsage(day: UtcDay, route: Route, tokens: TokenCount): Promise<number> {
+    const index = this.tables.site_usage.findIndex((row) => row.day === day);
+    const usage = this.tables.site_usage[index];
+    if (usage === undefined) return Promise.resolve(0);
+    const prior = usage.byRoute[route] ?? { calls: 0, tokensIn: 0, tokensOut: 0 };
+    this.tables.site_usage[index] = {
+      ...usage,
+      tokensIn: usage.tokensIn + tokens.tokensIn,
+      tokensOut: usage.tokensOut + tokens.tokensOut,
+      byRoute: {
+        ...usage.byRoute,
+        [route]: {
+          calls: prior.calls + 1,
+          tokensIn: prior.tokensIn + tokens.tokensIn,
+          tokensOut: prior.tokensOut + tokens.tokensOut,
+        },
+      },
+    };
+    return Promise.resolve(1);
   }
 
   /** Expires every running turn's lease, as if its consumer had stalled past it. */

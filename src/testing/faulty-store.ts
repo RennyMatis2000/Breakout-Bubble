@@ -4,6 +4,7 @@ import type {
   CollabState,
   Decision,
   NewLogEntry,
+  Route,
   SiteUsage,
   UtcDay,
 } from '../domain';
@@ -14,6 +15,7 @@ import type {
   Patch,
   TableName,
   Tables,
+  TokenCount,
   UpdatableTable,
 } from '../engine/ports';
 import type { InMemoryStore } from './memory-store';
@@ -29,16 +31,23 @@ export class InjectedCrash extends Error {
   }
 }
 
-/** Crash at one statement: before it runs, or after it has run. */
-export interface CrashPlan {
-  readonly statement: number;
-  readonly when: 'before' | 'after';
+/** One statement as a crash plan sees it: the store method, its table when it has one, and its arguments. */
+export interface StatementInfo {
+  readonly method: keyof CollabStore;
+  readonly table: TableName | null;
+  readonly args: readonly unknown[];
 }
+
+/** Crash at one statement, by its number or by the first statement a test picks: before it runs, or after it has run. */
+export type CrashPlan =
+  | { readonly statement: number; readonly when: 'before' | 'after' }
+  | { readonly match: (statement: StatementInfo) => boolean; readonly when: 'before' | 'after' };
 
 /**
  * Wraps the in-memory store and numbers every statement as it starts, reads included, so a test can
  * crash between any two statements and check that a redelivery converges. A crash fires once, at
- * the statement with its number, even when statements overlap.
+ * the statement with its number or the first statement its `match` picks, even when statements
+ * overlap.
  */
 export class FaultyStore implements CollabStore {
   readonly inner: InMemoryStore;
@@ -67,39 +76,57 @@ export class FaultyStore implements CollabStore {
     return this.inner.expireLeases();
   }
 
-  private async run<R>(statement: () => Promise<R>): Promise<R> {
+  private async run<R>(info: StatementInfo, statement: () => Promise<R>): Promise<R> {
     this.count += 1;
     const number = this.count;
-    if (this.takeCrash(number, 'before')) throw new InjectedCrash(number);
+    const picked = this.picks(number, info);
+    if (picked && this.takeCrash('before')) throw new InjectedCrash(number);
     const result = await statement();
-    if (this.takeCrash(number, 'after')) throw new InjectedCrash(number);
+    if (picked && this.takeCrash('after')) throw new InjectedCrash(number);
     return result;
   }
 
-  private takeCrash(statement: number, when: CrashPlan['when']): boolean {
-    if (this.plan?.statement !== statement || this.plan.when !== when) return false;
+  private picks(statement: number, info: StatementInfo): boolean {
+    const { plan } = this;
+    if (plan === null) return false;
+    return 'statement' in plan ? plan.statement === statement : plan.match(info);
+  }
+
+  private takeCrash(when: CrashPlan['when']): boolean {
+    if (this.plan?.when !== when) return false;
     this.plan = null;
     return true;
   }
 
   load(collabId: CollabId): Promise<CollabState | null> {
-    return this.run(() => this.inner.load(collabId));
+    return this.run({ method: 'load', table: null, args: [collabId] }, () =>
+      this.inner.load(collabId),
+    );
   }
 
   findCollabs(filter: CollabFilter): Promise<readonly Collab[]> {
-    return this.run(() => this.inner.findCollabs(filter));
+    return this.run({ method: 'findCollabs', table: 'collab', args: [filter] }, () =>
+      this.inner.findCollabs(filter),
+    );
   }
 
   readUsage(day: UtcDay): Promise<SiteUsage | null> {
-    return this.run(() => this.inner.readUsage(day));
+    return this.run({ method: 'readUsage', table: 'site_usage', args: [day] }, () =>
+      this.inner.readUsage(day),
+    );
   }
 
   insert<T extends TableName>(table: T, rows: readonly Tables[T][]): Promise<number> {
-    return this.run(() => this.inner.insert(table, rows));
+    return this.run({ method: 'insert', table, args: [rows] }, () =>
+      this.inner.insert(table, rows),
+    );
   }
 
   insertDecisionsWhileReviewing(collabId: CollabId, rows: readonly Decision[]): Promise<number> {
-    return this.run(() => this.inner.insertDecisionsWhileReviewing(collabId, rows));
+    return this.run(
+      { method: 'insertDecisionsWhileReviewing', table: 'decision', args: [collabId, rows] },
+      () => this.inner.insertDecisionsWhileReviewing(collabId, rows),
+    );
   }
 
   update<T extends UpdatableTable>(
@@ -107,10 +134,20 @@ export class FaultyStore implements CollabStore {
     guard: GuardFor<T>,
     patch: Patch<Tables[T]>,
   ): Promise<number> {
-    return this.run(() => this.inner.update(table, guard, patch));
+    return this.run({ method: 'update', table, args: [guard, patch] }, () =>
+      this.inner.update(table, guard, patch),
+    );
   }
 
   appendLog(entry: NewLogEntry): Promise<boolean> {
-    return this.run(() => this.inner.appendLog(entry));
+    return this.run({ method: 'appendLog', table: null, args: [entry] }, () =>
+      this.inner.appendLog(entry),
+    );
+  }
+
+  addUsage(day: UtcDay, route: Route, tokens: TokenCount): Promise<number> {
+    return this.run({ method: 'addUsage', table: 'site_usage', args: [day, route, tokens] }, () =>
+      this.inner.addUsage(day, route, tokens),
+    );
   }
 }

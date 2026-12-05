@@ -14,12 +14,15 @@ import type {
   ModelCall,
   ModelOutcome,
   ModelPing,
+  ModelTurnKind,
   NewLogEntry,
   ObjectId,
   Position,
   PublishOutcome,
   ReaderCheck,
+  ReplayRequest,
   Review,
+  Route,
   Seat,
   SeatLens,
   SeededHistory,
@@ -27,7 +30,9 @@ import type {
   Turn,
   TurnId,
   UtcDay,
+  VisibleView,
 } from '../domain';
+import type { Logger } from '../log';
 import type { EngineApi } from './api';
 
 /** The rows of each collab table, by table name. */
@@ -124,6 +129,14 @@ export interface CollabStore {
   ): Promise<number>;
   /** Appends once per `(collabId, effectKey)`; returns whether a row was added. There is no update or delete. */
   appendLog(entry: NewLogEntry): Promise<boolean>;
+  /** Adds one model call's tokens to the day's totals and to its route's `byRoute` entry in one statement; returns the rows changed, 0 when the day has no row. */
+  addUsage(day: UtcDay, route: Route, tokens: TokenCount): Promise<number>;
+}
+
+/** The tokens one model call spent. */
+export interface TokenCount {
+  readonly tokensIn: number;
+  readonly tokensOut: number;
 }
 
 /** One queue event: the collab and the turn, nothing else. */
@@ -185,4 +198,60 @@ export interface Ports {
  * it hands the recorded replies to the replay route; `openCollab` and `acceptInvite` merge a persona
  * seat's history into its memory. There is no seeding command.
  */
-export type CreateEngine = (ports: Ports, seededHistory: SeededHistory) => EngineApi;
+export type CreateEngine = (
+  ports: Ports,
+  seededHistory: SeededHistory,
+  options?: EngineOptions,
+) => EngineApi;
+
+/** Builds the turn steps the turns worker drives; they share the engine's store, rules and follow-ups. */
+export type CreateTurnWork = (ports: Ports, options?: EngineOptions) => TurnWork;
+
+/** What the composition root may set; each has a default. */
+export interface EngineOptions {
+  /** Breakouts the site may start per UTC day; a Retry takes one too. The composition root reads it from an environment variable; 3 by default. */
+  readonly startsPerDay?: number;
+  /** A new collab id; `crypto.randomUUID` by default. */
+  readonly newId?: () => string;
+  readonly logger?: Logger;
+}
+
+/** A turn the worker claimed: what its prompt may hold, and the lease token every later write carries. */
+export interface ClaimedTurn {
+  readonly event: TurnEvent;
+  readonly leaseToken: string;
+  readonly kind: ModelTurnKind;
+  /** The attempt this claim spends, 1 or 2. */
+  readonly attempt: number;
+  readonly view: VisibleView;
+  /** Set for every call of a demo collab. */
+  readonly replay: ReplayRequest | null;
+  /** Why the first attempt's reply was rejected, carried back to the model on the second; null on a first attempt. */
+  readonly previousError: string | null;
+}
+
+/** What `TurnWork.begin` found: nothing to do, another delivery holding the lease, or a claimed turn. */
+export type TurnStart =
+  | { readonly kind: 'settled' }
+  | { readonly kind: 'busy'; readonly retryAfterSeconds: number }
+  | { readonly kind: 'claimed'; readonly turn: ClaimedTurn };
+
+/** What one model call of a claimed turn returned, and the evidence that went into its prompt. */
+export interface TurnCall {
+  readonly outcome: ModelOutcome;
+  readonly objectIds: readonly ObjectId[];
+}
+
+/**
+ * The turn steps of Flow 9, each a short series of fenced statements: only the engine writes the
+ * turn table, and every write after a claim carries the claim's lease token.
+ */
+export interface TurnWork {
+  /** Loads the turn; a settled turn only runs `ensureFollowUps`. Otherwise claims it, takes over a stored result without an attempt, or marks it failed after its second attempt's lease expired. */
+  begin(event: TurnEvent, leaseToken: string): Promise<TurnStart>;
+  /** Hands a model call's outcome to the engine: a reply is parsed, checked and stored or fails the attempt; a rate limit or provider error gives the attempt back; a spent quota waits for 00:00 UTC. */
+  finish(turn: ClaimedTurn, call: TurnCall): Promise<DeliveryOutcome>;
+  /** Fails the turn without a model call, as when its prompt cannot fit the budget. */
+  abandon(turn: ClaimedTurn, code: string): Promise<void>;
+  ensureFollowUps(collabId: CollabId): Promise<void>;
+}

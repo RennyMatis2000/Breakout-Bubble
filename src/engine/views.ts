@@ -1,0 +1,506 @@
+import {
+  crosses,
+  phaseTable,
+  plan,
+  planIsEmpty,
+  rankObjects,
+  revealedClaims,
+  sharedReaders,
+} from '../domain';
+import type {
+  AccountId,
+  AgentView,
+  BreakoutSummary,
+  BriefItemView,
+  ClaimView,
+  CollabBase,
+  CollabId,
+  CollabState,
+  DecisionView,
+  EvidenceObject,
+  HoldView,
+  LogView,
+  NoBreakoutView,
+  ObjectId,
+  ObjectRefView,
+  PanelBase,
+  PanelView,
+  PersonaId,
+  PhaseSummary,
+  PositionView,
+  QueryResult,
+  Readers,
+  RevealedBase,
+  SeatId,
+  SeatView,
+  TurnId,
+  TurnView,
+  WaitingDecisionSummary,
+} from '../domain';
+import type { Actor, CollabInput } from './api';
+import type { Core, DayBudget } from './core';
+import { actingSeat, inviteeOf, isParticipant, lensesComplete } from './seats';
+
+const personas: readonly { readonly persona: PersonaId; readonly displayName: string }[] = [
+  { persona: 'alex', displayName: 'Alex' },
+  { persona: 'sam', displayName: 'Sam' },
+];
+
+/** The read queries over stored state, each built for one viewer. */
+export interface Queries {
+  panel(input: {
+    readonly workItemKey: string;
+    readonly collabId: CollabId | null;
+    readonly actor: Actor;
+  }): Promise<PanelView>;
+  agentView(input: CollabInput & { readonly turnId: TurnId }): Promise<QueryResult<AgentView>>;
+  log(input: CollabInput): Promise<QueryResult<LogView>>;
+  phase(input: {
+    readonly workItemKey: string;
+    readonly accountId: AccountId;
+  }): Promise<readonly PhaseSummary[]>;
+  waitingDecisions(input: {
+    readonly accountId: AccountId;
+  }): Promise<readonly WaitingDecisionSummary[]>;
+}
+
+const notAllowed = <T>(message: string): QueryResult<T> => ({
+  ok: false,
+  error: { code: 'not-allowed', message, retryAt: null },
+});
+
+const notFound = <T>(): QueryResult<T> => ({
+  ok: false,
+  error: { code: 'not-found', message: 'No such breakout.', retryAt: null },
+});
+
+const objectsFor = (state: CollabState, viewer: SeatId | null) => {
+  const readers = new Map<ObjectId, Readers>();
+  const readersOf = (objectId: ObjectId): Readers => {
+    const known = readers.get(objectId);
+    if (known !== undefined) return known;
+    const found = sharedReaders(state, objectId);
+    readers.set(objectId, found);
+    return found;
+  };
+  const rowOf = (objectId: ObjectId): EvidenceObject | undefined => {
+    const rows = state.evidence.filter(
+      (row) => row.collabId === state.collab.id && row.objectId === objectId,
+    );
+    return rows.find((row) => row.seat === viewer) ?? rows[0];
+  };
+  const ref = (objectId: ObjectId): ObjectRefView => {
+    const row = rowOf(objectId);
+    if (viewer === null || row === undefined || !readersOf(objectId)[viewer]) {
+      return { kind: 'private' };
+    }
+    return {
+      kind: 'object',
+      objectId,
+      objectKind: row.kind,
+      title: row.title,
+      url: row.sourceUrl,
+    };
+  };
+  return { ref, rowOf };
+};
+
+const seatNamesOf = (state: CollabState): Readonly<Record<SeatId, string>> => ({
+  A: state.seats.find((row) => row.seat === 'A')?.displayName ?? '',
+  B: state.seats.find((row) => row.seat === 'B')?.displayName ?? '',
+});
+
+const summaryOf = (state: CollabState): BreakoutSummary => ({
+  collabId: state.collab.id,
+  phase: state.collab.phase,
+  version: state.collab.version,
+  kind: state.collab.kind,
+  replayed: state.collab.replayed,
+  seatNames: seatNamesOf(state),
+  createdAt: state.collab.createdAt,
+});
+
+const actorName = (state: CollabState, actor: string): string => {
+  if (actor === 'app') return 'Breakout Bubble';
+  if (actor.startsWith('agent:')) {
+    const seat = state.seats.find((row) => `agent:${row.seat}` === actor);
+    return seat === undefined ? 'An agent' : `${seat.displayName}'s agent`;
+  }
+  return state.seats.find((row) => row.accountId === actor)?.displayName ?? 'Someone';
+};
+
+const turnViewOf = (
+  state: CollabState,
+  acting: SeatId | null,
+  budget: DayBudget,
+): readonly TurnView[] =>
+  state.turns
+    .filter((turn) => turn.collabId === state.collab.id)
+    .map((turn) => ({
+      turnId: turn.id,
+      seat: turn.seat,
+      kind: turn.kind,
+      status: turn.status,
+      attempts: turn.attempts,
+      route: turn.route,
+      errorCode: turn.errorCode,
+      retry:
+        turn.status === 'failed'
+          ? {
+              allowed: acting !== null && budget.startsLeft > 0,
+              availableAt: budget.startsLeft > 0 ? null : budget.resetsAt,
+            }
+          : null,
+      quota:
+        turn.status === 'waiting_quota' && turn.waitingSince !== null
+          ? { waitingSince: turn.waitingSince, resumesAt: budget.resetsAt }
+          : null,
+      canSeeInputs: turn.status === 'done' && acting !== null,
+    }));
+
+const holdViewOf = (state: CollabState, itemId: string): HoldView | null => {
+  const row = state.holds.find(
+    (hold) =>
+      hold.collabId === state.collab.id && hold.itemKind === 'claim' && hold.itemId === itemId,
+  );
+  return row === undefined ? null : { status: row.status, canShare: false, canDecline: false };
+};
+
+const positionsOf = (
+  state: CollabState,
+  acting: SeatId | null,
+  ref: (objectId: ObjectId) => ObjectRefView,
+): Readonly<Record<SeatId, PositionView>> => {
+  const claims = revealedClaims(state);
+  const positionOf = (seat: SeatId): PositionView => {
+    const position = state.positions.find(
+      (row) => row.collabId === state.collab.id && row.seat === seat,
+    );
+    return {
+      seat,
+      stance: position?.stance ?? '',
+      sealedAt: position?.sealedAt ?? state.collab.revealedAt ?? state.collab.createdAt,
+      claims: claims
+        .filter((item) => item.seat === seat)
+        .map(({ claim, decision }): ClaimView => {
+          const hold = holdViewOf(state, claim.id);
+          const key = {
+            collabId: state.collab.id,
+            itemKind: 'claim',
+            itemId: claim.id,
+            owner: seat,
+          } as const;
+          const visible =
+            acting === seat || (acting !== null && crosses(decision, state.holds, key));
+          return visible
+            ? {
+                id: claim.id,
+                hold,
+                visibility: 'visible',
+                text: claim.text,
+                citations: claim.citations.map(ref),
+              }
+            : { id: claim.id, hold, visibility: 'withheld' };
+        }),
+    };
+  };
+  return { A: positionOf('A'), B: positionOf('B') };
+};
+
+const decisionsOf = (state: CollabState, actor: Actor): readonly DecisionView[] =>
+  state.decisions
+    .filter((row) => row.collabId === state.collab.id)
+    .map((row) => {
+      const seat = 'seat' in row.owner ? row.owner.seat : null;
+      const ownerSeat = state.seats.find((candidate) => candidate.seat === seat);
+      const ownerAccount = 'accountId' in row.owner ? row.owner.accountId : ownerSeat?.accountId;
+      return {
+        id: row.id,
+        title: row.title,
+        owner: {
+          seat,
+          displayName: ownerSeat?.displayName ?? '',
+          isViewer: ownerAccount === actor.accountId,
+        },
+        positions: row.positions,
+        gapIds: row.gapIds,
+        status: row.status,
+        choice: row.choice,
+        ownText: row.ownText,
+        decidedBy: row.decidedBy,
+        decidedAt: row.decidedAt,
+        reassignedFrom: row.reassignedFrom === null ? null : JSON.stringify(row.reassignedFrom),
+        reopenReason: row.reopenReason,
+        canDecide: false,
+        canReassign: false,
+        canReopen: false,
+      };
+    });
+
+/** Builds the read queries over the shared core. */
+export const createQueries = (core: Core): Queries => {
+  const { store } = core;
+
+  const participantStates = async (accountId: AccountId): Promise<readonly CollabState[]> => {
+    const collabs = await store.findCollabs({ participant: accountId });
+    const states = await Promise.all(collabs.map((collab) => store.load(collab.id)));
+    return states.filter((state): state is CollabState => state !== null);
+  };
+
+  const collabView = (
+    state: CollabState,
+    actor: Actor,
+    base: PanelBase,
+    budget: DayBudget,
+  ): PanelView => {
+    const { collab } = state;
+    const acting = actingSeat(state, actor);
+    const { ref, rowOf } = objectsFor(state, acting);
+    const seatView = (seat: SeatId): SeatView => {
+      const row = state.seats.find((candidate) => candidate.seat === seat);
+      return {
+        seat,
+        kind: row?.kind ?? 'account',
+        displayName: row?.displayName ?? '',
+        persona: row?.persona ?? null,
+        domain: row?.domain ?? null,
+        actable: row !== undefined && row.accountId === actor.accountId,
+        cardStatus: row?.cardStatus ?? null,
+      };
+    };
+    const common: CollabBase = {
+      ...base,
+      viewer: { accountId: actor.accountId, actingAs: acting },
+      collabId: collab.id,
+      version: collab.version,
+      kind: collab.kind,
+      replayed: collab.replayed,
+      scenarioId: collab.scenarioId,
+      initiatorSeat: collab.initiatorSeat,
+      seats: { A: seatView('A'), B: seatView('B') },
+      createdAt: collab.createdAt,
+      turns: turnViewOf(state, acting, budget),
+      canWithdraw:
+        collab.kind === 'real' && collab.phase === 'invited' && acting === collab.initiatorSeat,
+      canWatchReplay: false,
+      canSeeLog: acting !== null,
+    };
+    if (collab.phase === 'invited') {
+      const canAnswer = collab.kind === 'real' && acting === inviteeOf(state);
+      return { ...common, phase: 'invited', canAccept: canAnswer, canDecline: canAnswer };
+    }
+    if (collab.phase === 'declined' || collab.phase === 'withdrawn') {
+      return { ...common, phase: collab.phase };
+    }
+    const workItemId: ObjectId = `jira:${collab.workItemKey}`;
+    const workItemRow = rowOf(workItemId);
+    const items = state.briefItems.filter((item) => item.collabId === collab.id);
+    const statusOf = new Map(items.map((item) => [item.objectId, item.status]));
+    const ranked = rankObjects(
+      {
+        workItemKey: collab.workItemKey,
+        title: workItemRow?.title ?? '',
+        excerpt: workItemRow?.excerpt ?? '',
+      },
+      state.evidence.filter(
+        (row) =>
+          row.collabId === collab.id &&
+          row.seat === collab.initiatorSeat &&
+          statusOf.has(row.objectId),
+      ),
+    );
+    const brief: readonly BriefItemView[] = ranked.map((row) => ({
+      object: ref(row.objectId),
+      status: statusOf.get(row.objectId) ?? 'withheld',
+      linkedToWorkItem: row.linkedToWorkItem,
+    }));
+    const briefed = { ...common, workItem: ref(workItemId), brief };
+    if (collab.phase === 'briefing') {
+      const canEdit = acting === collab.initiatorSeat && lensesComplete(state);
+      return { ...briefed, phase: 'briefing', canEditBrief: canEdit, canApprove: canEdit };
+    }
+    if (collab.phase === 'sealing') {
+      const sealed = (seat: SeatId): boolean =>
+        state.positions.some((row) => row.collabId === collab.id && row.seat === seat);
+      return { ...briefed, phase: 'sealing', sealed: { A: sealed('A'), B: sealed('B') } };
+    }
+    const revealed: RevealedBase = {
+      ...briefed,
+      revealedAt: collab.revealedAt ?? collab.createdAt,
+      echo: { detected: collab.echo, mode: collab.echo ? 'devils-advocate' : 'normal' },
+      positions: positionsOf(state, acting, ref),
+      gaps: [],
+      asks: [],
+    };
+    if (collab.phase === 'reviewing') return { ...revealed, phase: 'reviewing' };
+    const decisions = decisionsOf(state, actor);
+    if (collab.phase === 'escalated') return { ...revealed, phase: 'escalated', decisions };
+    const page =
+      collab.pageId === null
+        ? collab.phase === 'closed'
+          ? ({ status: 'skipped' } as const)
+          : ({ status: 'pending' } as const)
+        : ({
+            status: 'published',
+            url: `/wiki/pages/viewpage.action?pageId=${collab.pageId}`,
+            version: collab.pageVersion ?? 1,
+          } as const);
+    if (collab.phase === 'recording') return { ...revealed, phase: 'recording', decisions, page };
+    return {
+      ...revealed,
+      phase: 'closed',
+      decisions,
+      page,
+      closedAt: collab.closedAt ?? collab.createdAt,
+    };
+  };
+
+  const panel: Queries['panel'] = async ({ workItemKey, collabId, actor }) => {
+    const budget = await core.budget();
+    const states = (await participantStates(actor.accountId)).filter(
+      (state) => state.collab.workItemKey === workItemKey,
+    );
+    const base: PanelBase = {
+      workItemKey,
+      viewer: { accountId: actor.accountId, actingAs: null },
+      breakouts: states.map(summaryOf),
+      budget: {
+        startsPerDay: budget.startsPerDay,
+        startsLeft: budget.startsLeft,
+        resetsAt: budget.resetsAt,
+      },
+    };
+    const none: NoBreakoutView = {
+      ...base,
+      phase: 'none',
+      start: {
+        allowed: budget.startsLeft > 0,
+        blockedBy: budget.startsLeft > 0 ? null : 'budget-spent',
+        personas,
+      },
+    };
+    if (collabId === null) return none;
+    let state = await store.load(collabId);
+    if (
+      state === null ||
+      state.collab.workItemKey !== workItemKey ||
+      !isParticipant(state, actor)
+    ) {
+      return none;
+    }
+    if (!planIsEmpty(plan(state, core.now()))) {
+      state = (await core.ensureFollowUps(collabId)) ?? state;
+    }
+    return collabView(state, actor, base, budget);
+  };
+
+  const agentView: Queries['agentView'] = async (input) => {
+    const state = await store.load(input.collabId);
+    if (state === null || !isParticipant(state, input.actor)) return notFound();
+    const turn = state.turns.find((row) => row.id === input.turnId);
+    if (turn === undefined) return notFound();
+    const acting = actingSeat(state, input.actor);
+    if (turn.status !== 'done' || acting === null) {
+      return notAllowed('This turn has no inputs to show you.');
+    }
+    const { ref } = objectsFor(state, acting);
+    const kindOf = (objectId: ObjectId) =>
+      state.evidence.find(
+        (row) =>
+          row.collabId === state.collab.id && row.objectId === objectId && row.seat === turn.seat,
+      )?.kind ??
+      state.evidence.find((row) => row.collabId === state.collab.id && row.objectId === objectId)
+        ?.kind ??
+      'page';
+    const seen = turn.objectIds.map((objectId) => ({
+      kind: kindOf(objectId),
+      object: ref(objectId),
+    }));
+    const order = (kind: string): number => (kind === 'card' ? 0 : kind === 'memory' ? 1 : 2);
+    return {
+      ok: true,
+      value: {
+        collabId: state.collab.id,
+        turnId: turn.id,
+        seat: turn.seat,
+        kind: turn.kind,
+        route: turn.route,
+        tokensIn: turn.tokensIn,
+        tokensOut: turn.tokensOut,
+        objects: seen.toSorted((left, right) => order(left.kind) - order(right.kind)),
+      },
+    };
+  };
+
+  const log: Queries['log'] = async (input) => {
+    const state = await store.load(input.collabId);
+    if (state === null || !isParticipant(state, input.actor)) return notFound();
+    const acting = actingSeat(state, input.actor);
+    if (acting === null) return notAllowed('Act as a seat of this breakout to read its log.');
+    const { ref } = objectsFor(state, acting);
+    return {
+      ok: true,
+      value: {
+        collabId: state.collab.id,
+        entries: state.log.map((entry) => ({
+          id: entry.id,
+          at: entry.at,
+          actor: actorName(state, entry.actor),
+          effect: entry.effect,
+          objects: entry.objectIds.map(ref),
+          refId: entry.refId,
+        })),
+      },
+    };
+  };
+
+  const phase: Queries['phase'] = async ({ workItemKey, accountId }) =>
+    (await participantStates(accountId))
+      .filter((state) => state.collab.workItemKey === workItemKey)
+      .map((state) => ({
+        collabId: state.collab.id,
+        workItemKey,
+        phase: state.collab.phase,
+        version: state.collab.version,
+        kind: state.collab.kind,
+        replayed: state.collab.replayed,
+        seatNames: seatNamesOf(state),
+        next: phaseTable[state.collab.phase].next,
+      }));
+
+  const waitingDecisions: Queries['waitingDecisions'] = async ({ accountId }) => {
+    const owned = await store.findCollabs({ decisionOwner: accountId });
+    const states = [
+      ...(await participantStates(accountId)),
+      ...(await Promise.all(owned.map((collab) => store.load(collab.id)))).filter(
+        (state): state is CollabState => state !== null,
+      ),
+    ];
+    const seen = new Set<string>();
+    return states.flatMap((state) =>
+      state.decisions
+        .filter((decision) => decision.collabId === state.collab.id)
+        .filter((decision) => decision.status !== 'decided' && state.collab.phase === 'escalated')
+        .filter(({ owner }) =>
+          'accountId' in owner
+            ? owner.accountId === accountId
+            : state.seats.some((seat) => seat.seat === owner.seat && seat.accountId === accountId),
+        )
+        .filter((decision) => {
+          const key = `${state.collab.id}:${decision.id}`;
+          if (seen.has(key)) return false;
+          seen.add(key);
+          return true;
+        })
+        .map((decision) => ({
+          collabId: state.collab.id,
+          workItemKey: state.collab.workItemKey,
+          decisionId: decision.id,
+          title: decision.title,
+          since: state.collab.revealedAt ?? state.collab.createdAt,
+        })),
+    );
+  };
+
+  return { panel, agentView, log, phase, waitingDecisions };
+};

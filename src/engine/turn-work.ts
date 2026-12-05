@@ -1,0 +1,349 @@
+import {
+  addSeconds,
+  checkCitations,
+  claimIdOf,
+  parsePosition,
+  plan,
+  seedObjectsOf,
+  utcDayOf,
+  visibleSet,
+} from '../domain';
+import type { CollabState, ModelOutcome, ObjectId, PositionReply, Turn } from '../domain';
+import type {
+  ClaimedTurn,
+  CreateTurnWork,
+  DeliveryOutcome,
+  Patch,
+  Tables,
+  TurnCall,
+  TurnEvent,
+  TurnStart,
+  TurnWork,
+} from './contract';
+import { leaseSeconds, makeCore } from './core';
+import type { Core } from './core';
+
+/** The prefix of an error code that a rejected reply left, which the second attempt carries back to the model. */
+export const replyErrorPrefix = 'reply:';
+
+const settled: TurnStart = { kind: 'settled' };
+const done: DeliveryOutcome = { status: 'done' };
+
+const secondsUntil = (from: string, to: string): number =>
+  Math.max(1, Math.ceil((Date.parse(to) - Date.parse(from)) / 1000));
+
+const turnOf = (state: CollabState, turnId: string): Turn | undefined =>
+  state.turns.find((row) => row.collabId === state.collab.id && row.id === turnId);
+
+const storedResult = (state: CollabState, turn: Turn): boolean =>
+  turn.kind === 'position' &&
+  state.positions.some((row) => row.collabId === state.collab.id && row.seat === turn.seat);
+
+type TurnPatch = Patch<Tables['turn']>;
+
+/** The turn steps of Flow 9 over the shared core. */
+export const turnWorkOf = (core: Core): TurnWork => {
+  const { store, logger } = core;
+
+  const fenced = (turn: ClaimedTurn, patch: TurnPatch): Promise<number> =>
+    store.update(
+      'turn',
+      { id: turn.event.turnId, status: 'running', leaseToken: turn.leaseToken },
+      patch,
+    );
+
+  const appendResultLog = async (collabId: string, seat: string): Promise<void> => {
+    const state = await store.load(collabId);
+    if (state === null) return;
+    for (const entry of plan(state, core.now()).log) {
+      if (entry.effectKey === `position:${seat}`) await store.appendLog(entry);
+    }
+  };
+
+  const markDone = async (
+    event: TurnEvent,
+    leaseToken: string,
+    seat: string,
+    patch: TurnPatch,
+  ): Promise<void> => {
+    await appendResultLog(event.collabId, seat);
+    const marked = await store.update(
+      'turn',
+      { id: event.turnId, status: 'running', leaseToken },
+      { ...patch, status: 'done', leaseUntil: null, leaseToken: null, errorCode: null },
+    );
+    if (marked === 0) {
+      logger.warn('turn.lease-lost', { collabId: event.collabId, turnId: event.turnId });
+      return;
+    }
+    const state = await core.ensureFollowUps(event.collabId);
+    if (state !== null) await core.notify(state.collab);
+  };
+
+  const takeOverOrExhaust = async (event: TurnEvent, leaseToken: string): Promise<TurnStart> => {
+    const state = await store.load(event.collabId);
+    const turn = state === null ? undefined : turnOf(state, event.turnId);
+    if (state === null || turn === undefined) return settled;
+    const now = core.now();
+    if (turn.status !== 'running') {
+      await core.ensureFollowUps(event.collabId);
+      return settled;
+    }
+    if (turn.leaseUntil !== null && turn.leaseUntil >= now) {
+      return { kind: 'busy', retryAfterSeconds: secondsUntil(now, turn.leaseUntil) };
+    }
+    if (storedResult(state, turn)) {
+      const taken = await store.update(
+        'turn',
+        { id: turn.id, status: 'running', leaseUntil: { lt: now } },
+        { leaseUntil: addSeconds(now, leaseSeconds), leaseToken },
+      );
+      if (taken > 0) await markDone(event, leaseToken, turn.seat ?? '', {});
+      return settled;
+    }
+    const failed = await store.update(
+      'turn',
+      { id: turn.id, status: 'running', leaseUntil: { lt: now }, attempts: { gte: 2 } },
+      {
+        status: 'failed',
+        leaseUntil: null,
+        leaseToken: null,
+        errorCode: turn.errorCode ?? 'lease-expired',
+      },
+    );
+    const after = await core.ensureFollowUps(event.collabId);
+    if (failed > 0 && after !== null) await core.notify(after.collab);
+    return settled;
+  };
+
+  const begin = async (event: TurnEvent, leaseToken: string): Promise<TurnStart> => {
+    const state = await store.load(event.collabId);
+    const turn = state === null ? undefined : turnOf(state, event.turnId);
+    if (state === null || turn === undefined) {
+      logger.warn('turn.unknown', { collabId: event.collabId, turnId: event.turnId });
+      return settled;
+    }
+    if (turn.kind !== 'position' || turn.seat === null) {
+      logger.warn('turn.unsupported', { turnId: turn.id, kind: turn.kind });
+      return settled;
+    }
+    if (turn.status === 'done' || turn.status === 'failed' || turn.status === 'waiting_quota') {
+      await core.ensureFollowUps(event.collabId);
+      return settled;
+    }
+    const now = core.now();
+    if (turn.status === 'running' && turn.leaseUntil !== null && turn.leaseUntil >= now) {
+      return { kind: 'busy', retryAfterSeconds: secondsUntil(now, turn.leaseUntil) };
+    }
+    const claimed = await store.update(
+      'turn',
+      {
+        id: turn.id,
+        attempts: { lt: 2 },
+        or: [{ status: 'queued' }, { status: 'running', leaseUntil: { lt: now } }],
+      },
+      {
+        status: 'running',
+        leaseUntil: addSeconds(now, leaseSeconds),
+        leaseToken,
+        attempts: { add: 1 },
+      },
+    );
+    if (claimed === 0) return takeOverOrExhaust(event, leaseToken);
+
+    const current = await store.load(event.collabId);
+    const mine = current === null ? undefined : turnOf(current, event.turnId);
+    if (current === null || mine === undefined) return settled;
+    if (storedResult(current, mine)) {
+      await markDone(event, leaseToken, turn.seat, {});
+      return settled;
+    }
+    const visible = visibleSet(current, { kind: 'position', seat: turn.seat });
+    const kind = 'position' as const;
+    const previousError =
+      mine.attempts >= 2 && mine.errorCode?.startsWith(replyErrorPrefix) === true
+        ? mine.errorCode.slice(replyErrorPrefix.length)
+        : null;
+    if (!visible.ok) {
+      await store.update(
+        'turn',
+        { id: turn.id, status: 'running', leaseToken },
+        {
+          status: 'failed',
+          attempts: { add: -1 },
+          leaseUntil: null,
+          leaseToken: null,
+          errorCode: `view:${visible.reason}`,
+        },
+      );
+      return settled;
+    }
+    const { collab } = current;
+    const persona = current.seats.find((row) => row.seat === turn.seat)?.persona ?? null;
+    const replay =
+      collab.kind === 'demo' && collab.scenarioId !== null && persona !== null
+        ? {
+            key: {
+              scenarioId: collab.scenarioId,
+              kind,
+              persona,
+              index: 0,
+              mode: visible.view.mode,
+            },
+            seedObjects: seedObjectsOf(current.evidence),
+            replayed: collab.replayed,
+          }
+        : null;
+    return {
+      kind: 'claimed',
+      turn: {
+        event,
+        leaseToken,
+        kind,
+        attempt: mine.attempts,
+        view: visible.view,
+        replay,
+        previousError,
+      },
+    };
+  };
+
+  const failAttempt = async (
+    turn: ClaimedTurn,
+    reason: string,
+    patch: TurnPatch,
+  ): Promise<DeliveryOutcome> => {
+    const exhausted = turn.attempt >= 2;
+    const changed = await fenced(turn, {
+      ...patch,
+      status: exhausted ? 'failed' : 'queued',
+      leaseUntil: null,
+      leaseToken: null,
+      errorCode: `${replyErrorPrefix}${reason}`,
+    });
+    logger.warn('turn.reply-rejected', {
+      turnId: turn.event.turnId,
+      attempts: turn.attempt,
+      status: changed === 0 ? 'lease-lost' : exhausted ? 'failed' : 'queued',
+    });
+    if (changed > 0) {
+      const state = await core.ensureFollowUps(turn.event.collabId);
+      if (exhausted && state !== null) await core.notify(state.collab);
+    }
+    return done;
+  };
+
+  const submitPosition = async (
+    turn: ClaimedTurn,
+    reply: PositionReply,
+    patch: TurnPatch,
+  ): Promise<DeliveryOutcome> => {
+    const { seat } = turn.view;
+    await store.insert('position', [
+      {
+        collabId: turn.event.collabId,
+        seat,
+        stance: reply.stance,
+        claims: reply.claims.map((claim, at) => ({
+          id: claimIdOf(seat, at),
+          text: claim.text,
+          citations: claim.citations,
+        })),
+        sealedAt: core.now(),
+        turnId: turn.event.turnId,
+      },
+    ]);
+    await markDone(turn.event, turn.leaseToken, seat, patch);
+    return done;
+  };
+
+  const recordUsage = async (outcome: Extract<ModelOutcome, { status: 'output' }>) => {
+    const day = utcDayOf(core.now());
+    await store.insert('site_usage', [
+      { day, collabsStarted: 0, tokensIn: 0, tokensOut: 0, byRoute: {} },
+    ]);
+    await store.addUsage(day, outcome.route, {
+      tokensIn: outcome.tokensIn,
+      tokensOut: outcome.tokensOut,
+    });
+  };
+
+  const finish = async (turn: ClaimedTurn, call: TurnCall): Promise<DeliveryOutcome> => {
+    const { outcome } = call;
+    const objectIds: readonly ObjectId[] = call.objectIds;
+    if (outcome.status === 'output') {
+      await recordUsage(outcome);
+      const patch: TurnPatch = {
+        route: outcome.route,
+        tokensIn: { add: outcome.tokensIn },
+        tokensOut: { add: outcome.tokensOut },
+        objectIds,
+      };
+      const parsed = parsePosition(outcome.output);
+      if (!parsed.ok) return failAttempt(turn, parsed.reason, patch);
+      const cited = checkCitations(
+        turn.view,
+        parsed.value.claims.map((claim, at) => ({
+          path: `claims[${String(at)}].citations`,
+          citations: claim.citations,
+        })),
+      );
+      if (!cited.ok) return failAttempt(turn, cited.reason, patch);
+      return submitPosition(turn, parsed.value, patch);
+    }
+    if (outcome.status === 'quota-spent') {
+      await fenced(turn, {
+        status: 'waiting_quota',
+        attempts: { add: -1 },
+        waitingSince: core.now(),
+        leaseUntil: null,
+        leaseToken: null,
+        errorCode: 'quota-spent',
+        objectIds,
+      });
+      const state = await store.load(turn.event.collabId);
+      if (state !== null) await core.notify(state.collab);
+      return done;
+    }
+    const code =
+      outcome.status === 'rate-limited'
+        ? `rate-limited:${outcome.route}`
+        : `provider-error:${outcome.code}`;
+    const given = await fenced(turn, {
+      status: 'queued',
+      attempts: { add: -1 },
+      leaseUntil: addSeconds(core.now(), outcome.retryAfterSeconds),
+      leaseToken: null,
+      errorCode: code,
+      objectIds,
+    });
+    return given === 0 ? done : { status: 'retry', afterSeconds: outcome.retryAfterSeconds };
+  };
+
+  const abandon = async (turn: ClaimedTurn, code: string): Promise<void> => {
+    const changed = await fenced(turn, {
+      status: 'failed',
+      attempts: { add: -1 },
+      leaseUntil: null,
+      leaseToken: null,
+      errorCode: code,
+    });
+    if (changed > 0) {
+      const state = await core.ensureFollowUps(turn.event.collabId);
+      if (state !== null) await core.notify(state.collab);
+    }
+  };
+
+  return {
+    begin,
+    finish,
+    abandon,
+    ensureFollowUps: async (collabId) => {
+      await core.ensureFollowUps(collabId);
+    },
+  };
+};
+
+/** Builds the turn steps for the turns worker. */
+export const createTurnWork: CreateTurnWork = (ports, options) =>
+  turnWorkOf(makeCore(ports, options));

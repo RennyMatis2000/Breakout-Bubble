@@ -1,6 +1,6 @@
 export { FakeEngine, scriptedAccounts, scriptedCollabs } from './fake-engine';
 export { FaultyStore, InjectedCrash } from './faulty-store';
-export type { CrashPlan } from './faulty-store';
+export type { CrashPlan, StatementInfo } from './faulty-store';
 export {
   FixedClock,
   FixtureLensSource,
