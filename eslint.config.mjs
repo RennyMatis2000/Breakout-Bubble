@@ -131,6 +131,8 @@ const promptsAreBuiltOnlyFromAVisibleView = {
     'SeatId',
     'Prompt',
     'ModelTool',
+    'PromptProtocol',
+    'modelTools',
     'promptBudget',
     'evidenceLimits',
     'trimOrder',
