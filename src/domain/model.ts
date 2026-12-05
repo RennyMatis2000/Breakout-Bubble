@@ -2,10 +2,15 @@ import type { SeedObjects } from './replay';
 import type { LiveRoute, ModelTurnKind, PersonaId, Route, ScenarioId, TurnId } from './types';
 import type { ReviewMode } from './visible';
 
-/** A prompt built from a `VisibleView` by the domain's prompt budget. */
+declare const promptBrand: unique symbol;
+
+/** A prompt rendered from one `VisibleView`, branded so that only `budgetPrompt` in prompt.ts makes one. */
 export interface Prompt {
+  /** The protocol rules. */
   readonly system: string;
+  /** The view, rendered with the own lens the budget kept. */
   readonly user: string;
+  readonly [promptBrand]: true;
 }
 
 /** The tool the model must answer through, with the JSON schema of its arguments. */
@@ -40,6 +45,7 @@ export interface ModelCall {
   readonly turnId: TurnId;
   /** Set for every call of a demo collab; null for a real collab, which has no recorded replies. */
   readonly replay: ReplayRequest | null;
+  /** `budgetPrompt(view, protocol).prompt`, built from the turn's seat's `VisibleView`. */
   readonly prompt: Prompt;
   readonly tool: ModelTool;
   readonly maxCompletionTokens: number;

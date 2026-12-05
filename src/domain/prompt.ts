@@ -1,6 +1,6 @@
 import { evidenceLimits, promptBudget, trimOrder } from './budget';
 import type { TrimmedPart } from './budget';
-import type { ModelTool } from './model';
+import type { ModelTool, Prompt } from './model';
 import type { Claim, ObjectId } from './types';
 import type { VisibleContent, VisibleObject, VisibleView } from './visible';
 
@@ -27,8 +27,19 @@ export interface PromptTokens {
   readonly prompt: number;
 }
 
-/** What `budgetPrompt` keeps of a view's own lens, what it dropped and whether the prompt fits. */
+interface Budget {
+  readonly lens: readonly VisibleObject[];
+  readonly dropped: readonly DroppedObject[];
+  readonly tokens: PromptTokens;
+  readonly fits: boolean;
+}
+
+declare const budgetedBrand: unique symbol;
+
+/** One turn's prompt, what `budgetPrompt` kept of the view's own lens, what it dropped and whether the prompt fits; branded so that only `budgetPrompt` makes one. */
 export interface BudgetedPrompt {
+  /** The prompt for `ModelCall.prompt`: the protocol rules, and the view rendered with `lens` as its own lens. */
+  readonly prompt: Prompt;
   /** The own lens that goes into the prompt: the view's lens less the dropped objects, in the view's order, none of them cut short. */
   readonly lens: readonly VisibleObject[];
   /** The dropped objects in the order dropped: the lowest-ranked lens objects first, then the oldest memory items. */
@@ -36,10 +47,10 @@ export interface BudgetedPrompt {
   readonly tokens: PromptTokens;
   /** True when the own lens, its memory and the whole prompt are within `promptBudget`; false only when the parts never trimmed (the protocol, the brief, the card and the revealed material) are too large by themselves. */
   readonly fits: boolean;
+  readonly [budgetedBrand]: true;
 }
 
-/** The parts of a prompt the budget measures: the protocol and the content of a `VisibleView`. */
-export type PromptParts = Pick<
+type PromptParts = Pick<
   VisibleContent,
   'workItem' | 'brief' | 'lens' | 'ownPosition' | 'otherClaims' | 'question'
 > & { readonly protocol: PromptProtocol };
@@ -60,14 +71,7 @@ const sum = <T>(items: readonly T[], size: (item: T) => number): number =>
 const partOf = (object: VisibleObject): TrimmedPart | 'card' =>
   object.kind === 'card' ? 'card' : object.kind === 'memory' ? 'memory' : 'ranked';
 
-/**
- * Fits the parts of one prompt into `promptBudget`, for `budgetPrompt`, which takes them from a
- * `VisibleView` only. The view's lens lists the card, the memory items newest first and the ranked
- * objects best first; memory beyond `evidenceLimits.memoryItems` or its share is dropped oldest
- * first, then the parts in `trimOrder` are dropped from their ends until the own lens and the whole
- * prompt fit.
- */
-export const budgetParts = (parts: PromptParts): BudgetedPrompt => {
+const budgetParts = (parts: PromptParts): Budget => {
   const { tool, rules } = parts.protocol;
   const protocolChars =
     rules.length +
@@ -130,12 +134,52 @@ export const budgetParts = (parts: PromptParts): BudgetedPrompt => {
   };
 };
 
+const objectLine = (object: VisibleObject): string =>
+  `${object.objectId} (${object.kind}) ${object.title}${object.excerpt === '' ? '' : `: ${object.excerpt}`}`;
+
+const claimLine = (claim: Claim): string =>
+  `- ${claim.id}: ${claim.text}${claim.citations.length === 0 ? '' : ` [${claim.citations.join(', ')}]`}`;
+
+const section = (heading: string, lines: readonly string[]): readonly string[] =>
+  lines.length === 0 ? [] : [[heading, ...lines].join('\n')];
+
+const render = (view: VisibleView, lens: readonly VisibleObject[]): string =>
+  [
+    ...section('Work item:', [objectLine(view.workItem)]),
+    ...section('Brief:', view.brief.map(objectLine)),
+    ...section('Your lens:', lens.map(objectLine)),
+    ...(view.ownPosition === null
+      ? []
+      : [
+          [
+            `Your sealed position: ${view.ownPosition.stance}`,
+            ...view.ownPosition.claims.map(claimLine),
+          ].join('\n'),
+        ]),
+    ...section("The other side's claims:", view.otherClaims.map(claimLine)),
+    ...(view.question === null ? [] : [`Question: ${view.question.text}`]),
+  ].join('\n\n');
+
 /**
- * Fits one turn's prompt into `promptBudget` (architecture.md, Flow 10), estimating tokens as
- * characters divided by `promptBudget.charsPerToken`, which overcounts. It drops the lowest-ranked
- * lens objects first and then the oldest memory items until the prompt fits, never trims the
- * protocol, the brief or the card, and reports what it dropped. The prompt builder renders the
- * view with the returned lens in place of the view's own.
+ * Builds one turn's prompt from the seat's `VisibleView`, the only way to make a `Prompt` or a
+ * `BudgetedPrompt`, so nothing outside the view reaches a model (guardrails.md, other). It fits the
+ * prompt into `promptBudget` (architecture.md, Flow 10), estimating tokens as characters divided by
+ * `promptBudget.charsPerToken`, which overcounts. The view's lens lists the card, the memory items
+ * newest first and the ranked objects best first; memory beyond `evidenceLimits.memoryItems` or its
+ * share is dropped oldest first, then the lowest-ranked lens objects and then the oldest memory
+ * items until the prompt fits. It never trims the protocol, the brief or the card, and reports what
+ * it dropped.
+ *
+ * The prompt's `system` is `protocol.rules`. Its `user` renders the view with the kept lens in
+ * sections (the work item, the brief, the own lens, the own sealed position, the other side's
+ * claims, the question), each object on one line as `<id> (<kind>) <title>: <excerpt>` and each
+ * claim as `- <id>: <text> [<citations>]`, so every id appears exactly as a reply must cite it.
  */
-export const budgetPrompt = (view: VisibleView, protocol: PromptProtocol): BudgetedPrompt =>
-  budgetParts({ ...view, protocol });
+export const budgetPrompt = (view: VisibleView, protocol: PromptProtocol): BudgetedPrompt => {
+  const budget = budgetParts({ ...view, protocol });
+  const prompt = Object.freeze({
+    system: protocol.rules,
+    user: render(view, budget.lens),
+  }) as Prompt;
+  return Object.freeze({ ...budget, prompt }) as BudgetedPrompt;
+};
