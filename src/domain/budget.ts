@@ -18,10 +18,11 @@ export const promptBudget = {
   perCall: 6_500,
 } as const;
 
-/** The excerpt lengths and counts the caps assume; `cardChars` bounds the card's excerpt and a seeded card page's body. */
+/** The excerpt lengths and counts the caps assume; `cardChars` bounds the card's excerpt and a seeded card page's body, and `memoryItemChars` the id, title and excerpt of one decision in a memory item, a third of the memory share, so the three most recent decisions always fit it. */
 export const evidenceLimits = {
   cardChars: 1_500,
   memoryItems: 3,
+  memoryItemChars: 400,
   lensExcerptChars: 600,
   briefItems: 8,
   briefExcerptChars: 300,

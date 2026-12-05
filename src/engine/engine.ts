@@ -11,10 +11,10 @@ import { createQueries } from './views';
 const unavailable = (step: string) => () =>
   Promise.resolve(refused('unavailable', `${step} is not available in this version.`));
 
-/** Builds the engine over the ports: the sealed round's, the held items', the decisions' and the reopen's commands, the read queries and the log queries. */
-export const createEngine: CreateEngine = (ports, _seededHistory, options): EngineApi => {
+/** Builds the engine over the ports and the seeded history: the sealed round's, the held items', the decisions' and the reopen's commands, the read queries and the log queries. */
+export const createEngine: CreateEngine = (ports, seededHistory, options): EngineApi => {
   const core = makeCore(ports, options);
-  const commands = createCommands(core);
+  const commands = createCommands(core, seededHistory);
   const holds = createHoldCommands(core);
   const decisions = createDecisionCommands(core);
   const reopens = createReopenCommands(core);

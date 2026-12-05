@@ -12,3 +12,4 @@ export { InlineQueue } from './inline-queue';
 export type { Consumer, DrainOptions, DrainReport, QueueTimer } from './inline-queue';
 export { DuplicateKeyError, InMemoryStore } from './memory-store';
 export { fixturePrompt } from './prompts';
+export { fixtureLensReads, scenarioLens, scenarioLenses } from './scenario-lenses';

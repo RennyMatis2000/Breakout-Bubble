@@ -18,11 +18,14 @@ import type {
   Readers,
   Seat,
   SeatId,
+  SeededHistory,
   TurnId,
 } from '../domain';
 import type { Actor, CollabInput } from './api';
 import { refused, succeeded } from './core';
 import type { Core } from './core';
+import { readMemory } from './memory';
+import type { MemoryItem, MemorySeat } from './memory';
 import { actingSeat, inviteeOf, lensesComplete } from './seats';
 
 const otherPersona: Readonly<Record<PersonaId, PersonaId>> = { alex: 'sam', sam: 'alex' };
@@ -89,6 +92,32 @@ const ownOnly = (seat: SeatId): Readers => ({ A: seat === 'A', B: seat === 'B' }
 const withOther = (seat: SeatId, readable: readonly ObjectId[]) => (object: LensObject) =>
   readable.includes(object.objectId) ? both : ownOnly(seat);
 
+const seatEvidence = (
+  collabId: string,
+  seat: SeatId,
+  workItem: LensObject | null,
+  lens: readonly LensObject[],
+  memory: readonly MemoryItem[],
+  readers: (object: LensObject) => Readers,
+  at: IsoTime,
+): EvidenceObject[] => {
+  const memoryReaders = new Map(memory.map((item) => [item.object.objectId, item.readers]));
+  return evidenceRows(
+    collabId,
+    seat,
+    [
+      ...(workItem === null ? [] : [workItem]),
+      ...lens.filter((object) => object.kind === 'card'),
+      ...memory.map((item) => item.object),
+      ...lens.filter((object) => object.kind !== 'card'),
+    ],
+    (object) =>
+      (object.objectId === workItem?.objectId ? null : memoryReaders.get(object.objectId)) ??
+      readers(object),
+    at,
+  );
+};
+
 interface OpenRows {
   readonly collab: Collab;
   readonly seats: readonly Seat[];
@@ -101,6 +130,7 @@ const openRows = (
   workItemKey: string,
   actor: Actor,
   lenses: OpenLenses,
+  memory: Readonly<Record<SeatId, readonly MemoryItem[]>>,
   at: IsoTime,
 ): OpenRows => {
   const collab: Collab = {
@@ -135,10 +165,12 @@ const openRows = (
       cardStatus: persona.lens.cardStatus,
     });
     const lensOf = (seat: SeatId, persona: typeof lenses.initiator): EvidenceObject[] =>
-      evidenceRows(
+      seatEvidence(
         id,
         seat,
-        [lenses.workItem, ...persona.lens.objects],
+        lenses.workItem,
+        persona.lens.objects,
+        memory[seat],
         (object) =>
           object.objectId === lenses.workItem.objectId
             ? both
@@ -175,10 +207,12 @@ const openRows = (
         cardStatus: null,
       },
     ],
-    evidence: evidenceRows(
+    evidence: seatEvidence(
       id,
       'A',
-      [lenses.workItem, ...lenses.initiator.lens.objects],
+      lenses.workItem,
+      lenses.initiator.lens.objects,
+      memory.A,
       () => ownOnly('A'),
       at,
     ),
@@ -216,8 +250,8 @@ export interface Commands {
   retryTurn(input: CollabInput & { readonly turnId: TurnId }): Promise<CommandResult>;
 }
 
-/** Builds the commands over the shared core. */
-export const createCommands = (core: Core): Commands => {
+/** Builds the commands over the shared core and the scenarios' seeded history, which `openCollab` merges into each persona seat's memory. */
+export const createCommands = (core: Core, seededHistory: SeededHistory): Commands => {
   const { store } = core;
 
   const settle = async (collabId: string, fallback: Collab): Promise<CommandResult> => {
@@ -260,6 +294,39 @@ export const createCommands = (core: Core): Commands => {
     return succeeded(state?.collab ?? fallback);
   };
 
+  const openMemory = async (
+    actor: Actor,
+    lenses: OpenLenses,
+  ): Promise<Readonly<Record<SeatId, readonly MemoryItem[]>>> => {
+    if (lenses.kind === 'real') {
+      const seat: MemorySeat = {
+        kind: 'account',
+        seat: 'A',
+        accountId: actor.accountId,
+        other: lenses.other.accountId,
+      };
+      return { A: await readMemory(store, seededHistory, seat, new Map()), B: [] };
+    }
+    const links = new Map(
+      [lenses.workItem, ...lenses.initiator.lens.objects, ...lenses.other.lens.objects].flatMap(
+        (object) => (object.seedKey === null ? [] : [[object.seedKey, object.sourceUrl] as const]),
+      ),
+    );
+    const personaSeat = (seat: SeatId, persona: PersonaId): MemorySeat => ({
+      kind: 'persona',
+      seat,
+      persona,
+      other: otherPersona[persona],
+      scenarioId: lenses.scenarioId,
+      player: actor.accountId,
+    });
+    const [A, B] = await Promise.all([
+      readMemory(store, seededHistory, personaSeat('A', lenses.initiator.persona), links),
+      readMemory(store, seededHistory, personaSeat('B', lenses.other.persona), links),
+    ]);
+    return { A, B };
+  };
+
   const openCollab: Commands['openCollab'] = async ({ workItemKey, actor, other, readLenses }) => {
     if (other.kind === 'account' && other.accountId === actor.accountId) {
       return refused('invalid-input', 'A breakout needs two different people.');
@@ -286,10 +353,11 @@ export const createCommands = (core: Core): Commands => {
     ) {
       return refused('invalid-input', 'The lens read does not match the seats asked for.');
     }
+    const memory = await openMemory(actor, lenses);
     if (!(await core.takeStart())) {
       return refused('budget-spent', "The site's breakouts for today are spent.", budget.resetsAt);
     }
-    const rows = openRows(core.newId(), activeKey, workItemKey, actor, lenses, core.now());
+    const rows = openRows(core.newId(), activeKey, workItemKey, actor, lenses, memory, core.now());
     await store.insert('seat', rows.seats);
     await store.insert('evidence', rows.evidence);
     if (lenses.kind === 'demo') {
@@ -335,6 +403,18 @@ export const createCommands = (core: Core): Commands => {
     } catch (error) {
       return refused('unavailable', failureCode(error));
     }
+    const memory = await readMemory(
+      store,
+      seededHistory,
+      {
+        kind: 'account',
+        seat: invitee,
+        accountId: input.actor.accountId,
+        other:
+          state.seats.find((row) => row.seat === state.collab.initiatorSeat)?.accountId ?? null,
+      },
+      new Map(),
+    );
     const moved = phase === 'invited' && (await moveFrom(state, 'invited', 'briefing', false));
     if (phase === 'invited' && !moved) {
       const now = await store.load(state.collab.id);
@@ -351,7 +431,15 @@ export const createCommands = (core: Core): Commands => {
       ...(workItem === undefined
         ? []
         : [{ ...workItem, seat: invitee, readers: both, fetchedAt: at }]),
-      ...evidenceRows(state.collab.id, invitee, lenses.invitee.objects, () => ownOnly(invitee), at),
+      ...seatEvidence(
+        state.collab.id,
+        invitee,
+        null,
+        lenses.invitee.objects,
+        memory,
+        () => ownOnly(invitee),
+        at,
+      ),
     ]);
     const readable = [...lenses.initiatorReadable, workItemId];
     await store.update(

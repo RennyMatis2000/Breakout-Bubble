@@ -17,6 +17,7 @@ import type {
   ModelTurnKind,
   NewLogEntry,
   ObjectId,
+  PersonaId,
   Phase,
   Position,
   PublishOutcome,
@@ -24,6 +25,7 @@ import type {
   ReplayRequest,
   Review,
   Route,
+  ScenarioId,
   Seat,
   SeatLens,
   SeededHistory,
@@ -121,12 +123,27 @@ export type CollabFilter =
   | { readonly phases: readonly Phase[] };
 
 /**
+ * Whose decision memory to read (0013): a real person's, from real collabs, as the account that owns
+ * the decision or holds its owning seat; or a persona's, from demo collabs of one scenario that the
+ * same account played, as the persona's seat.
+ */
+export type MemoryOwner =
+  | { readonly accountId: AccountId }
+  | {
+      readonly persona: PersonaId;
+      readonly scenarioId: ScenarioId;
+      readonly player: AccountId;
+    };
+
+/**
  * Forge SQL behind single statements, each safe to repeat. Only the engine calls the write methods.
  */
 export interface CollabStore {
   load(collabId: CollabId): Promise<CollabState | null>;
   findCollabs(filter: CollabFilter): Promise<readonly Collab[]>;
   readUsage(day: UtcDay): Promise<SiteUsage | null>;
+  /** The memory query: the owner's `evidenceLimits.memoryItems` most recent `decided` decisions in `closed`, non-replayed collabs of the owner's kind, newest first by `decidedAt`, then by id. */
+  recentDecisions(owner: MemoryOwner): Promise<readonly Decision[]>;
   /** `INSERT IGNORE`: rows whose unique key exists are skipped; returns the rows inserted. A position is stored only through `insertPositionWhileLeased` and a review only through `insertReviewWhileLeased`. */
   insert<T extends Exclude<TableName, 'position' | 'review'>>(
     table: T,

@@ -6,6 +6,8 @@ import { SqlCollabStore } from './sql-store';
 
 export { appendLogStatement, readLogStatement } from './log';
 export type { LogStatement } from './log';
+export { memoryStatement } from './memory';
+export type { MemoryOwner, MemoryStatement } from './memory';
 export { SqlCollabStore } from './sql-store';
 export type { SqlExecutor, SqlRow, SqlValue, Statement } from './sql-store';
 

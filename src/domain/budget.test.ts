@@ -11,6 +11,12 @@ describe('the prompt budget', () => {
     expect(evidenceLimits.cardChars / promptBudget.charsPerToken).toBe(promptBudget.card);
   });
 
+  it('fits the three most recent decisions in the memory share', () => {
+    expect(
+      (evidenceLimits.memoryItems * evidenceLimits.memoryItemChars) / promptBudget.charsPerToken,
+    ).toBe(promptBudget.memory);
+  });
+
   it('adds the parts up to the prompt and the prompt and output up to one call', () => {
     const { protocol, brief, ownLens, revealed, prompt, output, perCall } = promptBudget;
     expect(protocol + brief + ownLens + revealed).toBe(prompt);
