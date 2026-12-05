@@ -15,12 +15,12 @@ Breakout Bubble is built from the private `Breakout-Bubble` repository (currentl
 
 ## Tracks, joins and capacity (5 to 17 Dec)
 
-Capacity is 13 developer-days per developer (5 to 17 Dec 2026; 26 developer-days combined). Committed work totals **11.0 days** on Track A (D1, leaving 2.0 days of buffer/stretch capacity from 16 Dec) and **12.5 days** on Track B (D2: 1.0 day of Day-1 spikes and scenario drafting plus 11.5 days of PRs, leaving 0.5 day of buffer).
+Capacity is 13 developer-days per developer (5 to 17 Dec 2026; 26 developer-days combined). Committed work totals **11.25 days** on Track A (D1, leaving 1.75 days of buffer/stretch capacity from 16 Dec) and **12.5 days** on Track B (D2: 1.0 day of Day-1 spikes and scenario drafting plus 11.5 days of PRs, leaving 0.5 day of buffer).
 
 | Track | Landing order (committed) | Committed days | Capacity | Stretch PRs (only if ahead on 14 Dec) |
 |---|---|---|---|---|
 | Base (D1) | `PR-0` | 1.0 d | — | — |
-| Track A (D1) | `PR-1` -> `PR-2` -> `PR-3` -> `PR-5` -> `PR-7` -> `PR-8` (with the Join 1 verification) -> `PR-10` -> `PR-11` -> `PR-12` -> `PR-13` -> `PR-24` -> `PR-23` | 10.0 d (**11.0 d** incl. `PR-0`) | 13.0 d | `PR-19` (1.5 d), `PR-20` (0.5 d), `PR-22` (3.0 d, blocked) |
+| Track A (D1) | `PR-1` -> `PR-2` -> `PR-3` -> `PR-25` -> `PR-5` -> `PR-7` -> `PR-8` (with the Join 1 verification) -> `PR-10` -> `PR-11` -> `PR-12` -> `PR-13` -> `PR-24` -> `PR-23` | 10.25 d (**11.25 d** incl. `PR-0`) | 13.0 d | `PR-19` (1.5 d), `PR-20` (0.5 d), `PR-22` (3.0 d, blocked) |
 | Track B (D2) | Day-1 spikes & scenario draft (1.0 d) -> `PR-4` -> `PR-6` -> `PR-9` -> `PR-14` -> `PR-15` -> `PR-16` -> `PR-17` -> `PR-18` | **12.5 d** | 13.0 d | `PR-21` (1.5 d) |
 
 Up to Join 1 both tracks are full, with no slack. If `PR-0` overruns its day, which also holds the guardrails that [0010](0010-guardrails.md) sizes at about a day, its fault-injecting store and queue move to `PR-5`, and the Join 1 box absorbs the rest.
@@ -48,6 +48,7 @@ flowchart TD
     PR1["PR-1: model-adapter (6 Dec)"]
     PR2["PR-2: brief (6 Dec)"]
     PR3["PR-3: personal-lens (7 Dec)"]
+    PR25["PR-25: prompt guard, PR-0's round-3 fix (5 Dec)"]
     PR5["PR-5: sealed-round + TLC (8 Dec)"]
     PR7["PR-7: cross-review (9 Dec)"]
     PR8["PR-8: owner-decision A + wiring, Join 1 verification (9-10 Dec)"]
@@ -74,7 +75,7 @@ flowchart TD
     PR21["PR-21: mcp-seat B (Stretch, 17 Dec)"]
   end
 
-  PR0 --> PR1 --> PR2 --> PR3 --> PR5 --> PR7 --> PR8 --> PR10 --> PR11 --> PR12 --> PR13 --> PR24 --> PR23
+  PR0 --> PR1 --> PR2 --> PR3 --> PR25 --> PR5 --> PR7 --> PR8 --> PR10 --> PR11 --> PR12 --> PR13 --> PR24 --> PR23
   PR0 --> PR4 --> PR6 --> PR9 --> PR14 --> PR15 --> PR16 --> PR17 --> PR18
 
   PR8 -. "Join 1 (built 9 Dec, verified 10 Dec)" .-> PR14
@@ -93,7 +94,7 @@ flowchart TD
 
 | Date | D1 (Track A) | D2 (Track B) | Milestone / Join |
 |---|---|---|---|
-| 5 Dec | `PR-0` contract, guardrails, fakes, manifest, CI, and the 0002 reveal spike (1.0 d) | Day-1 spikes in a throwaway app (lens timing, model routes, `rovo:skill` with a second agent and the timeout, production deploy with Sharing link and Confluence on a clean site) and draft 3 scenarios (1.0 d) | `PR-0` lands; both tracks branch independently |
+| 5 Dec | `PR-0` contract, guardrails, fakes, manifest, CI, and the 0002 reveal spike (1.0 d); `PR-25` prompt guard, `PR-0`'s round-3 fix, after `PR-1` to `PR-3` were built ahead of schedule (0.25 d, PM) | Day-1 spikes in a throwaway app (lens timing, model routes, `rovo:skill` with a second agent and the timeout, production deploy with Sharing link and Confluence on a clean site) and draft 3 scenarios (1.0 d) | `PR-0` lands; both tracks branch independently |
 | 6 Dec | `PR-1` `model-adapter` (0.5 d, AM); `PR-2` `brief` (0.5 d, PM) | `PR-4` `site-setup` (1.0 d of 1.5 d) | Model routes, 0004 security core, seeder underway |
 | 7 Dec | `PR-3` `personal-lens` (0.5 d, AM); `PR-5` `sealed-round` (0.5 d of 1.5 d, PM) | `PR-4` `site-setup` finishes (0.5 d, AM); `PR-6` `collab-panel` (0.5 d of 1.5 d, PM) | Dev site seeded; lenses complete |
 | 8 Dec | `PR-5` `sealed-round` finishes (1.0 d of 1.5 d; store, engine, turns, TLC) | `PR-6` `collab-panel` finishes (1.0 d of 1.5 d; Realtime panel on `FakeEngine`) | TLC formal check in CI; live panel on fakes |
@@ -165,6 +166,20 @@ flowchart TD
 - [ ] **Live verification:** Node integration tests run the entry functions against recorded Jira and Confluence REST responses for two permission sets. The live check with two real accounts (a restricted project, a restricted page and an internal comment) and the persona reads after seeding run at Join 1, once the resolvers call these functions; pass predicate: no lens or readers set holds an object its person cannot read.
 - [ ] **Perf verification:** n/a (spike box records timing against 25 s / 20 s).
 
+## PR-25: `model-adapter` — Prompt guard: model prompts only from a VisibleView
+
+- **Owner / track:** D1 (Track A) · **Feature:** `model-adapter` · **Review-gated:** No
+- **Flags:** `risk: security` · **Estimate:** 0.25 d · **Target:** 5 Dec (PM)
+
+- [ ] **Depends on:** `PR-3`.
+- [ ] **Files:** `src/domain/prompt.ts`, `src/domain/model.ts`, `src/domain/index.ts`, `src/engine/ports.ts` (the `ModelAdapter` port), `src/model/**`, `src/testing/**`, and the tests beside them.
+- [ ] **Change:** Close H18, the high finding of Codex's round-3 review of `PR-0` (#22): nothing forces a model prompt through a `VisibleView`. `ModelCall.prompt` is the unbranded `Prompt`, `BudgetedPrompt` is a plain interface and `budgetParts` is exported, so `budgetPrompt(state: CollabState)` and a turn builder passing `state.evidence` both pass `tsc`, ESLint and dependency-cruiser. Brand `Prompt` and `BudgetedPrompt` so that the only way to build one is `budgetPrompt(view: VisibleView, protocol)` from a `VisibleView`, and make `ModelCall.prompt`, and with it the `ModelAdapter` port, take only the branded type. Stop exporting `budgetParts`. Add both probes to the planted violations of `PR-0`'s negative checks.
+- [ ] **User-visible result:** Nothing new on screen. A turn builder (`PR-5`, `PR-7`, `PR-10`) can hand a model only a prompt built from its seat's `VisibleView`, so no sealed position or peer-only object reaches a prompt before the reveal.
+- [ ] **Unit verification:** The two H18 probes, `budgetPrompt(state: CollabState)` in `src/domain/prompt.ts` and a turn builder passing `state.evidence` as `readonly VisibleObject[]` to a prompt function, each fail `tsc`, ESLint or dependency-cruiser; a mutation run that strips the brand is killed; `PR-1`'s unit tests and the `test:live` skip path still pass; `npm run ci` passes; FSRT is run and its findings reported.
+- [ ] **Live verification:** n/a: no deployed surface changes, and the model routes' live check (`npm run test:live`) runs as before.
+- [ ] **Perf verification:** n/a.
+- [ ] **Review:** `PR-0`'s round-3 fix, reviewed in normal rounds (the owner's decision, 5 Dec 2026): at most 3, by Codex, or by the independent adversarial Opus 5.5 reviewer at xhigh effort only when Codex is unavailable. Its PR body says `Refs #1` (`PR-0`'s issue).
+
 ## PR-4: `site-setup` — Demo scenarios, idempotent seeder and admin page
 
 - **Owner / track:** D2 (Track B) · **Feature:** `site-setup` · **Review-gated:** Yes (admin setup page)
@@ -186,7 +201,7 @@ flowchart TD
 - **Flags:** `tricky`, `risk: concurrency`, `risk: security`, `algorithm` · **Estimate:** 1.5 d · **Target:** 8 Dec
 
 - [ ] **Spike:** Uses PR-0's 0002 reveal spike.
-- [ ] **Depends on:** `PR-3`.
+- [ ] **Depends on:** `PR-25`.
 - [ ] **Files:** `src/store/**`, `src/domain/phase.ts`, `src/domain/citations.ts`, `src/domain/index.ts`, `src/engine/**`, `src/turns/**`, `manifest.yml` (the consumer's `timeoutSeconds`), `docs/decisions/flows/collab.tla`, `docs/decisions/flows/collab.cfg`, `.github/workflows/ci.yml` (add TLC step), `.claude/skills/verify-breakout-bubble/SKILL.md` (own section).
 - [ ] **Tooling:** Build the TLC CI formal check from `docs/decisions/flows/collab.tla` using pstack's `create-formal-verification-skill`, extending `collab.tla` to two decisions (`reopen_decision_id` and per-decision version gate), `lease_token` fencing, stored-result check before model call, read-while-present (no queued lens turns), the review stored as one row with its gaps and asks derived in a separate step so TLC can interrupt between them, rules 8 and 10 as revised in `flows/collab.md` (a page recorded or marked skipped; the initiator's lens read at open, an invitee's never before accept), and the Claude review's refinements listed there (fail-closed crossing with `hold` rows written after the reveal, decisions inserted only while `reviewing`, takeover of a stored result without an attempt).
 - [ ] **Change:** Implement the Forge SQL `CollabStore` and its migrations (all 13 tables from `architecture.md`, run from the install and upgrade events and an hourly scheduled trigger, since the upgrade event fires on major versions only), `plan(state)` and `checkCitations()`, core engine commands (`openCollab`, `acceptInvite`, `declineInvite`, `withdraw`, `approveBrief`, `submitPosition`, `retryTurn` (a conditional reset from `failed` that takes one of the site's daily starts), `ensureFollowUps`, per-site daily budget, read queries), claim crossing at the reveal (each revealed claim passes `crossing()` and a held claim gets a `hold` row, so the peer's `VisibleView` carries only shareable claims; crossing fails closed, so views and prompts recompute `crossing()` and an item whose `hold` row is missing stays withheld until `ensureFollowUps` writes it), the `agentView` read query over `turn.object_ids`, the Forge `TurnQueue` adapter (one concurrency key per install, limit 2) with the consumer's `timeoutSeconds` set from the 5 Dec spike, and the turns queue consumer (fenced `lease_token` claims, `attempts < 2`, stored-result check, taking over an expired lease without an attempt when the result is stored, rate-limit attempt refund, `waiting_quota` UTC-day resume, and prompt builder importing `VisibleView` only from `src/domain`).
@@ -490,7 +505,7 @@ Run after the last feature PR and before freezing the Codegeist submission build
 | `collab-panel` | Open any Jira work item -> Breakout Bubble issue panel | Open a breakout on a seeded work item and verify phases advance live via Realtime without reloading; switch between Alex and Sam on one demo account; open a real two-account breakout and verify each account sees only its own seat's actions (`PR-6`, Join 1). | `npx playwright test e2e/collab-panel.spec.ts` |
 | `personal-lens` | Triggered automatically on breakout open, invite accept, and brief approval | Read lenses for Alex and Sam on a seeded site and verify exact match to their tagged objects; read lenses for two real accounts and verify each holds linked work items, pages, and comments readable by that user and omits unreadable items and restricted comments (`PR-3`, `PR-8` at Join 1); verify each seat's card comes first and its three most recent decisions follow, seeded history included, that a decision from a closed breakout appears in the next one, and that a held card or memory claim reaches the other side only as withheld (`PR-24`). | `npx playwright test e2e/personal-lens.spec.ts` |
 | `brief` | Breakout Bubble panel -> `briefing` phase -> remove item -> **Approve brief** | On a newly opened breakout, inspect the proposed brief with links and withheld badges, remove one item, approve, and check both turns' **What this agent could see** lists to verify the removed item appears in neither agent's prompt (`PR-2`, `PR-8` at Join 1). | `npx playwright test e2e/brief.spec.ts` and `npx vitest run src/domain` |
-| `model-adapter` | Automatic on every agent turn, on **Set up demo** connectivity ping, and **Watch a recorded run** when the quota is spent | Run a full breakout and a forced-failure fallback test: verify every turn routes through `ModelAdapter` to Cloudflare or Groq ($0), one schema-invalid reply retries once then marks failed on a second failure, and logs contain no paid API call; with the quota spent, a recorded run completes with no provider call (`PR-1`, `PR-5`, `PR-23`). | `npx playwright test e2e/model-adapter.spec.ts` |
+| `model-adapter` | Automatic on every agent turn, on **Set up demo** connectivity ping, and **Watch a recorded run** when the quota is spent | Run a full breakout and a forced-failure fallback test: verify every turn routes through `ModelAdapter` to Cloudflare or Groq ($0), one schema-invalid reply retries once then marks failed on a second failure, and logs contain no paid API call; with the quota spent, a recorded run completes with no provider call (`PR-1`, `PR-25`, `PR-5`, `PR-23`). | `npx playwright test e2e/model-adapter.spec.ts` |
 | `sealed-round` | Automatic after **Approve brief** in the issue panel | Approve the brief and verify both positions are stored with `sealed_at` before `revealed_at`, neither pre-reveal prompt contains the peer's position or peer-only objects, and a citation outside `VisibleView` is rejected (`PR-5`, `PR-8` at Join 1). | `npx playwright test e2e/sealed-round.spec.ts` and `npx vitest run src/domain` |
 | `cross-review` | Automatic after reveal in the issue panel | Let both review turns finish on Scenario 1 and verify each lists cited gaps showing "caught by" attribution for its raiser and that contested points produce decisions carrying both positions; with `REPLAY_SET=held-gap`, verify a gap citing a private object is held (`PR-7`, `PR-8`, Join 1). | `npx playwright test e2e/cross-review.spec.ts` |
 | `ask-agent` | Automatic during `reviewing`; owner responds via held-answer card on the panel | With `REPLAY_SET=held-answer`, run a breakout where an ask requires a seeded private object: verify shared-evidence answers attach to the decision card, private-evidence answers are held until the owner shares or declines, and asks never exceed 2 per side (`PR-10`, `PR-15`). | `npx playwright test e2e/ask-agent.spec.ts` |

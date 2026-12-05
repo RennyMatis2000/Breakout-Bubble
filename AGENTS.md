@@ -1,6 +1,6 @@
 # Breakout Bubble: agent instructions
 
-Breakout Bubble is one Atlassian Forge app for Jira, with Confluence optional, plus a Node baseline harness in `baseline/`. Read `docs/decisions/architecture.md` for the modules, data model and flows, `docs/decisions/guardrails.md` for the rules and their checks, `docs/decisions/plan.md` for the PR plan, and the numbered records in `docs/decisions/` for why. Those files are decisions: do not edit them.
+Breakout Bubble is one Atlassian Forge app for Jira, with Confluence optional, plus a Node baseline harness in `baseline/`. Read `docs/decisions/architecture.md` for the modules, data model and flows, `docs/decisions/guardrails.md` for the rules and their checks, `docs/decisions/plan.md` for the PR plan, and the numbered records in `docs/decisions/` for why. Those files are decisions: do not edit them, except the plan in a plan change (see Tracks, pull requests and merging).
 
 ## Prerequisites
 
@@ -28,10 +28,10 @@ Each module is a folder under `src/` with one `index.ts`; other modules, `src/in
 
 Two developers build this repository, each on one track. Each PR closes the GitHub issue that reserves it, labelled `track-a` or `track-b` on project board 7, and a pull request belongs to the track of the issue it closes.
 
-| Track   | Owner                 | PRs (issue)                                                                                                                                                                            |
-| ------- | --------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Track A | `RennyMatis2000` (D1) | PR-0 (#1), PR-1 (#2), PR-2 (#3), PR-3 (#4), PR-5 (#6), PR-7 (#8), PR-8 (#9), PR-10 (#11), PR-11 (#12), PR-12 (#13), PR-13 (#14), PR-24 (#20), PR-23 (#21); stretch PR-19, PR-20, PR-22 |
-| Track B | `burgerbobboss` (D2)  | PR-4 (#5), PR-6 (#7), PR-9 (#10), PR-14 (#15), PR-15 (#16), PR-16 (#17), PR-17 (#18), PR-18 (#19); stretch PR-21                                                                       |
+| Track   | Owner                 | PRs (issue)                                                                                                                                                                                         |
+| ------- | --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Track A | `RennyMatis2000` (D1) | PR-0 (#1), PR-1 (#2), PR-2 (#3), PR-3 (#4), PR-25 (#32), PR-5 (#6), PR-7 (#8), PR-8 (#9), PR-10 (#11), PR-11 (#12), PR-12 (#13), PR-13 (#14), PR-24 (#20), PR-23 (#21); stretch PR-19, PR-20, PR-22 |
+| Track B | `burgerbobboss` (D2)  | PR-4 (#5), PR-6 (#7), PR-9 (#10), PR-14 (#15), PR-15 (#16), PR-16 (#17), PR-17 (#18), PR-18 (#19); stretch PR-21                                                                                    |
 
 Track A's pull requests come from `build/pr-<n>-…` branches and form a stack, each based on the one before. They stay open until their owner has tested and merged them, so an open Track A pull request is waiting for its owner, not for anyone else.
 
@@ -39,6 +39,20 @@ Track A's pull requests come from `build/pr-<n>-…` branches and form a stack, 
 - Track A's agents never merge any pull request, never turn on auto-merge and never push to `main`. The Track A owner merges Track A's pull requests by hand, bottom of the stack first, with a merge commit, never a squash.
 - Track B's agents never merge a Track A pull request. How Track B's own pull requests are merged is the Track B owner's choice; merging by hand is recommended.
 - When the track of a pull request is unclear, read the label on the issue it closes. If it closes none, leave it alone and ask its author.
+
+The plan comes first. Every agent builds from `docs/decisions/plan.md`, so a new PR, a change to the landing order or a change to a PR's dependencies goes into the plan before anything else.
+
+- One docs pull request carries the change: the PR's section in `docs/decisions/plan.md` and its rows in the plan's tracks table, dependency graph, schedule and Feature map, the same Feature map row in `docs/feature-map.md`, and the tracks table above. A GitHub issue for each new PR, labelled with its track and on project board 7, is opened with it and named in the pull request.
+- The owner of the track merges that docs pull request before any agent builds the change. Agents build only what the plan on `main` says.
+- No agent edits the other track's entries in the plan without that track's owner.
+
+Branches that are no longer useful are deleted. At the start of each session, and after the owner merges, an agent deletes its own track's head branches of merged pull requests, on `origin` (`git push origin --delete <branch>`) and locally (`git branch -D <branch>`), after removing any git worktree on them (`git worktree remove <path>`), then runs `git worktree prune` and `git fetch --prune`. Before deleting a branch it checks:
+
+- The pull request is merged, not just closed: `gh pr view <n> --json state` says `MERGED`.
+- Which open pull requests are based on it: `gh pr list --base <branch>`. Deleting the head branch of a merged pull request makes GitHub retarget them to that pull request's base, so after deleting, confirm each one moved, and tell the owner if one did not.
+- The branch holds no commit that `main` lacks: `git log --oneline origin/main..origin/<branch>` prints nothing.
+
+It never deletes `main`, a branch with an open pull request or a branch of the other track. A branch whose pull request was closed without merging is deleted only with its owner's OK. The owner can also press **Delete branch** on a pull request right after merging it. In a stack that matters: until a merged base branch is deleted, the next pull request stays based on it, and merging that one lands it on the old branch, not on `main`.
 
 ## The contract
 
