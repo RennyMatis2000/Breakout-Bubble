@@ -578,6 +578,44 @@ describe('the asks and answer turns', () => {
     expect((await h.stateOf()).collab.phase).toBe('escalated');
   });
 
+  it('leaves an ask expired when its answer turn was in flight while the ceiling expired it', async () => {
+    const bothOpen: ReviewBody = {
+      ...reviewB,
+      asks: [
+        { gapIndex: 1, question: 'Which week is the load test booked for?' },
+        { gapIndex: 1, question: openQuestionB },
+      ],
+    };
+    const h = setup({
+      ...fullScript(12_390),
+      [turnIdOf('review', 'B')]: [outputOf(bothOpen, 12_390)],
+      [answerTurn('B', 1)]: [outputOf({ answer: 'Next week', citations: [] }, 400)],
+    });
+    await h.seal();
+    await h.queue.drain((event: TurnEvent) =>
+      event.turnId.endsWith(':answer') ? Promise.resolve({ status: 'done' }) : h.worker(event),
+    );
+    const inFlight = await h.work.begin({ collabId, turnId: answerTurn('A', 0) }, 'in-flight');
+    if (inFlight.kind !== 'claimed') throw new Error(`expected a claim, got ${inFlight.kind}`);
+    await h.worker({ collabId, turnId: answerTurn('B', 1) });
+    await h.worker({ collabId, turnId: answerTurn('B', 0) });
+    expect((await h.stateOf()).asks.find((ask) => ask.id === askId('A', 0))?.status).toBe(
+      'expired',
+    );
+    await h.work.finish(inFlight.turn, {
+      outcome: outputOf({
+        answer: 'The rollout plan owner books it',
+        citations: ['confluence:100'],
+      }),
+      objectIds: [],
+    });
+    const state = await h.stateOf();
+    const ask = state.asks.find((row) => row.id === askId('A', 0));
+    expect(ask?.status).toBe('expired');
+    expect(ask?.answer).toBeNull();
+    expect(state.log.map((entry) => entry.effectKey)).not.toContain(`answer:${askId('A', 0)}`);
+  });
+
   it('shares and declines a held item with one conditional update from held, so a repeat changes nothing and the other command is refused', async () => {
     const h = setup();
     await h.seal();
