@@ -294,7 +294,7 @@ The harness settles how Breakout Bubble compares with one agent given both lense
 
 ### 12. Stretch features
 
-`teamwork-graph-lens` adds a third `LensSource` behind the same interface, falling back to REST. `assignable-agent` needs a `rovo:agentConnector`, whose transport is a Forge Remote endpoint rather than a Forge function, so it needs an outside host, which the $0 budget and the egress guardrail rule out; it stays on the roadmap unless the owner approves a host ([0005](0005-scope-order.md)). `mcp-seat` adds a seat kind `mcp`: `approveBrief` queues no position turn for it, the outside client reads its `VisibleView` and calls the same `submitPosition` through `rovo:mcp` tools, so the citation check is unchanged.
+`teamwork-graph-lens` (built in PR-19) adds `TeamworkGraphLensSource`, which wraps `AccountLensSource` for a real account's lens: the graph finds the ids of up to 10 nearby objects and REST reads them as the user, and it falls back to REST alone when `TWG_LENS_QUERY_KEY` is unset or the query fails. Its scopes `read:graph:issue:jira` and `read:graph:page:confluence` need an org admin's approval. `assignable-agent` needs a `rovo:agentConnector`, whose transport is a Forge Remote endpoint rather than a Forge function, so it needs an outside host, which the $0 budget and the egress guardrail rule out; it stays on the roadmap unless the owner approves a host ([0005](0005-scope-order.md)), so PR-22 is skipped. `mcp-seat` adds a seat kind `mcp`: `approveBrief` queues no position turn for it, the outside client reads its `VisibleView` and calls the same `submitPosition` through `rovo:mcp` tools, so the citation check is unchanged. It is in progress (PR-20 engine, PR-21 tool handlers).
 
 ## Terms
 
