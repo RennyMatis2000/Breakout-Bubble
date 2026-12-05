@@ -46,3 +46,43 @@ jobs:
       - run: npm ci
 
       - run: npm run ci
+
+  tlc:
+    name: TLC formal check (collab.tla)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install tla2tools.jar 1.7.4 (checksum verified)
+        env:
+          TLA2TOOLS_URL: https://github.com/tlaplus/tlaplus/releases/download/v1.7.4/tla2tools.jar
+          TLA2TOOLS_SHA256: 936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88
+        run: |
+          dir="$RUNNER_TEMP/tlaplus"
+          mkdir -p "$dir"
+          curl -fsSL -o "$dir/tla2tools.jar" "$TLA2TOOLS_URL"
+          echo "$TLA2TOOLS_SHA256  $dir/tla2tools.jar" | sha256sum --check --strict
+
+      - name: TLC passes on the breakout flow and its sealed round (collab.cfg)
+        working-directory: docs/decisions/flows
+        run: |
+          "$JAVA_HOME_21_X64/bin/java" -XX:+UseParallelGC -cp "$RUNNER_TEMP/tlaplus/tla2tools.jar" tlc2.TLC \
+            -workers auto -metadir "$RUNNER_TEMP/tlc-pass" -config collab.cfg collab.tla
+
+      - name: TLC still finds the 4 Dec design's bugs (collab-unfixed.cfg)
+        working-directory: docs/decisions/flows
+        run: |
+          set +e
+          "$JAVA_HOME_21_X64/bin/java" -XX:+UseParallelGC -cp "$RUNNER_TEMP/tlaplus/tla2tools.jar" tlc2.TLC \
+            -workers auto -metadir "$RUNNER_TEMP/tlc-unfixed" -config collab-unfixed.cfg collab.tla \
+            > "$RUNNER_TEMP/unfixed.txt" 2>&1
+          status=$?
+          set -e
+          tail -n 40 "$RUNNER_TEMP/unfixed.txt"
+          if [ "$status" -eq 0 ] || ! grep -q 'is violated' "$RUNNER_TEMP/unfixed.txt"; then
+            echo "collab-unfixed.cfg passed: the model no longer shows a known bug" >&2
+            exit 1
+          fi
