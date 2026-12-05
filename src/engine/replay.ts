@@ -1,4 +1,4 @@
-import { offersReplay, replayIdOf } from '../domain';
+import { offersReplay, recordedSeats, replayIdOf } from '../domain';
 import type {
   BriefItem,
   Collab,
@@ -7,6 +7,7 @@ import type {
   EvidenceObject,
   IsoTime,
   Seat,
+  SeatId,
 } from '../domain';
 import type { EngineApi } from './api';
 import { refused, succeeded } from './core';
@@ -27,10 +28,15 @@ const replayRows = (state: CollabState, id: CollabId, at: IsoTime): ReplayRows =
   const { collab } = state;
   const own = <R extends { readonly collabId: CollabId }>(rows: readonly R[]): R[] =>
     rows.filter((row) => row.collabId === collab.id).map((row) => ({ ...row, collabId: id }));
+  const flipped = own(state.seats).some(
+    (row) => row.persona !== null && recordedSeats[row.persona] !== row.seat,
+  );
+  const seatOf = (seat: SeatId): SeatId => (flipped ? (seat === 'A' ? 'B' : 'A') : seat);
   return {
     collab: {
       ...collab,
       id,
+      initiatorSeat: seatOf(collab.initiatorSeat),
       activeKey: null,
       replayed: true,
       phase: 'sealing',
@@ -44,8 +50,12 @@ const replayRows = (state: CollabState, id: CollabId, at: IsoTime): ReplayRows =
       reopenReason: null,
       createdAt: at,
     },
-    seats: own(state.seats),
-    evidence: own(state.evidence),
+    seats: own(state.seats).map((row) => ({ ...row, seat: seatOf(row.seat) })),
+    evidence: own(state.evidence).map((row) => ({
+      ...row,
+      seat: seatOf(row.seat),
+      readers: { A: row.readers[seatOf('A')], B: row.readers[seatOf('B')] },
+    })),
     briefItems: own(state.briefItems),
   };
 };
@@ -55,8 +65,10 @@ const replayRows = (state: CollabState, id: CollabId, at: IsoTime): ReplayRows =
  * quota, a participant opens its replay: a separate demo collab with `replayed` set, no
  * `active_key` and the id `replayIdOf` derives from the waiting collab's, holding the waiting
  * collab's seats, stored lenses and approved brief, so its recorded replies' seed keys resolve to
- * the same objects. It starts in `sealing`, and every model call of it carries `replayed`, so the
- * replay route answers from the scenario's recorded run, no provider is called, and every
+ * the same objects. Each persona takes its seat in `recordedSeats`: when the player invited the
+ * other persona, every seat, evidence row and reader set and the initiator seat swap, so a recorded
+ * review's seat-named target still names the other persona's claim. It starts in `sealing`, and
+ * every model call of it carries `replayed`, so the replay route answers from the scenario's recorded run, no provider is called, and every
  * citation, sharing and echo check runs as on any breakout. The rows go in with `INSERT IGNORE`,
  * the collab row last, so a second press, a retried call, two presses at once or a press after a
  * crash between the inserts all converge on the one replay, which a later press returns even once

@@ -6,6 +6,7 @@ import type {
   ObjectId,
   OpenLenses,
   PanelView,
+  PersonaId,
   RecordedReply,
   RecordedRun,
 } from '../domain';
@@ -45,7 +46,7 @@ const lensObject = (objectId: ObjectId, seedKey: string, title: string): LensObj
 
 const workItem = lensObject('jira:KAN-1', 'sync-1', 'Settings sync rollout');
 
-const demoLenses: OpenLenses = {
+const demoLenses: Extract<OpenLenses, { kind: 'demo' }> = {
   kind: 'demo',
   scenarioId: 'settings-sync',
   workItem,
@@ -71,6 +72,11 @@ const demoLenses: OpenLenses = {
     readableByOther: [],
   },
 };
+
+const lensesWith = (invitee: PersonaId): OpenLenses =>
+  invitee === 'sam'
+    ? demoLenses
+    : { ...demoLenses, initiator: demoLenses.other, other: demoLenses.initiator };
 
 const realLenses: OpenLenses = {
   kind: 'real',
@@ -217,15 +223,15 @@ const setup = (run: RecordedRun) => {
   };
   const panelOf = (collabId: string, actor: Actor = asA): Promise<PanelView> =>
     engine.panel({ workItemKey: 'KAN-1', collabId, actor });
-  const openDemo = () =>
+  const openDemo = (invitee: PersonaId = 'sam') =>
     engine.openCollab({
       workItemKey: 'KAN-1',
       actor: asA,
-      other: { kind: 'persona', persona: 'sam' },
-      readLenses: () => Promise.resolve(demoLenses),
+      other: { kind: 'persona', persona: invitee },
+      readLenses: () => Promise.resolve(lensesWith(invitee)),
     });
-  const waitForQuota = async () => {
-    expect(await openDemo()).toMatchObject({ ok: true, collabId: waitingId });
+  const waitForQuota = async (invitee: PersonaId = 'sam') => {
+    expect(await openDemo(invitee)).toMatchObject({ ok: true, collabId: waitingId });
     const approved = await engine.approveBrief({
       collabId: waitingId,
       actor: asA,
@@ -341,6 +347,60 @@ describe('watching a recorded run', () => {
         player: 'acc-1',
       }),
     ).toEqual([]);
+  });
+
+  it('opens the replay of a demo started with Alex as the invitee in the recorded seats, so it reaches its decisions with no provider call', async () => {
+    const h = setup(decisionRun);
+    await h.waitForQuota('alex');
+    const waiting = await h.stateOf(waitingId);
+    const personaOf = (seat: string) => waiting.seats.find((row) => row.seat === seat)?.persona;
+    expect([personaOf('A'), personaOf('B'), waiting.collab.initiatorSeat]).toEqual([
+      'sam',
+      'alex',
+      'A',
+    ]);
+    const calls = h.sent.length;
+
+    expect(await h.press(asB)).toMatchObject({ ok: true, collabId: replayId, phase: 'sealing' });
+    const opened = await h.stateOf(replayId);
+    expect(opened.collab.initiatorSeat).toBe('B');
+    expect(opened.seats.map((row) => [row.seat, row.persona]).toSorted()).toEqual([
+      ['A', 'alex'],
+      ['B', 'sam'],
+    ]);
+    const swapped = { A: 'B', B: 'A' } as const;
+    expect(
+      opened.evidence.map((row) => [row.objectId, row.seat, row.readers.A, row.readers.B]),
+    ).toEqual(
+      waiting.evidence.map((row) => [
+        row.objectId,
+        swapped[row.seat],
+        row.readers.B,
+        row.readers.A,
+      ]),
+    );
+    expect(opened.briefItems.map((item) => [item.objectId, item.status])).toEqual(
+      waiting.briefItems.map((item) => [item.objectId, item.status]),
+    );
+    const asSam = await h.panelOf(replayId, asB);
+    expect(asSam).toMatchObject({
+      phase: 'sealing',
+      initiatorSeat: 'B',
+      viewer: { actingAs: 'B' },
+      seats: { A: { persona: 'alex' }, B: { persona: 'sam' } },
+    });
+
+    await h.queue.drain(h.worker);
+    const escalated = await h.stateOf(replayId);
+    expect(escalated.turns.filter((turn) => turn.status !== 'done')).toEqual([]);
+    expect(escalated.collab.phase).toBe('escalated');
+    expect(escalated.holds).toEqual([
+      expect.objectContaining({ itemKind: 'answer', seat: 'B', status: 'held' }),
+    ]);
+    await h.decideAll(replayId);
+    await h.queue.drain(h.worker);
+    expect((await h.stateOf(replayId)).collab.phase).toBe('closed');
+    expect(h.sent).toHaveLength(calls);
   });
 
   it('returns the one replay to a second press, to two presses at once and to a press after a crash', async () => {

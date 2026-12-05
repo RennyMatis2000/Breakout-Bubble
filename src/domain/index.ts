@@ -62,7 +62,7 @@ export {
 export { routeOwner } from './routing';
 export { briefKinds, evidenceLimits, neverTrimmed, promptBudget, trimOrder } from './budget';
 export { budgetPrompt } from './prompt';
-export { resolveSeedRefs, seedObjectsOf, seedRefPrefix } from './replay';
+export { recordedSeats, resolveSeedRefs, seedObjectsOf, seedRefPrefix } from './replay';
 export {
   isObjectId,
   modelTools,
