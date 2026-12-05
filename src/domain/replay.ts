@@ -1,4 +1,11 @@
-import type { EvidenceObject, ObjectId } from './types';
+import type { EvidenceObject, ObjectId, PersonaId, SeatId } from './types';
+
+/**
+ * The seat each persona holds in every recorded run and check set. A recorded review names the
+ * claim it targets by seat, as in `B:0`, while its reply is found by persona, so a replay seats the
+ * personas this way whichever of them the player invited.
+ */
+export const recordedSeats: Readonly<Record<PersonaId, SeatId>> = { alex: 'A', sam: 'B' };
 
 /** How a recorded reply cites an object: `seed:<seedKey>`, since the seeded objects' ids differ on every site. */
 export const seedRefPrefix = 'seed:';

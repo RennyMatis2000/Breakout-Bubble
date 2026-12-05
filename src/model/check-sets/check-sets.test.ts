@@ -1,9 +1,18 @@
 import { readdirSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { echo, parsePosition, replyParsers, resolveSeedRefs } from '../../domain';
+import { echo, parsePosition, recordedSeats, replyParsers, resolveSeedRefs } from '../../domain';
 import { checkSetFiles, parseCheckSet } from './index';
 
 const reply = { kind: 'position', persona: 'alex', index: 0, mode: 'normal', output: {} };
+
+const gapTargets = (output: unknown): readonly unknown[] => {
+  const gaps = typeof output === 'object' && output !== null && 'gaps' in output ? output.gaps : [];
+  return Array.isArray(gaps)
+    ? gaps.map((gap: unknown) =>
+        typeof gap === 'object' && gap !== null && 'targetClaim' in gap ? gap.targetClaim : null,
+      )
+    : [];
+};
 
 describe('the check sets', () => {
   it('list every file in src/model/check-sets under its name, and each parses', () => {
@@ -43,6 +52,21 @@ describe('the check sets', () => {
       ['alex', 'devils-advocate'],
       ['sam', 'devils-advocate'],
     ]);
+  });
+
+  it('target in every review a claim of the seat recordedSeats gives the other persona', () => {
+    const targets = Object.values(checkSetFiles).flatMap((file) =>
+      (parseCheckSet(file)?.replies ?? [])
+        .filter((row) => row.kind === 'review')
+        .flatMap((row) => {
+          const other = recordedSeats[row.persona === 'alex' ? 'sam' : 'alex'];
+          return gapTargets(row.output).map((target) => [target, other]);
+        }),
+    );
+    expect(targets).not.toHaveLength(0);
+    for (const [target, other] of targets) {
+      expect([target, other]).toEqual([expect.stringMatching(/^[AB]:\d+$/), String(target)[0]]);
+    }
   });
 
   it.each([

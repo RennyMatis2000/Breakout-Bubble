@@ -33,6 +33,7 @@ export {
   decisionIdOf,
   gapIdOf,
   nextUtcMidnight,
+  offersReplay,
   phaseTable,
   plan,
   planIsEmpty,
@@ -41,6 +42,7 @@ export {
   publishTurnOf,
   pushLapseSeconds,
   queuedTurn,
+  replayIdOf,
   resolution,
   resolvableGaps,
   resultKeyOf,
@@ -60,7 +62,7 @@ export {
 export { routeOwner } from './routing';
 export { briefKinds, evidenceLimits, neverTrimmed, promptBudget, trimOrder } from './budget';
 export { budgetPrompt } from './prompt';
-export { resolveSeedRefs, seedObjectsOf, seedRefPrefix } from './replay';
+export { recordedSeats, resolveSeedRefs, seedObjectsOf, seedRefPrefix } from './replay';
 export {
   isObjectId,
   modelTools,
