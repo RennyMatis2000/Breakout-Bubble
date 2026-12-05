@@ -178,7 +178,7 @@ flowchart TD
 - [ ] **Unit verification:** The two H18 probes, `budgetPrompt(state: CollabState)` in `src/domain/prompt.ts` and a turn builder passing `state.evidence` as `readonly VisibleObject[]` to a prompt function, each fail `tsc`, ESLint or dependency-cruiser; a mutation run that strips the brand is killed; `PR-1`'s unit tests and the `test:live` skip path still pass; `npm run ci` passes; FSRT is run and its findings reported.
 - [ ] **Live verification:** n/a: no deployed surface changes, and the model routes' live check (`npm run test:live`) runs as before.
 - [ ] **Perf verification:** n/a.
-- [ ] **Review:** `PR-0`'s round-3 fix. Under the 3-review cap it is proved by run and not re-reviewed; its PR body says "fixed after round 3, proved by run, not re-reviewed" and `Refs #1` (`PR-0`'s issue).
+- [ ] **Review:** `PR-0`'s round-3 fix, reviewed in normal rounds (the owner's decision, 5 Dec 2026): at most 3, by Codex, or by the independent adversarial Opus 5.5 reviewer at xhigh effort only when Codex is unavailable. Its PR body says `Refs #1` (`PR-0`'s issue).
 
 ## PR-4: `site-setup` — Demo scenarios, idempotent seeder and admin page
 
