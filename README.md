@@ -211,6 +211,7 @@ Do not set `REPLAY_SET` on a site that judges use. It is only for live checks on
 
 - [Decision summary](docs/decisions/README.md): the goal, the features and the decision records.
 - [Architecture](docs/decisions/architecture.md): the diagrams, modules, data model, flows and terms.
+- [Solution design](docs/solution-design.md): where each part runs, its tech stack and versions, and how the modules and files fit together (C4 model).
 - [Breakout flow](docs/decisions/flows/collab.md): the state chart of a breakout and the rules that TLC checks.
 - [Plan](docs/decisions/plan.md): the pull requests in landing order.
 - [Guardrails](docs/decisions/guardrails.md): each rule and the check that enforces it.
