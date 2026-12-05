@@ -35,6 +35,10 @@ export const scopesForCalls: readonly {
     call: 'GET /wiki/rest/api/content/search, the lens CQL searches',
     anyOf: [['search:confluence']],
   },
+  {
+    call: 'POST /graphql/twg as the present user, the Teamwork Graph lens query over JiraWorkItem and ConfluencePage nodes, where a missing scope returns empty results instead of an error',
+    anyOf: [['read:graph:issue:jira', 'read:graph:page:confluence']],
+  },
 ];
 
 type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
