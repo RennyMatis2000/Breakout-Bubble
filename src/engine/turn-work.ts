@@ -5,6 +5,7 @@ import {
   checkCitations,
   checkTargets,
   collabTokens,
+  isMcpSeat,
   parseAnswer,
   parseReview,
   plan,
@@ -202,6 +203,10 @@ export const turnWorkOf = (core: Core): TurnWork => {
     const { kind, seat } = turn;
     if (kind !== 'publish' && seat === null) {
       logger.warn('turn.unsupported', { turnId: turn.id, kind });
+      return settled;
+    }
+    if (kind === 'position' && seat !== null && isMcpSeat(state, seat)) {
+      logger.warn('turn.mcp-seat', { collabId: event.collabId, turnId: turn.id, seat });
       return settled;
     }
     const resultKey = resultKeyOf(turn);

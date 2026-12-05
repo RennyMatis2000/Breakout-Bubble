@@ -259,6 +259,18 @@ export const positionWhileLeased = (row: Position, leaseToken: string): Statemen
     [row.turnId, leaseToken],
   );
 
+/** Inserts a position an outside MCP client submitted only while its seat is of kind `mcp` and its collab is `sealing`, in one statement. */
+export const externalPosition = (row: Position): Statement => {
+  const s = quote('seat');
+  const c = quote('collab');
+  return insertWhere(
+    'position',
+    [row as unknown as Fields],
+    `SELECT 1 FROM ${s} JOIN ${c} ON ${c}.${quote('id')} = ${s}.${quote('collab_id')} WHERE ${s}.${quote('collab_id')} = ? AND ${s}.${quote('seat')} = ? AND ${s}.${quote('kind')} = 'mcp' AND ${c}.${quote('phase')} = 'sealing'`,
+    [row.collabId, row.seat],
+  );
+};
+
 /** Inserts a review only while its turn is `running` under the lease token, in one statement. */
 export const reviewWhileLeased = (row: Review, leaseToken: string): Statement =>
   insertWhere(
@@ -421,6 +433,11 @@ export class SqlCollabStore {
 
   insertPositionWhileLeased(row: Position, leaseToken: string): Promise<number> {
     const statement = positionWhileLeased(row, leaseToken);
+    return this.sql.modify(statement.query, statement.params);
+  }
+
+  insertExternalPosition(row: Position): Promise<number> {
+    const statement = externalPosition(row);
     return this.sql.modify(statement.query, statement.params);
   }
 

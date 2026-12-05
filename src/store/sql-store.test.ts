@@ -1,5 +1,32 @@
 import { describe, expect, it } from 'vitest';
-import { positionWhileLeased, updateStatement } from './sql-store';
+import { externalPosition, positionWhileLeased, updateStatement } from './sql-store';
+
+describe('externalPosition', () => {
+  it('inserts an outside MCP client’s position only while its seat is mcp and its collab is sealing, in one statement', () => {
+    const row = {
+      collabId: 'c1',
+      seat: 'B',
+      stance: 'Wait',
+      claims: [{ id: 'B:0', text: 'No load test yet', citations: ['confluence:201'] }],
+      sealedAt: '2026-12-05T09:05:00.000Z',
+      turnId: 'c1:position:B',
+    } as const;
+    const { query, params } = externalPosition(row);
+    expect(query).toBe(
+      "INSERT IGNORE INTO `position` (`collab_id`, `seat`, `stance`, `claims`, `sealed_at`, `turn_id`) SELECT * FROM (SELECT ? AS c0, ? AS c1, ? AS c2, CAST(? AS JSON) AS c3, ? AS c4, ? AS c5) AS v WHERE EXISTS (SELECT 1 FROM `seat` JOIN `collab` ON `collab`.`id` = `seat`.`collab_id` WHERE `seat`.`collab_id` = ? AND `seat`.`seat` = ? AND `seat`.`kind` = 'mcp' AND `collab`.`phase` = 'sealing')",
+    );
+    expect(params).toEqual([
+      'c1',
+      'B',
+      'Wait',
+      JSON.stringify(row.claims),
+      '2026-12-05T09:05:00.000Z',
+      'c1:position:B',
+      'c1',
+      'B',
+    ]);
+  });
+});
 
 describe('positionWhileLeased', () => {
   it('inserts a position only while its turn is running under the consumer’s lease token', () => {

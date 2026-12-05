@@ -231,6 +231,16 @@ export class InMemoryStore implements CollabStore {
     return leased ? this.insert('position', [row]) : Promise.resolve(0);
   }
 
+  insertExternalPosition(row: Position): Promise<number> {
+    const external = this.tables.seat.some(
+      (seat) => seat.collabId === row.collabId && seat.seat === row.seat && seat.kind === 'mcp',
+    );
+    const sealing = this.tables.collab.some(
+      (collab) => collab.id === row.collabId && collab.phase === 'sealing',
+    );
+    return external && sealing ? this.insert('position', [row]) : Promise.resolve(0);
+  }
+
   insertReviewWhileLeased(row: Review, leaseToken: string): Promise<number> {
     const leased = this.tables.turn.some(
       (turn) =>
