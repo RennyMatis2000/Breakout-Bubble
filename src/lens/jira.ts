@@ -4,6 +4,7 @@ import { seedTagAliases, seedTagKey } from '../domain';
 import type { LensActor, Rest } from './rest';
 import {
   adfText,
+  chunks,
   field,
   isNumericId,
   isOk,
@@ -22,6 +23,7 @@ export const jiraLimits = {
   comments: 100,
   bulkFetchChunk: 1_000,
   commentListChunk: 1_000,
+  commentListPages: 10,
 } as const;
 
 /** The collab's work item as one read returned it. */
@@ -49,6 +51,8 @@ export interface CommentRead {
 /** A work item a search or bulk fetch returned. */
 export interface IssueRead {
   readonly key: string;
+  /** Its numeric id, or null when the response left it out. */
+  readonly id: string | null;
   readonly summary: string;
   readonly excerpt: string;
   readonly seedTag: unknown;
@@ -109,8 +113,10 @@ const issueOf = (issue: unknown): IssueRead | null => {
   const key = keyOf(issue);
   if (key === null) return null;
   const fields = field(issue, 'fields');
+  const id = text(field(issue, 'id'));
   return {
     key,
+    id: isNumericId(id) ? id : null,
     summary: text(field(fields, 'summary')) ?? key,
     excerpt: adfText(field(fields, 'description')),
     seedTag: seedTagOf(issue),
@@ -193,7 +199,7 @@ export const readComments = async (rest: Rest, key: string): Promise<readonly Co
 
 const pageIdPattern = /(?:pageId=|\/pages\/)([1-9][0-9]{0,18})(?:\D|$)/;
 
-/** The ids of the Confluence pages a work item's remote links point to. */
+/** The ids of the Confluence pages a work item's remote links point to, the first `jiraLimits.linkedWorkItems` of them. */
 export const readLinkedPageIds = async (
   rest: Rest,
   as: LensActor,
@@ -210,13 +216,8 @@ export const readLinkedPageIds = async (
       .map((value) => (value === null ? null : (pageIdPattern.exec(value)?.[1] ?? null)))
       .filter(isNumericId),
   );
-  return [...new Set(ids)];
+  return [...new Set(ids)].slice(0, jiraLimits.linkedWorkItems);
 };
-
-const chunks = <T>(items: readonly T[], size: number): readonly (readonly T[])[] =>
-  Array.from({ length: Math.ceil(items.length / size) }, (_, index) =>
-    items.slice(index * size, (index + 1) * size),
-  );
 
 /**
  * Fetches work items by key in batches. Jira leaves out every work item the caller cannot browse,
@@ -279,25 +280,79 @@ export const searchScenario = async (
   return issues;
 };
 
-/** Comments by id with their properties, read as the app; each keeps the work item the search found it on. */
+/** The work item a comment is asked for on: its key, and its numeric id when a read returned it. */
+export interface WorkItemRef {
+  readonly key: string;
+  readonly id: string | null;
+}
+
+const commentSelfPattern = /\/issue\/([^/?#]+)\/comment\/([1-9][0-9]{0,18})$/;
+
+const isOn = (comment: unknown, id: string, workItem: WorkItemRef): boolean => {
+  const match = commentSelfPattern.exec(text(field(comment, 'self')) ?? '');
+  return (
+    match !== null &&
+    match[2] === id &&
+    (match[1] === workItem.key || (workItem.id !== null && match[1] === workItem.id))
+  );
+};
+
+const commentListRoute = (withTags: boolean, startAt: number) => {
+  const query = new URLSearchParams({
+    ...(withTags ? { expand: 'properties' } : {}),
+    ...(startAt === 0 ? {} : { startAt: String(startAt) }),
+  });
+  return query.toString() === ''
+    ? route`/rest/api/3/comment/list`
+    : route`/rest/api/3/comment/list?${query}`;
+};
+
+/**
+ * Comments by id through every page of `POST /rest/api/3/comment/list`, as the app or the present
+ * user. Jira returns only the comments the caller can see, visibility restrictions applied, so a
+ * comment counts as found only when it comes back under its id on the work item it was asked on. A
+ * failed or malformed page, or more than `commentListPages` pages for one chunk of ids, fails the
+ * whole read.
+ */
 export const listComments = async (
   rest: Rest,
-  workItemOf: ReadonlyMap<string, string>,
-): Promise<readonly CommentRead[]> => {
-  const ids = [...workItemOf.keys()]
-    .filter((id) => Number.isSafeInteger(Number(id)))
-    .slice(0, jiraLimits.commentListChunk);
-  if (ids.length === 0) return [];
-  const body = await sendOrThrow(rest, {
-    product: 'jira',
-    as: 'app',
-    method: 'POST',
-    route: route`/rest/api/3/comment/list?${new URLSearchParams({ expand: 'properties' })}`,
-    body: { ids: ids.map(Number) },
-  });
-  return list(field(body, 'values')).flatMap((comment) => {
-    const workItemKey = workItemOf.get(text(field(comment, 'id')) ?? '');
-    const read = workItemKey === undefined ? null : commentOf(comment, workItemKey);
-    return read === null ? [] : [read];
-  });
+  as: LensActor,
+  asked: ReadonlyMap<string, WorkItemRef>,
+  withTags: boolean,
+): Promise<BatchOutcome<CommentRead>> => {
+  const found = new Map<string, CommentRead>();
+  const ids = [...asked.keys()].filter((id) => isNumericId(id) && Number.isSafeInteger(Number(id)));
+  for (const chunk of chunks(ids, jiraLimits.commentListChunk)) {
+    let startAt = 0;
+    for (let page = 0; ; page += 1) {
+      if (page === jiraLimits.commentListPages) return { ok: false, code: 'too-many-pages' };
+      const response = await rest.send({
+        product: 'jira',
+        as,
+        method: 'POST',
+        route: commentListRoute(withTags, startAt),
+        body: { ids: chunk.map(Number) },
+      });
+      if (!isOk(response)) return { ok: false, code: `http-${response.status}` };
+      const values = field(response.body, 'values');
+      const isLast = field(response.body, 'isLast');
+      if (
+        !Array.isArray(values) ||
+        typeof isLast !== 'boolean' ||
+        field(response.body, 'startAt') !== startAt ||
+        (!isLast && values.length === 0)
+      )
+        return { ok: false, code: 'malformed-page' };
+      for (const comment of values) {
+        const id = text(field(comment, 'id'));
+        const workItem = id === null ? undefined : asked.get(id);
+        if (id === null || workItem === undefined || !isOn(comment, id, workItem)) continue;
+        const read = commentOf(comment, workItem.key);
+        if (read !== null) found.set(read.id, read);
+      }
+      if (isLast) break;
+      startAt += values.length;
+    }
+  }
+  return { ok: true, found };
 };

@@ -1,7 +1,7 @@
 import { route } from '@forge/api';
 import { seedTagKey } from '../domain';
 import type { LensActor, LensResponse, Rest } from './rest';
-import { field, isNumericId, isOk, list, storageText, text } from './rest';
+import { chunks, field, isNumericId, isOk, list, storageText, text } from './rest';
 
 /** The bounds of every Confluence search. */
 export const confluenceLimits = { pageSize: 100, scenarioPages: 3 } as const;
@@ -89,6 +89,45 @@ export const searchPages = async (
     if (cursor === null) break;
   }
   return { kind: 'found', pages: found };
+};
+
+/** Runs several CQL searches of one page each and joins what they found: any failure fails them all, else any absence makes Confluence absent. */
+export const searchEach = async (
+  rest: Rest,
+  as: LensActor,
+  cqls: readonly string[],
+  expand: string,
+): Promise<SearchOutcome> => {
+  const outcomes = await Promise.all(cqls.map((cql) => searchPages(rest, as, cql, expand)));
+  const failed = outcomes.find((outcome) => outcome.kind === 'failed');
+  if (failed !== undefined) return failed;
+  const pages = new Map<string, PageRead>();
+  for (const outcome of outcomes) {
+    if (outcome.kind !== 'found') return outcome;
+    for (const page of outcome.pages) if (!pages.has(page.id)) pages.set(page.id, page);
+  }
+  return { kind: 'found', pages: [...pages.values()] };
+};
+
+/** What a batch page check found: the ids the caller can read, Confluence absent, or another failure. */
+export type PageCheck =
+  | { readonly kind: 'found'; readonly ids: ReadonlySet<string> }
+  | { readonly kind: 'absent' | 'failed'; readonly code: string };
+
+/** Which of the page ids the caller can read now, one CQL `id in (...)` per `pageSize` ids; only an id returned exactly as asked counts. */
+export const readablePages = async (
+  rest: Rest,
+  as: LensActor,
+  ids: readonly string[],
+): Promise<PageCheck> => {
+  const readable = new Set<string>();
+  for (const chunk of chunks([...new Set(ids)].filter(isNumericId), confluenceLimits.pageSize)) {
+    const outcome = await searchPages(rest, as, `type = page and id in (${chunk.join(',')})`, '');
+    if (outcome.kind !== 'found') return outcome;
+    const asked = new Set(chunk);
+    for (const page of outcome.pages) if (asked.has(page.id)) readable.add(page.id);
+  }
+  return { kind: 'found', ids: readable };
 };
 
 /** A CQL string literal. */

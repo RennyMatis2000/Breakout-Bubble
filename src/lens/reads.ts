@@ -77,10 +77,14 @@ const presentUser = async (rest: Rest, expected: string): Promise<string> => {
 const openDemo = async (
   rest: Rest,
   scenarios: readonly LensScenario[],
-  workItemKey: string,
+  request: OpenLensRequest,
   other: PersonaId,
 ): Promise<OpenLenses> => {
-  const workItem = await readWorkItem(rest, 'user', workItemKey);
+  const { workItemKey } = request;
+  const [, workItem] = await Promise.all([
+    presentUser(rest, request.initiator),
+    readWorkItem(rest, 'user', workItemKey),
+  ]);
   const tag = parseSeedTag(workItem.seedTag);
   if (tag?.persona !== null) throw new LensError('not-a-demo-work-item');
   const scenario = scenarios.find((cast) => cast.id === tag.scenarioId);
@@ -148,16 +152,17 @@ const openReal = async (
 };
 
 /**
- * The three lens reads of Flow 2. A demo open reads the work item as the initiator, so nobody opens
- * a breakout on a work item they cannot read, then both persona lenses as the app with readers from
- * the tags. Every real read runs as the present user, who must be the account the request names,
- * so a lens or a reader check never runs for anyone but the person present.
+ * The three lens reads of Flow 2. Every read, demo or real, runs while the account the request
+ * names is the present user, and refuses otherwise. A demo open reads the work item as the
+ * initiator, so nobody opens a breakout on a work item they cannot read, then both persona lenses
+ * as the app with readers from the tags, keeping only the objects the initiator can read now. A
+ * real read runs every lens read and reader check as the present user.
  */
 export const createLensReads = (deps: LensDeps): LensReads => ({
   readForOpen: (request: OpenLensRequest): Promise<OpenLenses> =>
     run(deps, 'open', request.workItemKey, (rest) =>
       request.other.kind === 'persona'
-        ? openDemo(rest, deps.scenarios, request.workItemKey, request.other.persona)
+        ? openDemo(rest, deps.scenarios, request, request.other.persona)
         : openReal(rest, request, request.other.accountId),
     ),
   readForAccept: (request: AcceptLensRequest): Promise<AcceptLenses> =>

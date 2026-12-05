@@ -59,6 +59,21 @@ const cql = (as: string, query: string, expand: string) =>
     ...(expand === '' ? {} : { expand }),
   })}`;
 const myself = 'user jira GET /rest/api/3/myself';
+const commentList = (
+  as: string,
+  commentIds: readonly number[],
+  { tags = false, startAt = 0 }: { readonly tags?: boolean; readonly startAt?: number } = {},
+) => {
+  const query = q({
+    ...(tags ? { expand: 'properties' } : {}),
+    ...(startAt === 0 ? {} : { startAt: String(startAt) }),
+  });
+  return `${as} jira POST /rest/api/3/comment/list${query === '' ? '' : `?${query}`} ${JSON.stringify({ ids: commentIds })}`;
+};
+const commentPage = (values: readonly unknown[], startAt = 0, isLast = true): LensResponse =>
+  ok({ startAt, maxResults: 1000, total: values.length, isLast, values });
+const commentSelf = (issueId: string, commentId: string) =>
+  `https://example.atlassian.net/rest/api/3/issue/${issueId}/comment/${commentId}`;
 
 const issue = (key: string, summary: string, extra: Record<string, unknown> = {}) => ({
   key,
@@ -96,9 +111,15 @@ describe('the lenses of two real accounts on recorded Jira and Confluence respon
   });
   const kan2 = issue('KAN-2', 'Migrate clients');
   const sec7 = issue('SEC-7', 'Security review of v1 tokens');
-  const ordinary = { id: '10001', body: doc('Clients move by March.') };
+  const kan1Checked = { ...issue('KAN-1', 'Retire API v1'), id: '10100' };
+  const ordinary = {
+    id: '10001',
+    self: commentSelf('10100', '10001'),
+    body: doc('Clients move by March.'),
+  };
   const internal = {
     id: '10002',
+    self: commentSelf('10100', '10002'),
     body: doc('Legal hold on the v1 audit logs.'),
     visibility: { type: 'role', value: 'Administrators', identifier: 'Administrators' },
   };
@@ -125,11 +146,12 @@ describe('the lenses of two real accounts on recorded Jira and Confluence respon
       _links: {},
     }),
     [bulkFetch('user', ['KAN-2', 'KAN-1'], ['summary'])]: ok({
-      issues: [issue('KAN-1', 'Retire API v1'), kan2],
+      issues: [kan1Checked, kan2],
     }),
     [cql('user', 'type = page and id in (501,503)', '')]: ok({
       results: [page('501', 'Retirement plan'), page('503', 'Quarterly roadmap')],
     }),
+    [commentList('user', [10001])]: commentPage([ordinary]),
   };
   const asBen: Recorded = {
     ...shared,
@@ -142,11 +164,12 @@ describe('the lenses of two real accounts on recorded Jira and Confluence respon
     [getComments('KAN-1')]: ok({ comments: [ordinary], total: 1 }),
     [cql('user', pageQuery, 'body.storage')]: ok({ results: [open501, mention503], _links: {} }),
     [bulkFetch('user', ['KAN-2', 'SEC-7', 'KAN-1'], ['summary'])]: ok({
-      issues: [issue('KAN-1', 'Retire API v1'), kan2],
+      issues: [kan1Checked, kan2],
     }),
     [cql('user', 'type = page and id in (501,502,503)', '')]: ok({
       results: [page('501', 'Retirement plan'), page('503', 'Quarterly roadmap')],
     }),
+    [commentList('user', [10001])]: commentPage([ordinary]),
   };
   const anaCanRead: ReadonlySet<ObjectId> = new Set<ObjectId>([
     'jira:KAN-1',
@@ -241,7 +264,7 @@ describe('the lenses of two real accounts on recorded Jira and Confluence respon
       'confluence:501',
       'confluence:503',
     ]);
-    expect(site.calls).toHaveLength(8);
+    expect(site.calls).toHaveLength(9);
   });
 
   it('checks as the initiator at approve which of the invitee objects they can read', async () => {
@@ -259,7 +282,7 @@ describe('the lenses of two real accounts on recorded Jira and Confluence respon
     }).readForApprove({ workItemKey: 'KAN-1', initiator: ana.accountId, inviteeObjects });
     expect(site.unrecorded).toEqual([]);
     expect(approved.inviteeReadable).toEqual(ids(inviteeObjects));
-    expect(site.calls).toHaveLength(3);
+    expect(site.calls).toHaveLength(4);
   });
 
   it('puts no object in a lens or a readers set that its person cannot read', async () => {
@@ -280,18 +303,88 @@ describe('the lenses of two real accounts on recorded Jira and Confluence respon
     expect(accepted.initiatorReadable).not.toContain('jira-comment:10002');
   });
 
-  it('refuses to read for an account that is not the person present', async () => {
+  it('refuses a real open, an accept or an approve for an account that is not the person present', async () => {
     const reads = createLensReads({
-      request: recordedSite(asBen).request,
+      request: recordedSite({ ...asAna, ...asBen, [otherAccountQuery]: ok(ben) }).request,
       scenarios: [],
       logger: quietLogger,
     });
+    await expect(
+      reads.readForOpen({
+        workItemKey: 'KAN-1',
+        initiator: ana.accountId,
+        other: { kind: 'account', accountId: ben.accountId },
+      }),
+    ).rejects.toThrow(new LensError('not-the-present-user'));
     await expect(
       reads.readForAccept({ workItemKey: 'KAN-1', invitee: ana.accountId, initiatorObjects: [] }),
     ).rejects.toThrow(new LensError('not-the-present-user'));
     await expect(
       reads.readForApprove({ workItemKey: 'KAN-1', initiator: ana.accountId, inviteeObjects: [] }),
     ).rejects.toThrow(new LensError('not-the-present-user'));
+  });
+
+  it('marks a JSM internal comment restricted in the lens, so it stays with its own seat', async () => {
+    const jsdInternal = {
+      id: '10003',
+      self: commentSelf('10100', '10003'),
+      body: doc('Customer is on the legacy plan.'),
+      jsdPublic: false,
+    };
+    const site = recordedSite({
+      ...asAna,
+      [getComments('KAN-1')]: ok({ comments: [ordinary, jsdInternal], total: 2 }),
+    });
+    const lenses = await createLensReads({
+      request: site.request,
+      scenarios: [],
+      logger: quietLogger,
+    }).readForOpen({
+      workItemKey: 'KAN-1',
+      initiator: ana.accountId,
+      other: { kind: 'account', accountId: ben.accountId },
+    });
+    if (lenses.kind !== 'real') throw new Error('expected a real open');
+    const restrictedOf = (id: ObjectId) =>
+      lenses.initiator.lens.objects.find((o) => o.objectId === id)?.restricted;
+    expect([restrictedOf('jira-comment:10001'), restrictedOf('jira-comment:10003')]).toEqual([
+      false,
+      true,
+    ]);
+  });
+
+  it('puts at most the first 100 remote-linked pages into one CQL', async () => {
+    const linkedIds = Array.from({ length: 3000 }, (_, index) => String(700_000 + index));
+    const firstHundred = linkedIds.slice(0, 100).join(',');
+    const site = recordedSite({
+      ...asAna,
+      [getRemoteLinks('user', 'KAN-1')]: ok(linkedIds.map(remoteLink)),
+      [cql(
+        'user',
+        `type = page and (id in (${firstHundred}) or text ~ "\\"KAN-1\\"")`,
+        'body.storage',
+      )]: ok({ results: [page('700000', 'First linked page'), mention503], _links: {} }),
+    });
+    const lenses = await createLensReads({
+      request: site.request,
+      scenarios: [],
+      logger: quietLogger,
+    }).readForOpen({
+      workItemKey: 'KAN-1',
+      initiator: ana.accountId,
+      other: { kind: 'account', accountId: ben.accountId },
+    });
+    if (lenses.kind !== 'real') throw new Error('expected a real open');
+    expect(site.unrecorded).toEqual([]);
+    expect(site.calls).toHaveLength(7);
+    expect(
+      lenses.initiator.lens.objects
+        .filter((o) => o.kind === 'page')
+        .map((o) => [o.objectId, o.linkedToWorkItem]),
+    ).toEqual([
+      ['confluence:700000', true],
+      ['confluence:503', false],
+    ]);
   });
 
   it('degrades to a Jira-only lens with no_confluence when Confluence is absent', async () => {
@@ -329,13 +422,77 @@ describe('the reader check', () => {
       .then((result) => ({ ...result, site }));
   };
 
+  const kan1 = ok({ issues: [{ ...issue('KAN-1', 'Retire'), id: '10100' }] });
+  const onKan1 = (id: string, extra: Record<string, unknown> = {}) => ({
+    id,
+    self: commentSelf('10100', id),
+    body: doc('Clients move by March.'),
+    ...extra,
+  });
+
   it('keeps a restricted comment owner-only even when its work item is readable', async () => {
     const { inviteeReadable, site } = await approve(
-      { [bulkFetch('user', ['KAN-1'], ['summary'])]: ok({ issues: [issue('KAN-1', 'Retire')] }) },
+      {
+        [bulkFetch('user', ['KAN-1'], ['summary'])]: kan1,
+        [commentList('user', [7])]: commentPage([onKan1('7')]),
+      },
       [check('jira-comment:7', 'KAN-1'), { ...check('jira-comment:8', 'KAN-1'), restricted: true }],
     );
     expect(inviteeReadable).toEqual(['jira-comment:7']);
     expect(site.unrecorded).toEqual([]);
+  });
+
+  it('reads a comment as readable only when the comment list returns it now, unrestricted, on its work item', async () => {
+    const objects = [check('jira-comment:10001', 'KAN-1')];
+    const now = (answer: LensResponse) =>
+      approve(
+        {
+          [bulkFetch('user', ['KAN-1'], ['summary'])]: kan1,
+          [commentList('user', [10001])]: answer,
+        },
+        objects,
+      ).then(({ inviteeReadable }) => inviteeReadable);
+    expect(await now(commentPage([onKan1('10001')]))).toEqual(['jira-comment:10001']);
+    const notReadable = [
+      commentPage([]),
+      commentPage([onKan1('10001', { visibility: { type: 'role', value: 'Administrators' } })]),
+      commentPage([onKan1('10001', { visibility: { type: 'group', value: 'legal' } })]),
+      commentPage([onKan1('10001', { jsdPublic: false })]),
+      commentPage([onKan1('10001', { self: commentSelf('10200', '10001') })]),
+      commentPage([onKan1('10001', { self: undefined })]),
+      status(500),
+      ok({ values: [onKan1('10001')] }),
+      ok({ startAt: 0, isLast: true, values: 'none' }),
+    ];
+    for (const answer of notReadable) expect(await now(answer)).toEqual([]);
+  });
+
+  it('follows every page of the comment list and fails closed on a malformed page', async () => {
+    const objects = [check('jira-comment:10001', 'KAN-1'), check('jira-comment:10002', 'KAN-1')];
+    const firstPage = commentPage(
+      [onKan1('10002', { visibility: { type: 'role', value: 'Administrators' } })],
+      0,
+      false,
+    );
+    const pages = (second: LensResponse) =>
+      approve(
+        {
+          [bulkFetch('user', ['KAN-1'], ['summary'])]: kan1,
+          [commentList('user', [10001, 10002])]: firstPage,
+          [commentList('user', [10001, 10002], { startAt: 1 })]: second,
+        },
+        objects,
+      );
+    const followed = await pages(commentPage([onKan1('10001')], 1));
+    expect(followed.inviteeReadable).toEqual(['jira-comment:10001']);
+    expect(followed.site.unrecorded).toEqual([]);
+    expect(followed.site.calls).toHaveLength(4);
+    for (const malformed of [
+      commentPage([onKan1('10001')], 0),
+      ok({ startAt: 1, values: [onKan1('10001')] }),
+      commentPage([], 1, false),
+    ])
+      expect((await pages(malformed)).inviteeReadable).toEqual([]);
   });
 
   it('reads nothing as readable when a check fails, is absent or returns another key', async () => {
@@ -380,8 +537,23 @@ describe('the persona lenses of a demo open on recorded responses', () => {
     persona,
     readers,
   });
-  const comment = (id: string, words: string, seedTag: unknown, restricted = false) => ({
+  const issueIds: Readonly<Record<string, string>> = {
+    'DEMO-1': '30001',
+    'DEMO-2': '30002',
+    'DEMO-3': '30003',
+    'DEMO-4': '30004',
+    'DEMO-5': '30005',
+    'HR-9': '40009',
+  };
+  const comment = (
+    id: string,
+    onKey: string,
+    words: string,
+    seedTag: unknown,
+    restricted = false,
+  ) => ({
     id,
+    self: commentSelf(issueIds[onKey] ?? '0', id),
     body: doc(words),
     properties: [{ key: 'breakoutbubble_seed', value: seedTag }],
     ...(restricted ? { visibility: { type: 'group', value: 'backend' } } : {}),
@@ -394,6 +566,7 @@ describe('the persona lenses of a demo open on recorded responses', () => {
     },
   };
   const tagged = (key: string, summary: string, seedTag: unknown, commentIds: string[] = []) => ({
+    id: issueIds[key],
     ...issue(key, summary, { comment: { comments: commentIds.map((id) => ({ id })) } }),
     properties: { breakoutbubble_seed: seedTag },
   });
@@ -415,7 +588,33 @@ describe('the persona lenses of a demo open on recorded responses', () => {
     'type = page and breakoutbubble_scenario = "settings-sync"',
     'body.storage,metadata.properties.breakoutbubble_seed',
   );
+  const seededComments = {
+    ask: comment(
+      '20001',
+      'DEMO-1',
+      'Users asked for it.',
+      tag('sync-ask', 'alex', ['alex', 'sam']),
+    ),
+    quota: comment(
+      '20002',
+      'DEMO-1',
+      'Quota is tight.',
+      tag('sync-quota', 'sam', ['alex', 'sam']),
+      true,
+    ),
+    limits: comment('20003', 'DEMO-3', 'Limits stay.', tag('sync-limits', 'sam', ['alex', 'sam'])),
+    misfiled: comment(
+      '20004',
+      'DEMO-3',
+      'Storage cap is 2 GB per tenant.',
+      tag('sync-cap', 'alex', ['alex', 'sam']),
+    ),
+  };
+  const userBulkFetch = bulkFetch('user', ['DEMO-2', 'DEMO-3', 'HR-9'], ['summary']);
+  const userComments = commentList('user', [20001, 20002, 20003]);
+  const userPages = cql('user', 'type = page and id in (601,602,603,604,605,9001)', '');
   const recorded: Recorded = {
+    [myself]: ok({ accountId: 'ana-1', displayName: 'Ana' }),
     [getWorkItem('user', 'DEMO-1')]: ok(demo1),
     [getRemoteLinks('app', 'DEMO-1')]: ok([remoteLink('601')]),
     [`app jira POST /rest/api/3/search/jql ${JSON.stringify(jql)}`]: ok({
@@ -425,23 +624,22 @@ describe('the persona lenses of a demo open on recorded responses', () => {
           '20002',
         ]),
         tagged('DEMO-2', 'Sync usage numbers', tag('sync-usage', 'alex', ['alex', 'sam'])),
-        tagged('DEMO-3', 'Sync storage limits', tag('sync-storage', 'sam', ['sam']), ['20003']),
+        tagged('DEMO-3', 'Sync storage limits', tag('sync-storage', 'sam', ['sam']), [
+          '20003',
+          '20004',
+        ]),
         tagged('DEMO-4', 'Untagged', { seedKey: 'x' }),
         tagged('DEMO-5', 'Other scenario', {
           ...tag('x', 'alex', ['alex']),
           scenarioId: 'release-go-no-go',
         }),
+        tagged('HR-9', 'Layoff list', tag('x-1', 'alex', ['alex', 'sam'])),
       ],
       isLast: true,
     }),
-    [`app jira POST /rest/api/3/comment/list?expand=properties ${JSON.stringify({ ids: [20001, 20002, 20003] })}`]:
-      ok({
-        values: [
-          comment('20001', 'Users asked for it.', tag('sync-ask', 'alex', ['alex', 'sam'])),
-          comment('20002', 'Quota is tight.', tag('sync-quota', 'sam', ['alex', 'sam']), true),
-          comment('20003', 'Limits stay.', tag('sync-limits', 'sam', ['alex', 'sam'])),
-        ],
-      }),
+    [commentList('app', [20001, 20002, 20003, 20004], { tags: true })]: commentPage(
+      Object.values(seededComments),
+    ),
     [pagesCql]: ok({
       results: [
         page('601', 'Sync PRD', tag('sync-prd', 'alex', ['alex', 'sam'])),
@@ -449,7 +647,20 @@ describe('the persona lenses of a demo open on recorded responses', () => {
         page('603', "Sam's agent card", tag('sam-card', 'sam', ['sam'])),
         page('604', 'Storage cost sheet', tag('sync-cost', 'sam', ['sam'])),
         page('605', 'Sync API notes', tag('sync-api', 'sam', ['alex', 'sam'])),
+        page('606', 'Misfiled notes', tag('sync-misfiled', 'alex', ['sam'])),
+        page('9001', 'Board-only salary bands', tag('x-2', 'alex', ['alex', 'sam'])),
       ],
+      _links: {},
+    }),
+    [userBulkFetch]: ok({
+      issues: [
+        tagged('DEMO-2', 'Sync usage numbers', null),
+        tagged('DEMO-3', 'Sync storage limits', null),
+      ],
+    }),
+    [userComments]: commentPage([seededComments.ask, seededComments.quota, seededComments.limits]),
+    [userPages]: ok({
+      results: ['601', '602', '603', '604', '605'].map((id) => page(id, `Page ${id}`)),
       _links: {},
     }),
   };
@@ -532,7 +743,54 @@ describe('the persona lenses of a demo open on recorded responses', () => {
       'confluence:601',
     ]);
     expect(lenses.other.readableByOther).toEqual(['confluence:605']);
-    expect(site.calls).toHaveLength(5);
+    expect(site.calls).toHaveLength(9);
+  });
+
+  it('keeps out of both lenses a tagged object the person opening the demo cannot read now', async () => {
+    const lenses = await openDemo(recordedSite(recorded));
+    if (lenses.kind !== 'demo') throw new Error('expected a demo open');
+    const everywhere = [
+      ...ids(lenses.initiator.lens.objects),
+      ...ids(lenses.other.lens.objects),
+      ...lenses.initiator.readableByOther,
+      ...lenses.other.readableByOther,
+    ];
+    expect(everywhere).not.toContain('jira:HR-9');
+    expect(everywhere).not.toContain('confluence:9001');
+    const texts = [...lenses.initiator.lens.objects, ...lenses.other.lens.objects].flatMap((o) => [
+      o.title,
+      o.excerpt,
+    ]);
+    expect(texts.join(' ')).not.toMatch(/Layoff|salary/);
+  });
+
+  it('holds a comment only in the lens of a persona its own tag and its work item both name', async () => {
+    const lenses = await openDemo(recordedSite(recorded));
+    if (lenses.kind !== 'demo') throw new Error('expected a demo open');
+    expect(ids(lenses.initiator.lens.objects)).not.toContain('jira-comment:20004');
+    expect(ids(lenses.other.lens.objects)).not.toContain('jira-comment:20004');
+    expect(ids(lenses.initiator.lens.objects)).not.toContain('confluence:606');
+  });
+
+  it('fails the open when a present-user check fails, and drops pages when their Confluence is absent', async () => {
+    for (const [call, answer, code] of [
+      [userBulkFetch, status(500), 'work-items-http-500'],
+      [userComments, status(500), 'comments-http-500'],
+      [userComments, ok({ values: [] }), 'comments-malformed-page'],
+      [userPages, status(500), 'pages-http-500'],
+    ] as const)
+      await expect(openDemo(recordedSite({ ...recorded, [call]: answer }))).rejects.toThrow(
+        new LensError(code),
+      );
+    const lenses = await openDemo(recordedSite({ ...recorded, [userPages]: status(403) }));
+    if (lenses.kind !== 'demo') throw new Error('expected a demo open');
+    expect(ids(lenses.initiator.lens.objects)).toEqual(['jira:DEMO-2', 'jira-comment:20001']);
+    expect(lenses.initiator.lens.cardStatus).toBe('no_confluence');
+  });
+
+  it('refuses a demo open for an initiator who is not the person present', async () => {
+    const site = recordedSite({ ...recorded, [myself]: ok({ accountId: 'ben-2' }) });
+    await expect(openDemo(site)).rejects.toThrow(new LensError('not-the-present-user'));
   });
 
   it('puts no object in a lens or a readers set that its persona cannot read', async () => {
@@ -574,6 +832,6 @@ describe('the persona lenses of a demo open on recorded responses', () => {
         other: { kind: 'persona', persona: 'sam' },
       }),
     ).rejects.toThrow(new LensError('scenario-not-cast'));
-    expect(site.calls).toEqual([getWorkItem('user', 'DEMO-1')]);
+    expect(site.calls).toEqual([myself, getWorkItem('user', 'DEMO-1')]);
   });
 });

@@ -64,6 +64,12 @@ export const text = (value: unknown): string | null => (typeof value === 'string
 
 export const list = (value: unknown): readonly unknown[] => (Array.isArray(value) ? value : []);
 
+/** Splits items into runs of at most `size`, in order. */
+export const chunks = <T>(items: readonly T[], size: number): readonly (readonly T[])[] =>
+  Array.from({ length: Math.ceil(items.length / size) }, (_, index) =>
+    items.slice(index * size, (index + 1) * size),
+  );
+
 const workItemKeyPattern = /^[A-Z][A-Z0-9_]{0,63}-[1-9][0-9]{0,17}$/;
 const numericIdPattern = /^[1-9][0-9]{0,18}$/;
 

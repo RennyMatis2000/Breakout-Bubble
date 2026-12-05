@@ -1,10 +1,10 @@
 import type { CardStatus, LensObject, ObjectId, ReaderCheck, SeatLens } from '../domain';
-import type { PageRead, SearchOutcome } from './confluence';
-import { confluenceLimits, cqlString, searchPages } from './confluence';
-import type { BatchOutcome, CommentRead, IssueRead, WorkItemRead } from './jira';
-import { bulkFetch, readComments, readLinkedPageIds, readWorkItem } from './jira';
+import type { PageCheck, PageRead } from './confluence';
+import { confluenceLimits, cqlString, readablePages, searchEach } from './confluence';
+import type { BatchOutcome, CommentRead, IssueRead, WorkItemRead, WorkItemRef } from './jira';
+import { bulkFetch, listComments, readComments, readLinkedPageIds, readWorkItem } from './jira';
 import type { Rest } from './rest';
-import { isNumericId, isWorkItemKey, LensError } from './rest';
+import { chunks, isNumericId, isWorkItemKey, LensError } from './rest';
 
 /** A work item's lens object; a seeded work item keeps its seed key. */
 export const workItemObject = (
@@ -57,23 +57,40 @@ export const pageObject = (
   parentWorkItemKey: null,
 });
 
-/** What the batch reader check asks for: each readable object's work item key or page id, or null for an object that is never readable by the other seat. */
-export const checkTarget = (
-  check: ReaderCheck,
-): { readonly workItem: string } | { readonly page: string } | null => {
+/** What the batch reader check asks for one of the other seat's objects. */
+export type CheckTarget =
+  | { readonly kind: 'work_item'; readonly key: string }
+  | { readonly kind: 'comment'; readonly id: string; readonly workItemKey: string }
+  | { readonly kind: 'page'; readonly id: string };
+
+/** What the batch reader check asks for an object, or null for an object that is never readable by the other seat. */
+export const checkTarget = (check: ReaderCheck): CheckTarget | null => {
   if (check.restricted) return null;
   const [kind, id] = [
     check.objectId.slice(0, check.objectId.indexOf(':')),
     check.objectId.slice(check.objectId.indexOf(':') + 1),
   ];
-  if (kind === 'jira' && isWorkItemKey(id)) return { workItem: id };
+  if (kind === 'jira' && isWorkItemKey(id)) return { kind: 'work_item', key: id };
   if (kind === 'jira-comment' && isNumericId(id) && isWorkItemKey(check.parentWorkItemKey))
-    return { workItem: check.parentWorkItemKey };
-  if (kind === 'confluence' && isNumericId(id)) return { page: id };
+    return { kind: 'comment', id, workItemKey: check.parentWorkItemKey };
+  if (kind === 'confluence' && isNumericId(id)) return { kind: 'page', id };
   return null;
 };
 
 const fields = ['summary', 'description'];
+
+const lensPageQueries = (ids: readonly string[], workItemKey: string): readonly string[] => {
+  const mention = `text ~ ${cqlString(`"${workItemKey}"`)}`;
+  const [first = [], ...others] = chunks(ids, confluenceLimits.pageSize);
+  return [
+    `type = page and (${first.length > 0 ? `id in (${first.join(',')}) or ` : ''}${mention})`,
+    ...others.map((chunk) => `type = page and id in (${chunk.join(',')})`),
+  ];
+};
+
+const noIssues: BatchOutcome<IssueRead> = { ok: true, found: new Map() };
+const noComments: BatchOutcome<CommentRead> = { ok: true, found: new Map() };
+const noPages: PageCheck = { kind: 'found', ids: new Set() };
 
 /**
  * A real account's lens, read as the present user with `asUser()`: the work items linked to the
@@ -100,10 +117,10 @@ export class AccountLensSource {
       readComments(this.rest, workItem.key),
       readLinkedPageIds(this.rest, 'user', workItem.key).then(async (ids) => ({
         ids: new Set(ids),
-        search: await searchPages(
+        search: await searchEach(
           this.rest,
           'user',
-          `type = page and (${ids.length > 0 ? `id in (${ids.join(',')}) or ` : ''}text ~ ${cqlString(`"${workItem.key}"`)})`,
+          lensPageQueries(ids, workItem.key),
           'body.storage',
         ),
       })),
@@ -129,64 +146,59 @@ export class AccountLensSource {
   }
 
   /**
-   * Which of the other seat's objects the present user can read: one batch fetch over the work
-   * items and the comments' work items, one CQL `id in (...)` over the pages. A restricted comment
-   * is never readable, and a failed or unanswered check counts as not readable.
+   * Which of the other seat's objects the present user can read now: one batch fetch over the work
+   * items and the comments' work items, one CQL `id in (...)` per hundred pages, then one comment
+   * list over the comments whose work item they can read. A comment is readable only when that list
+   * returns it now, on the same work item, with no visibility restriction; a comment marked
+   * restricted when it was stored never is. A failed or unanswered check counts as not readable.
    */
   async readableBy(objects: readonly ReaderCheck[]): Promise<readonly ObjectId[]> {
     const targets = objects.map((check) => ({ check, target: checkTarget(check) }));
     const workItems = targets.flatMap(({ target }) =>
-      target !== null && 'workItem' in target ? [target.workItem] : [],
+      target?.kind === 'work_item'
+        ? [target.key]
+        : target?.kind === 'comment'
+          ? [target.workItemKey]
+          : [],
     );
-    const pageIds = [
+    const pageIds = targets.flatMap(({ target }) => (target?.kind === 'page' ? [target.id] : []));
+    const [items, pages] = await Promise.all([
+      workItems.length === 0 ? noIssues : bulkFetch(this.rest, 'user', workItems, ['summary']),
+      pageIds.length === 0 ? noPages : readablePages(this.rest, 'user', pageIds),
+    ]);
+    if (!items.ok) this.failed(items.code, workItems.length);
+    if (pages.kind !== 'found') this.failed(pages.code, pageIds.length);
+    const readableItems = items.ok ? items.found : new Map<string, IssueRead>();
+    const readablePageIds = pages.kind === 'found' ? pages.ids : new Set<string>();
+
+    const asked = new Map<string, WorkItemRef>();
+    for (const { target } of targets) {
+      const item = target?.kind === 'comment' ? readableItems.get(target.workItemKey) : undefined;
+      if (target?.kind === 'comment' && item !== undefined)
+        asked.set(target.id, { key: item.key, id: item.id });
+    }
+    const comments =
+      asked.size === 0 ? noComments : await listComments(this.rest, 'user', asked, false);
+    if (!comments.ok) this.failed(comments.code, asked.size);
+    const readableComments = comments.ok ? comments.found : new Map<string, CommentRead>();
+
+    const isReadable = (target: CheckTarget | null): boolean => {
+      if (target === null) return false;
+      if (target.kind === 'work_item') return readableItems.has(target.key);
+      if (target.kind === 'page') return readablePageIds.has(target.id);
+      const comment = readableComments.get(target.id);
+      return (
+        comment !== undefined && !comment.restricted && comment.workItemKey === target.workItemKey
+      );
+    };
+    return [
       ...new Set(
-        targets.flatMap(({ target }) => (target !== null && 'page' in target ? [target.page] : [])),
+        targets.filter(({ target }) => isReadable(target)).map(({ check }) => check.objectId),
       ),
     ];
-    const [readableItems, readablePages] = await Promise.all([
-      workItems.length === 0
-        ? Promise.resolve<BatchOutcome<IssueRead>>({ ok: true, found: new Map() })
-        : bulkFetch(this.rest, 'user', workItems, ['summary']),
-      this.readablePages(pageIds),
-    ]);
-    if (!readableItems.ok)
-      this.rest.logger.warn('lens.check-failed', {
-        errorCode: readableItems.code,
-        count: workItems.length,
-      });
-    const items = readableItems.ok ? readableItems.found : new Map<string, IssueRead>();
-    const readable = targets
-      .filter(({ target }) =>
-        target === null
-          ? false
-          : 'workItem' in target
-            ? items.has(target.workItem)
-            : readablePages.has(target.page),
-      )
-      .map(({ check }) => check.objectId);
-    return [...new Set(readable)];
   }
 
-  private async readablePages(ids: readonly string[]): Promise<ReadonlySet<string>> {
-    const readable = new Set<string>();
-    for (let start = 0; start < ids.length; start += confluenceLimits.pageSize) {
-      const chunk = ids.slice(start, start + confluenceLimits.pageSize);
-      const outcome: SearchOutcome = await searchPages(
-        this.rest,
-        'user',
-        `type = page and id in (${chunk.join(',')})`,
-        '',
-      );
-      if (outcome.kind !== 'found') {
-        this.rest.logger.warn('lens.check-failed', {
-          errorCode: outcome.code,
-          count: chunk.length,
-        });
-        return new Set();
-      }
-      const asked = new Set(chunk);
-      for (const page of outcome.pages) if (asked.has(page.id)) readable.add(page.id);
-    }
-    return readable;
+  private failed(errorCode: string, count: number): void {
+    this.rest.logger.warn('lens.check-failed', { errorCode, count });
   }
 }
