@@ -13,6 +13,8 @@ import type {
   UtcDay,
 } from '../domain';
 import { appendLogStatement, readLogStatement, refuseLogWrite } from './log';
+import { memoryStatement } from './memory';
+import type { MemoryOwner } from './memory';
 import { quote, tables } from './schema';
 import type { ColumnSpec, TableKey, TableSpec } from './schema';
 
@@ -380,6 +382,12 @@ export class SqlCollabStore {
       values,
     );
     return rows.map((row) => fromRow('collab', row) as unknown as Collab);
+  }
+
+  async recentDecisions(owner: MemoryOwner): Promise<readonly Decision[]> {
+    const statement = memoryStatement(owner);
+    const rows = await this.sql.select(statement.query, statement.params);
+    return rows.map((row) => fromRow('decision', row) as unknown as Decision);
   }
 
   async readUsage(day: UtcDay): Promise<SiteUsage | null> {

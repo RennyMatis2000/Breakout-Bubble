@@ -1,4 +1,4 @@
-import { answerTurnIdOf } from '../domain';
+import { answerTurnIdOf, evidenceLimits } from '../domain';
 import type {
   Collab,
   CollabId,
@@ -17,6 +17,7 @@ import type {
   CollabFilter,
   CollabStore,
   GuardFor,
+  MemoryOwner,
   Patch,
   TableName,
   Tables,
@@ -146,6 +147,41 @@ export class InMemoryStore implements CollabStore {
         (seat) => seat.collabId === collab.id && seat.accountId === filter.participant,
       );
     });
+    return Promise.resolve(structuredClone(found));
+  }
+
+  recentDecisions(owner: MemoryOwner): Promise<readonly Decision[]> {
+    const owns = (decision: Decision, collab: Collab): boolean => {
+      const { owner: by } = decision;
+      const seat =
+        'seat' in by
+          ? this.tables.seat.find((row) => row.collabId === collab.id && row.seat === by.seat)
+          : undefined;
+      if ('accountId' in owner) {
+        return collab.kind === 'real' && ('seat' in by ? seat : by)?.accountId === owner.accountId;
+      }
+      return (
+        collab.kind === 'demo' &&
+        collab.scenarioId === owner.scenarioId &&
+        seat?.persona === owner.persona &&
+        seat.accountId === owner.player
+      );
+    };
+    const found = this.tables.decision
+      .filter((decision) => {
+        const collab = this.tables.collab.find((row) => row.id === decision.collabId);
+        return (
+          decision.status === 'decided' &&
+          collab?.phase === 'closed' &&
+          !collab.replayed &&
+          owns(decision, collab)
+        );
+      })
+      .sort((a, b) => {
+        const [left, right] = [`${a.decidedAt ?? ''} ${a.id}`, `${b.decidedAt ?? ''} ${b.id}`];
+        return left < right ? 1 : left > right ? -1 : 0;
+      })
+      .slice(0, evidenceLimits.memoryItems);
     return Promise.resolve(structuredClone(found));
   }
 

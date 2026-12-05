@@ -416,6 +416,7 @@ describe('the append-only log', () => {
       | 'load'
       | 'findCollabs'
       | 'readUsage'
+      | 'recentDecisions'
       | 'insert'
       | 'insertPositionWhileLeased'
       | 'insertReviewWhileLeased'

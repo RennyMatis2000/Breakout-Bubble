@@ -14,6 +14,7 @@ import type {
   CollabFilter,
   CollabStore,
   GuardFor,
+  MemoryOwner,
   Patch,
   TableName,
   Tables,
@@ -115,6 +116,12 @@ export class FaultyStore implements CollabStore {
   readUsage(day: UtcDay): Promise<SiteUsage | null> {
     return this.run({ method: 'readUsage', table: 'site_usage', args: [day] }, () =>
       this.inner.readUsage(day),
+    );
+  }
+
+  recentDecisions(owner: MemoryOwner): Promise<readonly Decision[]> {
+    return this.run({ method: 'recentDecisions', table: 'decision', args: [owner] }, () =>
+      this.inner.recentDecisions(owner),
     );
   }
 
