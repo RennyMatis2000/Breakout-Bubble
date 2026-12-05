@@ -391,12 +391,17 @@ const everyEffect = {
   turn: true,
 } as const satisfies Record<LogEffect, boolean>;
 
-const renderedObjects = (call: ModelCall): readonly string[] =>
-  [
-    ...`${call.prompt.system}\n${call.prompt.user}`.matchAll(
-      /(\S+) \((?:work_item|comment|page|card|memory)\) /g,
+const renderedObjects = (call: ModelCall): readonly string[] => {
+  const text = `${call.prompt.system}\n${call.prompt.user}`;
+  return [
+    ...[...text.matchAll(/(\S+) \((?:work_item|comment|page|card|memory)\) /g)].map(
+      (match) => match[1] ?? '',
     ),
-  ].map((match) => match[1] ?? '');
+    ...[...text.matchAll(/^- \S+: .*\[([^\]]+)\]$/gm)].flatMap((match) =>
+      (match[1] ?? '').split(', '),
+    ),
+  ];
+};
 
 describe('the append-only log', () => {
   it('gives CollabStore no update or delete of log_entry, only the append', () => {
@@ -757,6 +762,54 @@ describe('what each agent could see', () => {
       expect(objectIdsOf(peer.value.objects.map((item) => item.object))).toContain('private');
     }
     expect(trimmed).toBeGreaterThan(0);
+  });
+
+  it('counts a page a review cites from the other side’s claim among the objects its prompt showed', async () => {
+    const reviewTurn = turnIdOf('review', 'A');
+    const h = setup({
+      script: {
+        ...askScript(),
+        [reviewTurn]: [
+          outputOf({
+            gaps: [
+              {
+                targetClaim: 'B:0',
+                text: 'The load test the other side cites has not run yet',
+                citations: ['confluence:200'],
+                severity: 'medium',
+                needsJudgement: false,
+                domain: null,
+              },
+            ],
+            asks: [],
+          }),
+        ],
+      },
+    });
+    await h.seal();
+    await h.queue.drain(h.worker);
+    const state = await h.stateOf();
+    const turn = state.turns.find((row) => row.id === reviewTurn);
+    const call = h.model.calls.find((row) => row.turnId === reviewTurn);
+    if (turn === undefined || call === undefined) throw new Error('no review turn for A');
+    expect(turn.status).toBe('done');
+    expect(call.prompt.user).toContain('[confluence:200]');
+    expect(state.gaps.filter((gap) => gap.raisedBy === 'A').map((gap) => gap.citations)).toEqual([
+      ['confluence:200'],
+    ]);
+    expect(turn.objectIds.toSorted()).toEqual([...new Set(renderedObjects(call))].toSorted());
+    expect(turn.objectIds).toContain('confluence:200');
+    const seenBy = async (actor: Actor) => {
+      const seen = await h.engine.agentView({ collabId, actor, turnId: reviewTurn });
+      if (!seen.ok) throw new Error(seen.error.code);
+      return objectIdsOf(seen.value.objects.map((item) => item.object));
+    };
+    expect((await seenBy(asA)).toSorted()).toEqual(turn.objectIds.toSorted());
+    const peerSees = await seenBy(asB);
+    expect(peerSees).toContain('confluence:200');
+    expect(peerSees).toContain('private');
+    expect(peerSees).not.toContain('confluence:101');
+    expect(objectIdsOf((await viewOf(h, asA, 'review:A')).objects)).toEqual(['confluence:200']);
   });
 
   it('shows no inputs of a turn that is not done, or to a viewer acting as no seat', async () => {
