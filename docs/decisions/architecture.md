@@ -4,7 +4,7 @@ Breakout Bubble is one Forge app for Jira, with Confluence optional. Inside it, 
 
 ## Overview
 
-### In plain English
+### What the app does
 
 A team's shared knowledge in Jira and Confluence is valuable. But when every AI agent reads the same shared knowledge, the agents tend to agree for the wrong reason: the same context gives them the same blind spots. Breakout Bubble keeps the shared knowledge and gives each person's agent its own view first. Two agents, one for each person, work through a question on one Jira work item the way two colleagues would in a breakout room, without needing a meeting.
 
@@ -57,7 +57,7 @@ flowchart LR
 
 Throughout, anything that would cross to the other side citing something that person cannot read is held until its owner shares it, and every read, share, ask and decision goes into an append-only log.
 
-### At a glance
+### Main technical choices
 
 | Topic | Choice |
 |---|---|
@@ -84,7 +84,7 @@ Each safeguard is enforced in code, not left to the model.
 | **Owner routing, dissent kept.** Each judgement call goes to the owner of its domain, and the decision carries both positions. | The wrong person, or nobody, deciding; false consensus | Flows 6, 7 |
 | **Append-only log and "what this agent could see".** Every effect is logged once and never edited; each turn records the evidence that went into its prompt. | Agent behaviour nobody can check | Data model (`log_entry`, `turn`), Flow 9 |
 
-## How the parts work together
+## Request path and runtime split
 
 How one request moves: a person presses **Start a breakout** on a work item. The resolver takes the acting account from Forge's context ([0003](0003-seats-identity.md)), reads that person's lens as them, led by their agent card, and calls `engine.openCollab`, which adds the decisions that person owned in earlier breakouts ([0013](0013-personal-context.md)). The engine checks the rules in the domain core, writes the collab and the lens to Forge SQL ([0002](0002-data-model-storage.md)), appends to the log and publishes a notice. From the brief approval on, the work that needs a model or Confluence is written as turns and pushed as one queue event per turn. Each turn runs in the turns worker, an async consumer ([0006](0006-collab-runtime.md)): it calls a free model ([0008](0008-ai-engine.md)) or writes the Confluence page, and hands the result back to an engine command. The panel never receives content in a notice. It re-reads through a resolver, which shows each viewer only what the sharing rules allow ([0004](0004-sharing-rules.md)).
 
