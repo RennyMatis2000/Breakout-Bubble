@@ -1,0 +1,189 @@
+import { crosses, otherSeat, revealedClaims, sharedReaders } from '../domain';
+import type {
+  AgentView,
+  CollabState,
+  EvidenceKind,
+  EvidenceObject,
+  LogEntry,
+  LogView,
+  ObjectId,
+  ObjectRefView,
+  QueryResult,
+  Readers,
+  RevealedClaim,
+  SeatId,
+  SeenObjectView,
+  TurnId,
+} from '../domain';
+import type { CollabInput } from './api';
+import type { Core } from './core';
+import { actingSeat, isParticipant } from './seats';
+
+/** The log queries: the audit log and "what this agent could see", each built for one viewer. */
+export interface LogQueries {
+  agentView(input: CollabInput & { readonly turnId: TurnId }): Promise<QueryResult<AgentView>>;
+  log(input: CollabInput): Promise<QueryResult<LogView>>;
+}
+
+const notAllowed = <T>(message: string): QueryResult<T> => ({
+  ok: false,
+  error: { code: 'not-allowed', message, retryAt: null },
+});
+
+const notFound = <T>(): QueryResult<T> => ({
+  ok: false,
+  error: { code: 'not-found', message: 'No such breakout.', retryAt: null },
+});
+
+/**
+ * The object references one seat may see: an object renders with its title and link only when
+ * the viewer's seat is among its readers, and as `{ kind: 'private' }` otherwise, also when no
+ * seat is acting or the collab stores no row for it.
+ */
+export const objectsFor = (state: CollabState, viewer: SeatId | null) => {
+  const readers = new Map<ObjectId, Readers>();
+  const readersOf = (objectId: ObjectId): Readers => {
+    const known = readers.get(objectId);
+    if (known !== undefined) return known;
+    const found = sharedReaders(state, objectId);
+    readers.set(objectId, found);
+    return found;
+  };
+  const rowOf = (objectId: ObjectId): EvidenceObject | undefined => {
+    const rows = state.evidence.filter(
+      (row) => row.collabId === state.collab.id && row.objectId === objectId,
+    );
+    return rows.find((row) => row.seat === viewer) ?? rows[0];
+  };
+  const ref = (objectId: ObjectId): ObjectRefView => {
+    const row = rowOf(objectId);
+    if (viewer === null || row === undefined || !readersOf(objectId)[viewer]) {
+      return { kind: 'private' };
+    }
+    return {
+      kind: 'object',
+      objectId,
+      objectKind: row.kind,
+      title: row.title,
+      url: row.sourceUrl,
+    };
+  };
+  return { ref, rowOf };
+};
+
+/** Whether a revealed claim or stance reaches the acting seat: its own always, the other seat's only after the reveal and when it crosses. */
+export const seenBy = (state: CollabState, acting: SeatId | null, item: RevealedClaim): boolean => {
+  if (acting === item.seat) return true;
+  if (acting === null || state.collab.revealedAt === null) return false;
+  const key = {
+    collabId: state.collab.id,
+    itemKind: 'claim',
+    itemId: item.claim.id,
+    owner: item.seat,
+  } as const;
+  return crosses(item.decision, state.holds, key);
+};
+
+const crossingCitations = (
+  state: CollabState,
+  acting: SeatId | null,
+  seat: SeatId,
+): ReadonlySet<ObjectId> =>
+  new Set(
+    revealedClaims(state)
+      .filter((item) => item.seat === seat && seenBy(state, acting, item))
+      .flatMap((item) => item.claim.citations),
+  );
+
+const actorName = (state: CollabState, actor: string): string => {
+  if (actor === 'app') return 'Breakout Bubble';
+  if (actor.startsWith('agent:')) {
+    const seat = state.seats.find((row) => `agent:${row.seat}` === actor);
+    return seat === undefined ? 'An agent' : `${seat.displayName}'s agent`;
+  }
+  return state.seats.find((row) => row.accountId === actor)?.displayName ?? 'Someone';
+};
+
+/** The log's order: by `at`, then by the auto-increment id, whatever order the store returned. */
+export const byAtThenId = (left: LogEntry, right: LogEntry): number =>
+  left.at === right.at ? left.id - right.id : left.at < right.at ? -1 : 1;
+
+const kindRank = (kind: EvidenceKind): number => (kind === 'card' ? 0 : kind === 'memory' ? 1 : 2);
+
+/** Builds the log queries over the shared core. */
+export const createLogQueries = (core: Core): LogQueries => {
+  const { store } = core;
+
+  const agentView: LogQueries['agentView'] = async (input) => {
+    const state = await store.load(input.collabId);
+    if (state === null || !isParticipant(state, input.actor)) return notFound();
+    const turn = state.turns.find(
+      (row) => row.id === input.turnId && row.collabId === state.collab.id,
+    );
+    if (turn === undefined) return notFound();
+    const acting = actingSeat(state, input.actor);
+    if (turn.status !== 'done' || acting === null) {
+      return notAllowed('This turn has no inputs to show you.');
+    }
+    const { ref } = objectsFor(state, acting);
+    const kindOf = (objectId: ObjectId): EvidenceKind => {
+      const rows = state.evidence.filter(
+        (row) => row.collabId === state.collab.id && row.objectId === objectId,
+      );
+      return (rows.find((row) => row.seat === turn.seat) ?? rows[0])?.kind ?? 'page';
+    };
+    const seen: readonly SeenObjectView[] = turn.objectIds.map((objectId) => ({
+      kind: kindOf(objectId),
+      object: ref(objectId),
+    }));
+    return {
+      ok: true,
+      value: {
+        collabId: state.collab.id,
+        turnId: turn.id,
+        seat: turn.seat,
+        kind: turn.kind,
+        route: turn.route,
+        tokensIn: turn.tokensIn,
+        tokensOut: turn.tokensOut,
+        objects: seen.toSorted((left, right) => kindRank(left.kind) - kindRank(right.kind)),
+      },
+    };
+  };
+
+  const log: LogQueries['log'] = async (input) => {
+    const state = await store.load(input.collabId);
+    if (state === null || !isParticipant(state, input.actor)) return notFound();
+    const acting = actingSeat(state, input.actor);
+    if (acting === null) return notAllowed('Act as a seat of this breakout to read its log.');
+    const { ref } = objectsFor(state, acting);
+    const peer = otherSeat(acting);
+    const peerCitations =
+      peer === null ? new Set<ObjectId>() : crossingCitations(state, acting, peer);
+    const byPeer = (actor: string): boolean =>
+      actor.startsWith('agent:') && actor !== `agent:${acting}`;
+    return {
+      ok: true,
+      value: {
+        collabId: state.collab.id,
+        entries: state.log
+          .filter((entry) => entry.collabId === state.collab.id)
+          .filter((entry) => !byPeer(entry.actor) || state.collab.revealedAt !== null)
+          .toSorted(byAtThenId)
+          .map((entry) => ({
+            id: entry.id,
+            at: entry.at,
+            actor: actorName(state, entry.actor),
+            effect: entry.effect,
+            objects: (byPeer(entry.actor)
+              ? entry.objectIds.filter((objectId) => peerCitations.has(objectId))
+              : entry.objectIds
+            ).map(ref),
+            refId: entry.refId,
+          })),
+      },
+    };
+  };
+
+  return { agentView, log };
+};
