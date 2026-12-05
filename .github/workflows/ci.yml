@@ -113,15 +113,16 @@ jobs:
   tlc-mcp:
     name: TLC formal check with an external MCP seat (collab-mcp.cfg)
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 0
 
-      # The same files as the tlc job's; this run has a job of its own so that
-      # each run keeps its own 60-minute limit.
+      # The same files as the tlc job's. This run has a job of its own so that
+      # collab.cfg keeps its 60-minute limit: on 2 workers it takes about 1.5
+      # times as long as collab.cfg, which took 48 minutes here, so it gets 120.
       - name: Check whether the TLC model changed
         id: model
         env:
