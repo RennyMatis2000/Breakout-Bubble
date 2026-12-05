@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import type { ModelCall, ModelOutcome, RecordedRun, ReplayKey } from '../domain';
 import { modelTools, replyParsers } from '../domain';
 import { createLogger } from '../log';
+import { fixturePrompt } from '../testing';
 import { positionAttempts } from './live-check';
 import type { HttpFetch, HttpRequest, ModelEnv } from './providers';
 import { parseResetSeconds, parseRetryAfter } from './providers';
@@ -164,10 +165,15 @@ const missLogged = (lines: readonly string[], errorCode: string) =>
     errorCode,
   });
 
+const prompt = fixturePrompt('PROTOCOL-TEXT', {
+  title: 'PROMPT-TEXT',
+  excerpt: 'about the private roadmap',
+});
+
 const callOf = (replay: ModelCall['replay'] = null): ModelCall => ({
   turnId: 'c42:position:A',
   replay,
-  prompt: { system: 'PROTOCOL-TEXT', user: 'PROMPT-TEXT about the private roadmap' },
+  prompt,
   tool: modelTools.position,
   maxCompletionTokens: 1_500,
 });
@@ -191,7 +197,7 @@ describe('the live routes', () => {
       model: '@cf/openai/gpt-oss-120b',
       messages: [
         { role: 'system', content: 'PROTOCOL-TEXT' },
-        { role: 'user', content: 'PROMPT-TEXT about the private roadmap' },
+        { role: 'user', content: prompt.user },
       ],
       tools: [{ type: 'function', function: modelTools.position }],
       tool_choice: 'required',

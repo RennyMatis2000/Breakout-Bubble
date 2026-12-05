@@ -13,12 +13,15 @@ import type {
   SeatId,
 } from './types';
 
-/** One object an agent may see, with the excerpt its prompt may quote. */
+declare const visibleObjectBrand: unique symbol;
+
+/** One object an agent may see, with the excerpt its prompt may quote; only `visibleSet()` in this file makes one, so a stored `EvidenceObject` is not one. */
 export interface VisibleObject {
   readonly objectId: ObjectId;
   readonly kind: EvidenceKind;
   readonly title: string;
   readonly excerpt: string;
+  readonly [visibleObjectBrand]: true;
 }
 
 /** The review mode: devil's-advocate when the sealed positions echo each other. */
@@ -76,7 +79,7 @@ const toVisible = (row: EvidenceObject, excerptChars: number): VisibleObject =>
     kind: row.kind,
     title: row.title.slice(0, visibleLimits.titleChars),
     excerpt: row.excerpt.slice(0, excerptChars),
-  });
+  }) as VisibleObject;
 
 const firstPerObject = (rows: readonly EvidenceObject[]): readonly EvidenceObject[] => {
   const seen = new Set<ObjectId>();

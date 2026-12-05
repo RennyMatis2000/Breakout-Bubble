@@ -9,7 +9,7 @@ export type * from './page';
 export type * from './budget';
 export type * from './seed-tag';
 export type * from './replay';
-export type { BudgetedPrompt, DroppedObject, PromptProtocol, PromptTokens } from './prompt';
+export type { BudgetedPrompt, DroppedObject, Prompt, PromptProtocol, PromptTokens } from './prompt';
 export type * from './schemas';
 export type { RankedObject, RankTarget } from './brief';
 export type * from './sharing';
