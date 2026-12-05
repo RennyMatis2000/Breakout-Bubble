@@ -24,6 +24,22 @@ Breakout Bubble is one Atlassian Forge app for Jira, with Confluence optional, p
 
 Each module is a folder under `src/` with one `index.ts`; other modules, `src/index.ts` and `baseline/` import only that entry. The one other entry is `src/engine/ports.ts`, the wiring entry, which only `src/engine`, `src/testing`, `src/index.ts` and `baseline/` may import. dependency-cruiser enforces both and the import table in `docs/decisions/architecture.md` (Modules). Track A owns `src/domain`, `src/engine`, `src/turns`, `src/store`, `src/lens`, `src/model`, `src/log`, `src/testing`, `src/index.ts`, `manifest.yml`, `package.json`, `package-lock.json`, `tsconfig.json`, `scripts/`, `.github/` and `.dependency-cruiser.cjs`. Track B owns `src/frontend`, `src/resolvers`, `src/seed`, `src/confluence`, `src/notify`, `src/rovo`, `skills/breakout-bubble/` and `baseline/`. A change to the other track's files goes through that track.
 
+## Tracks, pull requests and merging
+
+Two developers build this repository, each on one track. Each PR closes the GitHub issue that reserves it, labelled `track-a` or `track-b` on project board 7, and a pull request belongs to the track of the issue it closes.
+
+| Track   | Owner                 | PRs (issue)                                                                                                                                                                            |
+| ------- | --------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Track A | `RennyMatis2000` (D1) | PR-0 (#1), PR-1 (#2), PR-2 (#3), PR-3 (#4), PR-5 (#6), PR-7 (#8), PR-8 (#9), PR-10 (#11), PR-11 (#12), PR-12 (#13), PR-13 (#14), PR-24 (#20), PR-23 (#21); stretch PR-19, PR-20, PR-22 |
+| Track B | `burgerbobboss` (D2)  | PR-4 (#5), PR-6 (#7), PR-9 (#10), PR-14 (#15), PR-15 (#16), PR-16 (#17), PR-17 (#18), PR-18 (#19); stretch PR-21                                                                       |
+
+Track A's pull requests come from `build/pr-<n>-…` branches and form a stack, each based on the one before. They stay open until their owner has tested and merged them, so an open Track A pull request is waiting for its owner, not for anyone else.
+
+- No agent merges, approves, closes, reopens, retargets, rebases or pushes to a pull request or branch of the other track, however long it has been open.
+- Track A's agents never merge any pull request, never turn on auto-merge and never push to `main`. The Track A owner merges Track A's pull requests by hand, bottom of the stack first, with a merge commit, never a squash.
+- Track B's agents never merge a Track A pull request. How Track B's own pull requests are merged is the Track B owner's choice; merging by hand is recommended.
+- When the track of a pull request is unclear, read the label on the issue it closes. If it closes none, leave it alone and ask its author.
+
 ## The contract
 
 PR-0 fixed the contract both tracks build against. Change it only in a PR that owns it, and keep both sides compiling.
