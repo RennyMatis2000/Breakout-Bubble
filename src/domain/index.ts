@@ -15,8 +15,10 @@ export type { RankedObject, RankTarget } from './brief';
 export type * from './sharing';
 export type * from './phase';
 export type * from './citations';
+export type * from './echo';
 export { buildBrief, rankObjects } from './brief';
 export { checkCitations, checkTargets, visibleObjectIds } from './citations';
+export { echo, echoThreshold, stanceKey } from './echo';
 export {
   addSeconds,
   answerAskOf,
