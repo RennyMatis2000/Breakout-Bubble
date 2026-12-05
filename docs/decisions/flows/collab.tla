@@ -18,7 +18,8 @@ VARIABLES
   tStatus, tLease, tAttempts, tCalls, tOwner, tGen, tMarked, ev,
   cPc, cTurn, cGen,
   pos, posLog, posChanged, earlyPrompt, staleWrite,
-  rv, reveals, revealWriter, revealLog, hold1,
+  rv, reveals, revealWriter, revealLog,
+  claimIn, stanceIn, hold1, holdS, claimShared, stanceShared, promptClaim1,
   rev, revRow, gHold, asks, ans, ansTurn, ansPrivate, ansOwnerShared, ansEverRefused, ansDelivered,
   res, dStatus, dOwner, dBy, dVer, collabVer, reopenDec, reopenPending, reopens, reopenedBy,
   reopenPrevDecider, pubTurn, page
@@ -27,7 +28,8 @@ gOpen   == <<phase, optIn, lensRead, acc, faults>>
 gTurn   == <<tStatus, tLease, tAttempts, tCalls, tOwner, tGen, tMarked, ev>>
 gCons   == <<cPc, cTurn, cGen>>
 gPos    == <<pos, posLog, posChanged, earlyPrompt, staleWrite>>
-gReveal == <<rv, reveals, revealWriter, revealLog, hold1>>
+gCross  == <<claimIn, stanceIn, hold1, holdS, claimShared, stanceShared, promptClaim1>>
+gReveal == <<rv, reveals, revealWriter, revealLog, gCross>>
 gRev    == <<rev, revRow, gHold, asks, ans, ansTurn, ansPrivate, ansOwnerShared, ansEverRefused, ansDelivered>>
 gDec    == <<res, dStatus, dOwner, dBy, dVer, collabVer, reopenDec, reopenPending, reopens, reopenedBy,
              reopenPrevDecider, pubTurn, page>>
@@ -42,22 +44,52 @@ AskCap   == 1
 Inc3(n)  == IF n < 3 THEN n + 1 ELSE 3
 Revealed == {"reviewing", "escalated", "recording", "closed"}
 BothSealed == pos[1] # 0 /\ pos[2] # 0
-NoneHeld == hold1 # "held" /\ gHold # "held" /\ ans # "held"
+NoneHeld == hold1 # "held" /\ holdS # "held" /\ gHold # "held" /\ ans # "held"
 Fault == faults < MaxFaults /\ faults' = faults + 1
 
 \* visibleSet (src/domain/visible.ts): only a review turn's view carries the other seat's claims
 \* (otherClaims), and a turn other than a position turn is refused before revealedAt is set.
 PromptShowsPeer(kind, s) == kind = "review" /\ pos[Other(s)] # 0
 
-\* crosses (src/domain/sharing.ts): seat 1's claim cites seat 1's private object, so crossing
-\* holds it; it reaches seat 2 only when its hold row is 'shared'. With no hold row it stays
-\* withheld (crossing fails closed).
-Crosses1 == hold1 = "shared"
+\* Seat 1's sealed position as crossing reads it: claimIn is what its claim cites (an object both
+\* read, seat 1's private object, or seat 1's restricted comment) and stanceIn what its stance's
+\* text overlaps (nothing private, seat 1's private excerpts, or its restricted comment). Nothing
+\* reads them before the reveal, so RevealWrite picks them. The claim and the stance cross
+\* independently, so three pairs cover every input of each without the product of both.
+Inputs == {<<"shared", "public">>, <<"private", "private">>, <<"restricted", "restricted">>}
 
-\* collabView (src/engine/views.ts) shows positions only from 'reviewing' on; otherClaimsOf and
-\* positionsOf show seat 1's claim to seat 2 only when it crosses.
+\* crossing (src/domain/sharing.ts) from those inputs, after the model answered: a restricted
+\* citation or overlap is held for a reason outside shareableReasons, a private one for a
+\* shareable reason; anything else is shared. revealedClaims and revealedStances (phase.ts).
+DecisionOf(in) ==
+  CASE in = "restricted"         -> "hold-restricted"
+    [] in = "private"            -> "hold-private"
+    [] OTHER                     -> "share"
+ClaimDecision  == DecisionOf(claimIn)
+StanceDecision == DecisionOf(stanceIn)
+
+\* crosses (src/domain/sharing.ts), fail closed: never for a reason outside shareableReasons;
+\* with a hold row only when it is 'shared'; with none only when crossing shares the item.
+Crosses(decision, row) ==
+  IF decision = "hold-restricted" THEN FALSE
+  ELSE IF row # "none" THEN row = "shared"
+  ELSE decision = "share"
+
+\* What may reach seat 2, from the inputs and the owner's own act alone: an item crossing
+\* shares, or one held for a shareable reason that seat 1's owner shared on the panel.
+ClaimAllowed  == claimIn = "shared" \/ (claimIn = "private" /\ claimShared)
+StanceAllowed == stanceIn = "public" \/ (stanceIn = "private" /\ stanceShared)
+
+\* collabView (src/engine/views.ts) shows positions only from 'reviewing' on; positionsOf shows
+\* seat 1's claim and stance to seat 2 only when seenBy (crosses) lets them through.
 PanelShowsPositions == phase \in Revealed
-PeerSeesClaim1 == PanelShowsPositions /\ Crosses1
+PeerSeesClaim1  == PanelShowsPositions /\ Crosses(ClaimDecision, hold1)
+PeerSeesStance1 == PanelShowsPositions /\ Crosses(StanceDecision, holdS)
+
+\* log (views.ts) for seat 2: seat 1's agent entries (position:1) only once revealed_at is set,
+\* and on them only the objects seat 1's crossing claims cite.
+PeerLogShowsPosition1 == posLog[1] = 1 /\ reveals > 0
+PeerLogCitesClaim1    == PeerLogShowsPosition1 /\ Crosses(ClaimDecision, hold1)
 
 Init ==
   \* openCollab: a real collab stores the initiator's lens (read while they are present) and
@@ -86,7 +118,13 @@ Init ==
   /\ reveals = 0
   /\ revealWriter = FALSE
   /\ revealLog = 0
+  /\ claimIn = "shared"
+  /\ stanceIn = "public"
   /\ hold1 = "none"
+  /\ holdS = "none"
+  /\ claimShared = FALSE
+  /\ stanceShared = FALSE
+  /\ promptClaim1 = FALSE
   /\ rev = <<"absent", "absent">>
   /\ revRow = <<0, 0>>
   /\ gHold = "none"
@@ -287,22 +325,26 @@ CallLimited(i) ==
   /\ cPc' = [cPc EXCEPT ![i] = "limited"]
   /\ UNCHANGED <<phase, optIn, lensRead, acc, gTurn, cTurn, cGen, gPos, gReveal, gRev, gDec>>
 
-\* submitPosition: INSERT IGNORE INTO `position` (collab_id, seat): consumer i's reply is
-\* payload i, so a second insert of another payload is ignored. Not fenced.
+\* submitPosition: insertPositionWhileLeased, INSERT IGNORE INTO `position` (collab_id, seat)
+\* ... WHERE EXISTS the turn 'running' under this consumer's lease_token (Fenced), in one
+\* statement: consumer i's reply is payload i, a second insert of another payload is ignored, and
+\* a consumer whose lease another claim took, or whose turn the exhaust failed, stores nothing.
+\* markDone follows either way; its fenced update then changes nothing.
 SavePosition(i) ==
   LET t == cTurn[i] IN
   /\ cPc[i] = "valid"
-  /\ pos' = [pos EXCEPT ![t] = IF @ = 0 THEN i ELSE @]
+  /\ pos' = [pos EXCEPT ![t] = IF @ = 0 /\ Fenced(i) THEN i ELSE @]
   /\ posChanged' = (posChanged \/ (pos[t] # 0 /\ pos'[t] # pos[t]))
   /\ cPc' = [cPc EXCEPT ![i] = "saved"]
   /\ UNCHANGED <<gOpen, gTurn, cTurn, cGen, posLog, earlyPrompt, staleWrite, gReveal, gRev, gDec>>
 
-\* markDone, fix A: appendResultLog (unique effect_key position:<seat>) before the done update.
+\* markDone, fix A: appendResultLog (unique effect_key position:<seat>) before the done update;
+\* plan(state).log holds that entry only once the position is stored.
 AppendPositionLog(i) ==
   LET t == cTurn[i] IN
   /\ Fixed
   /\ cPc[i] = "saved"
-  /\ posLog' = [posLog EXCEPT ![t] = IF @ = 0 THEN 1 ELSE @]
+  /\ posLog' = [posLog EXCEPT ![t] = IF @ = 0 /\ pos[t] # 0 THEN 1 ELSE @]
   /\ cPc' = [cPc EXCEPT ![i] = "logged"]
   /\ UNCHANGED <<gOpen, gTurn, cTurn, cGen, pos, posChanged, earlyPrompt, staleWrite, gReveal, gRev, gDec>>
 
@@ -338,15 +380,16 @@ AppendLogAfterDone(i) ==
   LET t == cTurn[i] IN
   /\ ~Fixed
   /\ cPc[i] = "marked"
-  /\ posLog' = [posLog EXCEPT ![t] = IF @ = 0 THEN 1 ELSE @]
+  /\ posLog' = [posLog EXCEPT ![t] = IF @ = 0 /\ pos[t] # 0 THEN 1 ELSE @]
   /\ ToIdle(i)
   /\ UNCHANGED <<gOpen, gTurn, pos, posChanged, earlyPrompt, staleWrite, gReveal, gRev, gDec>>
 
 \* failAttempt: a rejected reply (parse or checkCitations), through settleOrTakeOver. Fenced
 \* AND NOT EXISTS the seat's position (noStoredResult): back to 'queued' with lease_until NULL
 \* (so plan pushes it), or 'failed' after the second attempt. When no row changed and the
-\* position is stored (a consumer that outlived its lease saved it), the stored result is taken
-\* over without another attempt: markDone, log first, then the fenced done.
+\* position is stored, the stored result is taken over without another attempt: markDone, log
+\* first, then the fenced done. With SavePosition fenced, only the lease holder stores a result,
+\* so this consumer finds none here; the guard stays as the code keeps it.
 FailAttempt(i) ==
   LET t == cTurn[i] IN
   /\ cPc[i] = "invalid"
@@ -471,7 +514,7 @@ PlanReveal ==
   /\ \A t \in Seat : pos[t] # 0 /\ tStatus[t] = "done"
   /\ rv < 2
   /\ rv' = rv + 1
-  /\ UNCHANGED <<gOpen, gTurn, gCons, gPos, reveals, revealWriter, revealLog, hold1, gRev, gDec>>
+  /\ UNCHANGED <<gOpen, gTurn, gCons, gPos, reveals, revealWriter, revealLog, gCross, gRev, gDec>>
 
 \* UPDATE collab SET phase = 'reviewing', revealed_at, echo, version = version + 1 WHERE id AND
 \* phase = 'sealing'. Once both turns are done no consumer step changes anything any more, so
@@ -496,28 +539,31 @@ RevealWrite ==
           /\ cGen' = <<0, 0>>
           /\ pos' = [t \in Seat |-> IF pos[t] # 0 THEN 1 ELSE 0]
           /\ faults' = 0
-     ELSE UNCHANGED <<phase, reveals, revealWriter, tLease, tAttempts, tCalls, tOwner, tGen, tMarked, ev, gCons, pos, faults>>
-  /\ UNCHANGED <<optIn, lensRead, acc, tStatus, posLog, posChanged, earlyPrompt, staleWrite, revealLog, hold1, gRev, gDec>>
+          /\ \E in \in Inputs : claimIn' = in[1] /\ stanceIn' = in[2]
+     ELSE UNCHANGED <<phase, reveals, revealWriter, tLease, tAttempts, tCalls, tOwner, tGen, tMarked, ev, gCons, pos, faults,
+                      claimIn, stanceIn>>
+  /\ UNCHANGED <<optIn, lensRead, acc, tStatus, posLog, posChanged, earlyPrompt, staleWrite, revealLog, hold1, holdS,
+                 claimShared, stanceShared, promptClaim1, gRev, gDec>>
 
 \* A follow-up run that planned the reveal dies before its UPDATE.
 DropRevealPlan ==
   /\ rv > 0
   /\ Fault
   /\ rv' = rv - 1
-  /\ UNCHANGED <<phase, optIn, lensRead, acc, gTurn, gCons, gPos, reveals, revealWriter, revealLog, hold1, gRev, gDec>>
+  /\ UNCHANGED <<phase, optIn, lensRead, acc, gTurn, gCons, gPos, reveals, revealWriter, revealLog, gCross, gRev, gDec>>
 
 \* The run that revealed appends the reveal log entry in its next round (effect_key reveal).
 AppendRevealLog ==
   /\ revealWriter
   /\ revealLog' = IF revealLog = 0 THEN 1 ELSE revealLog
   /\ revealWriter' = FALSE
-  /\ UNCHANGED <<gOpen, gTurn, gCons, gPos, rv, reveals, hold1, gRev, gDec>>
+  /\ UNCHANGED <<gOpen, gTurn, gCons, gPos, rv, reveals, gCross, gRev, gDec>>
 
 CrashRevealWriter ==
   /\ revealWriter
   /\ Fault
   /\ revealWriter' = FALSE
-  /\ UNCHANGED <<phase, optIn, lensRead, acc, gTurn, gCons, gPos, rv, reveals, revealLog, hold1, gRev, gDec>>
+  /\ UNCHANGED <<phase, optIn, lensRead, acc, gTurn, gCons, gPos, rv, reveals, revealLog, gCross, gRev, gDec>>
 
 \* fix A: plan(state).log appends every entry the stored state implies and the log lacks. Once
 \* the reveal entry is in, the reveal run's own append would be ignored, so it is dropped.
@@ -528,22 +574,37 @@ RepairLogs ==
   /\ posLog' = [t \in Seat |-> IF pos[t] # 0 /\ posLog[t] = 0 THEN 1 ELSE posLog[t]]
   /\ revealLog' = IF reveals > 0 /\ revealLog = 0 THEN 1 ELSE revealLog
   /\ revealWriter' = (revealWriter /\ revealLog' = 0)
-  /\ UNCHANGED <<gOpen, gTurn, gCons, pos, posChanged, earlyPrompt, staleWrite, rv, reveals, hold1, gRev, gDec>>
+  /\ UNCHANGED <<gOpen, gTurn, gCons, pos, posChanged, earlyPrompt, staleWrite, rv, reveals, gCross, gRev, gDec>>
 
-\* plan(state).holds: INSERT IGNORE INTO hold, only once revealed_at is set.
-WriteClaimHold ==
+\* plan(state).holds: one INSERT IGNORE INTO hold of a 'held' row for each revealed claim and
+\* stance that crossing holds and that has no row yet, only once revealed_at is set.
+NeedsHold(decision, row) == decision # "share" /\ row = "none"
+
+WriteHolds ==
   /\ reveals > 0
-  /\ hold1 = "none"
-  /\ hold1' = "held"
-  /\ UNCHANGED <<gOpen, gTurn, gCons, gPos, rv, reveals, revealWriter, revealLog, gRev, gDec>>
+  /\ NeedsHold(ClaimDecision, hold1) \/ NeedsHold(StanceDecision, holdS)
+  /\ hold1' = IF NeedsHold(ClaimDecision, hold1) THEN "held" ELSE hold1
+  /\ holdS' = IF NeedsHold(StanceDecision, holdS) THEN "held" ELSE holdS
+  /\ UNCHANGED <<gOpen, gTurn, gCons, gPos, rv, reveals, revealWriter, revealLog, claimIn, stanceIn,
+                 claimShared, stanceShared, promptClaim1, gRev, gDec>>
 
-\* The claim's owner shares it on the panel: a conditional update from 'held'. Declining it
-\* leaves it withheld, as never sharing it does, so the model leaves decline out.
+\* The owner shares a held claim or stance on the panel: a conditional update from 'held'.
+\* Declining it leaves it withheld, as never sharing it does, so the model leaves decline out.
 ShareClaim ==
   /\ hold1 = "held"
   /\ phase # "closed"
   /\ hold1' = "shared"
-  /\ UNCHANGED <<gOpen, gTurn, gCons, gPos, rv, reveals, revealWriter, revealLog, gRev, gDec>>
+  /\ claimShared' = TRUE
+  /\ UNCHANGED <<gOpen, gTurn, gCons, gPos, rv, reveals, revealWriter, revealLog, claimIn, stanceIn, holdS,
+                 stanceShared, promptClaim1, gRev, gDec>>
+
+ShareStance ==
+  /\ holdS = "held"
+  /\ phase # "closed"
+  /\ holdS' = "shared"
+  /\ stanceShared' = TRUE
+  /\ UNCHANGED <<gOpen, gTurn, gCons, gPos, rv, reveals, revealWriter, revealLog, claimIn, stanceIn, hold1,
+                 claimShared, promptClaim1, gRev, gDec>>
 
 \* ---- Flow 5: review turns, asks and answers (PR-7, PR-10; not in the engine yet) ----
 
@@ -560,13 +621,16 @@ QueueReviews ==
                  ansPrivate, ansOwnerShared, ansEverRefused, ansDelivered, gDec>>
 
 \* submitReview's first statement: the parsed reply as the seat's review row (insert only).
-\* The prompt carries the other seat's crossing claims.
+\* The prompt carries the other seat's crossing claims: visibleSet's otherClaims (visible.ts)
+\* holds seat 1's claim for seat 2 only when crosses lets it through (promptClaim1).
 StoreReview(s, r) ==
   /\ rev[s] = "queued"
   /\ revRow' = [revRow EXCEPT ![s] = r]
   /\ rev' = [rev EXCEPT ![s] = "stored"]
   /\ earlyPrompt' = (earlyPrompt \/ (PromptShowsPeer("review", s) /\ ~BothSealed))
-  /\ UNCHANGED <<gOpen, gTurn, gCons, pos, posLog, posChanged, staleWrite, gReveal, gHold, asks, ans,
+  /\ promptClaim1' = (promptClaim1 \/ (s = 2 /\ Crosses(ClaimDecision, hold1)))
+  /\ UNCHANGED <<gOpen, gTurn, gCons, pos, posLog, posChanged, staleWrite, rv, reveals, revealWriter,
+                 revealLog, claimIn, stanceIn, hold1, holdS, claimShared, stanceShared, gHold, asks, ans,
                  ansTurn, ansPrivate, ansOwnerShared, ansEverRefused, ansDelivered, gDec>>
 
 \* The gap and ask rows derived from the stored review row (never from the consumer's own
@@ -688,7 +752,7 @@ MoveToEscalated(r) ==
           /\ rv' = 0
           /\ faults' = 0
      ELSE UNCHANGED <<phase, rv, faults>>
-  /\ UNCHANGED <<optIn, lensRead, acc, gTurn, gCons, gPos, reveals, revealWriter, revealLog, hold1, gRev,
+  /\ UNCHANGED <<optIn, lensRead, acc, gTurn, gCons, gPos, reveals, revealWriter, revealLog, gCross, gRev,
                  dStatus, dOwner, dBy, dVer, collabVer, reopenDec, reopenPending, reopens, reopenedBy,
                  reopenPrevDecider, pubTurn, page>>
 
@@ -754,10 +818,12 @@ ExpireHolds ==
   /\ phase = "closed"
   /\ ~NoneHeld
   /\ hold1' = IF hold1 = "held" THEN "expired" ELSE hold1
+  /\ holdS' = IF holdS = "held" THEN "expired" ELSE holdS
   /\ gHold' = IF gHold = "held" THEN "expired" ELSE gHold
   /\ ans' = IF ans = "held" THEN "expired" ELSE ans
   /\ ansEverRefused' = (ansEverRefused \/ ans = "held")
-  /\ UNCHANGED <<gOpen, gTurn, gCons, gPos, rv, reveals, revealWriter, revealLog, rev, revRow, asks,
+  /\ UNCHANGED <<gOpen, gTurn, gCons, gPos, rv, reveals, revealWriter, revealLog, claimIn, stanceIn,
+                 claimShared, stanceShared, promptClaim1, rev, revRow, asks,
                  ansTurn, ansPrivate, ansOwnerShared, ansDelivered, gDec>>
 
 \* reopen: the participant who did not decide decision d presses I disagree. Fixed: one
@@ -823,7 +889,7 @@ Next ==
        \/ AppendPositionLog(i) \/ MarkDone(i) \/ MarkDoneFirst(i) \/ AppendLogAfterDone(i)
        \/ FailAttempt(i) \/ GiveBack(i) \/ Reload(i) \/ TakeOver(i) \/ Exhaust(i) \/ Crash(i)
   \/ PlanReveal \/ RevealWrite \/ DropRevealPlan \/ AppendRevealLog \/ CrashRevealWriter \/ RepairLogs
-  \/ WriteClaimHold \/ ShareClaim
+  \/ WriteHolds \/ ShareClaim \/ ShareStance
   \/ QueueReviews \/ \E s \in Seat : DeriveReview(s) \/ \E r \in Replies(s) : StoreReview(s, r)
   \/ QueueAnswer \/ StartAnswer \/ WriteAnswer(TRUE) \/ WriteAnswer(FALSE) \/ DoneAnswer
   \/ ShareAnswer \/ DeclineAnswer \/ ReadAnswer \/ ShareGap
@@ -869,7 +935,7 @@ Fair ==
   /\ WF_vars(RevealWrite)
   /\ WF_vars(AppendRevealLog)
   /\ WF_vars(RepairLogs)
-  /\ WF_vars(WriteClaimHold)
+  /\ WF_vars(WriteHolds)
   /\ WF_vars(QueueReviews)
   /\ \A s \in Seat :
        /\ WF_vars(\E r \in Replies(s) : StoreReview(s, r))
@@ -957,15 +1023,24 @@ RevealEventually ==
 \* A consumer whose lease another claim took changes nothing (lease_token fencing).
 StaleLeaseWritesNothing == ~staleWrite
 
-\* A claim held at the reveal reaches the other seat (panel or review prompt) only after its
-\* owner shares it, including between the reveal and its hold row.
-HeldClaimNeverCrosses == PeerSeesClaim1 => hold1 = "shared"
+\* A claim that cites its author's private or restricted object reaches the other seat (panel,
+\* review prompt or the objects of the log's position entry) only when crossing shares it or,
+\* for a private citation alone, after its owner shares it, including between the reveal and its
+\* hold row; a restricted citation never crosses.
+HeldClaimNeverCrosses == (PeerSeesClaim1 \/ promptClaim1 \/ PeerLogCitesClaim1) => ClaimAllowed
 
-\* A turn is never marked failed once its result is stored, even when a consumer outlived its
-\* lease and saved the position unfenced: every update that fails a turn carries NOT EXISTS
-\* the seat's position in its own WHERE clause.
-NoFailAfterResultStored ==
-  [][\A t \in Seat : (tStatus'[t] = "failed" /\ tStatus[t] # "failed") => pos[t] = 0]_vars
+\* A stance that overlaps its author's private or restricted text reaches the other seat's panel
+\* only as a claim would: when crossing shares it, or after its owner shares a private one.
+HeldStanceNeverCrosses == PeerSeesStance1 => StanceAllowed
+
+\* 2. The other seat's log shows no entry of a seat's sealed position before both are sealed.
+NoPositionInPeerLogBeforeBothSealed == PeerLogShowsPosition1 => BothSealed
+
+\* A turn is never left failed with its result stored, whatever the order of statements, a
+\* consumer that outlived its lease included: every update that fails a turn carries NOT EXISTS
+\* the seat's position in its own WHERE clause, and a position is inserted only while its turn is
+\* running under the inserting consumer's lease_token, so none lands after the turn failed.
+NoFailAfterResultStored == [](\A t \in Seat : tStatus[t] = "failed" => pos[t] = 0)
 
 \* No collab records or closes with an open decision (decisions inserted only while reviewing,
 \* recording only when none is undecided).
