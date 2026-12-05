@@ -82,6 +82,9 @@ const duplicateIn = (table: TableName, rows: readonly Row[]): DuplicateKeyError 
   return null;
 };
 
+const refuseLog = (verb: string): Promise<never> =>
+  Promise.reject(new Error(`log_entry is append-only: no ${verb}`));
+
 /** The store as rows in memory, with the same unique keys and conditional statements as Forge SQL. */
 export class InMemoryStore implements CollabStore {
   private readonly tables: { [T in TableName]: Tables[T][] } = {
@@ -152,6 +155,7 @@ export class InMemoryStore implements CollabStore {
   }
 
   insert<T extends TableName>(table: T, rows: readonly Tables[T][]): Promise<number> {
+    if (!(table in this.tables)) return refuseLog('insert');
     const target = asRows(this.tables[table]);
     const keys = uniqueKeys[table] as readonly (readonly string[])[];
     let inserted = 0;
@@ -204,6 +208,7 @@ export class InMemoryStore implements CollabStore {
     guard: GuardFor<T>,
     patch: Patch<Tables[T]>,
   ): Promise<number> {
+    if (!(table in this.tables)) return refuseLog('update');
     const target = asRows(this.tables[table]);
     const { or, noOpenDecision, noStoredResult, hasStoredResult, ...columns } = asRow(
       guard,
