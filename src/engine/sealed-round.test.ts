@@ -830,4 +830,153 @@ describe('the sealed round', () => {
       ['confluence:200'],
     ]);
   });
+
+  it('reveals only once both position turns are done, not when both positions are stored', async () => {
+    const h = setup();
+    await h.seal();
+    await h.worker(eventOf('A'));
+    h.store.crashAt({ match: isPositionOf('B'), when: 'after' });
+    await expect(h.worker(eventOf('B'))).rejects.toBeInstanceOf(InjectedCrash);
+    expect(h.memory.rows('position')).toHaveLength(2);
+    await h.work.ensureFollowUps(collabId);
+    expect((await h.panel(asA)).phase).toBe('sealing');
+    await h.queue.drain(h.worker);
+    expect(h.model.callsOf('B')).toBe(1);
+    expect((await h.stateOf()).collab.phase).toBe('reviewing');
+  });
+
+  it('logs a position before its turn is marked done, so a crash after the done update loses no entry', async () => {
+    const h = setup();
+    await h.seal();
+    h.store.crashAt({
+      match: ({ method, table, args }) =>
+        method === 'update' &&
+        table === 'turn' &&
+        (args[1] as { status?: string }).status === 'done',
+      when: 'after',
+    });
+    await expect(h.worker(eventOf('A'))).rejects.toBeInstanceOf(InjectedCrash);
+    expect(h.turn('A').status).toBe('done');
+    expect(effectKeys((await h.stateOf()).log)).toContain('position:A');
+  });
+
+  it('refuses to approve the brief while the invitee’s lens is not yet stored', async () => {
+    const h = setup();
+    expect(await openReal(h)).toMatchObject({ ok: true, phase: 'invited' });
+    h.store.crashAt({
+      match: ({ method, table }) => method === 'update' && table === 'seat',
+      when: 'before',
+    });
+    await expect(acceptReal(h)).rejects.toBeInstanceOf(InjectedCrash);
+    expect((await h.stateOf()).collab.phase).toBe('briefing');
+    expect(await approveReal(h)).toMatchObject({ ok: false, error: { code: 'wrong-phase' } });
+    expect(h.memory.rows('turn')).toEqual([]);
+    expect(await acceptReal(h)).toMatchObject({ ok: true, phase: 'briefing' });
+    expect(await approveReal(h)).toMatchObject({ ok: true, phase: 'sealing' });
+  });
+
+  it('never takes over a lease another delivery took after this one loaded the turn', async () => {
+    const h = setup((seat, nth) => (seat === 'A' && nth === 0 ? outsideReply : replies[seat]));
+    await h.seal();
+    await h.worker(eventOf('A'));
+    const holder = await h.claim('A', 'lease-holder');
+    h.store.crashAt({ match: isPositionOf('A'), when: 'after' });
+    await expect(
+      h.work.finish(holder, { outcome: replies.A, objectIds: [] }),
+    ).rejects.toBeInstanceOf(InjectedCrash);
+    h.memory.expireLeases();
+    const liveUntil = new Date(h.clock.now().getTime() + 600_000).toISOString();
+    h.store.beforeUpdate(
+      (table, patch) => table === 'turn' && 'leaseToken' in patch && !('status' in patch),
+      () =>
+        h.memory.update(
+          'turn',
+          { id: eventOf('A').turnId },
+          { leaseUntil: liveUntil, leaseToken: 'lease-live' },
+        ),
+    );
+    expect(await h.work.begin(eventOf('A'), 'lease-late')).toEqual({ kind: 'settled' });
+    expect(h.turn('A')).toMatchObject({ status: 'running', leaseToken: 'lease-live' });
+  });
+
+  it('lets only the invitee decline and only the initiator withdraw', async () => {
+    const h = setup();
+    expect(await openReal(h)).toMatchObject({ ok: true, phase: 'invited' });
+    const outsider: Actor = { accountId: 'acc-9', actAs: null };
+    expect(await h.engine.declineInvite({ collabId, actor: ana })).toMatchObject({
+      ok: false,
+      error: { code: 'not-allowed' },
+    });
+    expect(await h.engine.declineInvite({ collabId, actor: outsider })).toMatchObject({
+      ok: false,
+      error: { code: 'not-allowed' },
+    });
+    expect(await h.engine.withdraw({ collabId, actor: ben })).toMatchObject({
+      ok: false,
+      error: { code: 'not-allowed' },
+    });
+    expect((await h.stateOf()).collab.phase).toBe('invited');
+    expect(await h.engine.declineInvite({ collabId, actor: ben })).toMatchObject({
+      ok: true,
+      phase: 'declined',
+    });
+  });
+
+  it('resets a turn on Retry only from failed, so a Retry that lost a race leaves the running attempt alone', async () => {
+    const h = setup((seat, nth) => (seat === 'A' && nth < 2 ? outsideReply : replies[seat]));
+    await h.seal();
+    await h.queue.drain(h.worker);
+    expect(h.turn('A')).toMatchObject({ status: 'failed', attempts: 2 });
+    const input = { collabId, actor: asA, turnId: eventOf('A').turnId };
+    h.store.beforeUpdate(
+      (table, patch) => table === 'turn' && (patch as { attempts?: unknown }).attempts === 0,
+      async () => {
+        expect(await h.engine.retryTurn(input)).toMatchObject({ ok: true });
+        await h.claim('A', 'lease-live');
+      },
+    );
+    expect(await h.engine.retryTurn(input)).toMatchObject({ ok: true, phase: 'sealing' });
+    expect(h.turn('A')).toMatchObject({ status: 'running', attempts: 1, leaseToken: 'lease-live' });
+    expect(h.memory.rows('site_usage')[0]?.collabsStarted).toBe(2);
+  });
+
+  it('refuses a Retry from someone who holds no seat', async () => {
+    const h = setup((seat, nth) => (seat === 'A' && nth < 2 ? outsideReply : replies[seat]));
+    await h.seal();
+    await h.queue.drain(h.worker);
+    const retried = await h.engine.retryTurn({
+      collabId,
+      actor: { accountId: 'acc-9', actAs: null },
+      turnId: eventOf('A').turnId,
+    });
+    expect(retried).toMatchObject({ ok: false, error: { code: 'not-allowed' } });
+    expect(h.turn('A').status).toBe('failed');
+    expect(h.memory.rows('site_usage')[0]?.collabsStarted).toBe(1);
+  });
+
+  it('pushes a lapsed turn once when two readers plan the same push', async () => {
+    const h = setup();
+    h.queue.dropNextPushes(2);
+    await h.seal();
+    h.clock.advance(61_000);
+    const before = h.queue.pushed.length;
+    h.store.beforeUpdate(
+      (table, patch) => table === 'turn' && Object.keys(patch).join() === 'leaseUntil',
+      () => h.work.ensureFollowUps(collabId),
+    );
+    await h.panel(asA);
+    expect(h.queue.pushed.slice(before).map((event) => event.turnId)).toEqual([
+      eventOf('A').turnId,
+      eventOf('B').turnId,
+    ]);
+  });
+
+  it('never fails a turn without a model call once its position is stored, whoever stored it', async () => {
+    const h = setup();
+    await h.seal();
+    const claimed = await h.claim('A', 'lease-1');
+    await h.memory.insert('position', [positionOf('A', 'Stored elsewhere')]);
+    await h.work.abandon(claimed, 'prompt-over-budget');
+    expect(h.turn('A')).toMatchObject({ status: 'done', errorCode: null });
+  });
 });
