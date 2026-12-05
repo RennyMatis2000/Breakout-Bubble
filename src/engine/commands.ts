@@ -18,6 +18,7 @@ import type {
   Readers,
   Seat,
   SeatId,
+  SeatKind,
   SeededHistory,
   TurnId,
 } from '../domain';
@@ -132,6 +133,7 @@ const openRows = (
   lenses: OpenLenses,
   memory: Readonly<Record<SeatId, readonly MemoryItem[]>>,
   at: IsoTime,
+  initiatorKind: SeatKind,
 ): OpenRows => {
   const collab: Collab = {
     id,
@@ -189,7 +191,7 @@ const openRows = (
       {
         collabId: id,
         seat: 'A',
-        kind: 'account',
+        kind: initiatorKind,
         persona: null,
         accountId: actor.accountId,
         displayName: lenses.initiator.displayName,
@@ -235,9 +237,13 @@ export interface Commands {
     readonly actor: Actor;
     readonly other: OtherSeat;
     readonly readLenses: LensReads['readForOpen'];
+    readonly mcp?: boolean;
   }): Promise<CommandResult>;
   acceptInvite(
-    input: CollabInput & { readonly readLenses: LensReads['readForAccept'] },
+    input: CollabInput & {
+      readonly readLenses: LensReads['readForAccept'];
+      readonly mcp?: boolean;
+    },
   ): Promise<CommandResult>;
   declineInvite(input: CollabInput): Promise<CommandResult>;
   withdraw(input: CollabInput): Promise<CommandResult>;
@@ -327,7 +333,16 @@ export const createCommands = (core: Core, seededHistory: SeededHistory): Comman
     return { A, B };
   };
 
-  const openCollab: Commands['openCollab'] = async ({ workItemKey, actor, other, readLenses }) => {
+  const openCollab: Commands['openCollab'] = async ({
+    workItemKey,
+    actor,
+    other,
+    readLenses,
+    mcp = false,
+  }) => {
+    if (mcp && other.kind === 'persona') {
+      return refused('invalid-input', 'Only a real breakout can seat an outside MCP client.');
+    }
     if (other.kind === 'account' && other.accountId === actor.accountId) {
       return refused('invalid-input', 'A breakout needs two different people.');
     }
@@ -357,7 +372,16 @@ export const createCommands = (core: Core, seededHistory: SeededHistory): Comman
     if (!(await core.takeStart())) {
       return refused('budget-spent', "The site's breakouts for today are spent.", budget.resetsAt);
     }
-    const rows = openRows(core.newId(), activeKey, workItemKey, actor, lenses, memory, core.now());
+    const rows = openRows(
+      core.newId(),
+      activeKey,
+      workItemKey,
+      actor,
+      lenses,
+      memory,
+      core.now(),
+      mcp ? 'mcp' : 'account',
+    );
     await store.insert('seat', rows.seats);
     await store.insert('evidence', rows.evidence);
     if (lenses.kind === 'demo') {
@@ -381,6 +405,9 @@ export const createCommands = (core: Core, seededHistory: SeededHistory): Comman
     if (!('state' in loaded)) return loaded;
     const { state, seat } = loaded;
     const invitee = inviteeOf(state);
+    if (input.mcp === true && state.collab.kind !== 'real') {
+      return refused('invalid-input', 'Only a real breakout can seat an outside MCP client.');
+    }
     if (state.collab.kind !== 'real' || seat !== invitee) {
       return refused('not-allowed', 'Only the invited person can accept.');
     }
@@ -452,7 +479,9 @@ export const createCommands = (core: Core, seededHistory: SeededHistory): Comman
     await store.update(
       'seat',
       { collabId: state.collab.id, seat: invitee, cardStatus: null },
-      { cardStatus: lenses.invitee.cardStatus },
+      input.mcp === true
+        ? { cardStatus: lenses.invitee.cardStatus, kind: 'mcp' }
+        : { cardStatus: lenses.invitee.cardStatus },
     );
     return finish(state.collab.id, state.collab, moved);
   };

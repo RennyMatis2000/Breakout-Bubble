@@ -68,6 +68,7 @@ jobs:
             docs/decisions/flows/collab.tla \
             docs/decisions/flows/collab.cfg \
             docs/decisions/flows/collab-unfixed.cfg \
+            docs/decisions/flows/collab-mcp.cfg \
             .github/workflows/ci.yml; then
             echo "changed=false" >> "$GITHUB_OUTPUT"
             echo "The TLC model and this workflow are unchanged, so TLC is skipped."
@@ -108,3 +109,51 @@ jobs:
             echo "collab-unfixed.cfg passed: the model no longer shows a known bug" >&2
             exit 1
           fi
+
+  tlc-mcp:
+    name: TLC formal check with an external MCP seat (collab-mcp.cfg)
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      # The same files as the tlc job's. This run has a job of its own so that
+      # collab.cfg keeps its 60-minute limit: on 2 workers it takes about 1.5
+      # times as long as collab.cfg, which took 48 minutes here, so it gets 120.
+      - name: Check whether the TLC model changed
+        id: model
+        env:
+          BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          if git diff --quiet "$BASE" HEAD -- \
+            docs/decisions/flows/collab.tla \
+            docs/decisions/flows/collab.cfg \
+            docs/decisions/flows/collab-unfixed.cfg \
+            docs/decisions/flows/collab-mcp.cfg \
+            .github/workflows/ci.yml; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "The TLC model and this workflow are unchanged, so TLC is skipped."
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Install tla2tools.jar 1.7.4 (checksum verified)
+        if: steps.model.outputs.changed == 'true'
+        env:
+          TLA2TOOLS_URL: https://github.com/tlaplus/tlaplus/releases/download/v1.7.4/tla2tools.jar
+          TLA2TOOLS_SHA256: 936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88
+        run: |
+          dir="$RUNNER_TEMP/tlaplus"
+          mkdir -p "$dir"
+          curl -fsSL -o "$dir/tla2tools.jar" "$TLA2TOOLS_URL"
+          echo "$TLA2TOOLS_SHA256  $dir/tla2tools.jar" | sha256sum --check --strict
+
+      - name: TLC passes with the invitee as an external MCP seat (collab-mcp.cfg)
+        if: steps.model.outputs.changed == 'true'
+        working-directory: docs/decisions/flows
+        run: |
+          "$JAVA_HOME_21_X64/bin/java" -XX:+UseParallelGC -cp "$RUNNER_TEMP/tlaplus/tla2tools.jar" tlc2.TLC \
+            -workers auto -metadir "$RUNNER_TEMP/tlc-mcp" -config collab-mcp.cfg collab.tla

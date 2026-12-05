@@ -4,8 +4,12 @@ export type SeatId = 'A' | 'B';
 /** A demo collab seats two personas; a real collab seats two Atlassian accounts. */
 export type CollabKind = 'demo' | 'real';
 
-/** How a seat reads its lens: a seeded persona, or a real account read as that person. */
-export type SeatKind = 'persona' | 'account';
+/**
+ * How a seat reads its lens and who writes its position: a seeded persona, or a real account read
+ * as that person, each with a model turn for its position; or `mcp`, an account seat whose position
+ * an outside MCP client acting as that account submits, with no position turn.
+ */
+export type SeatKind = 'persona' | 'account' | 'mcp';
 
 /** The two demo personas: Alex is the product manager, Sam the back-end lead. */
 export type PersonaId = 'alex' | 'sam';

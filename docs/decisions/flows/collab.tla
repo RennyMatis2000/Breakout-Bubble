@@ -19,15 +19,19 @@
 \* one way, so it reads either its value at the window's start (cSaw, recorded by the previous
 \* step) or its value now (Seen). Each statement is still one step, and every interleaving of a
 \* separate guard read and write is one of its choices.
+\* McpSeats names the seats of kind mcp (mcp-seat, src/engine/mcp.ts): an outside MCP client
+\* acting as the seat's account submits its position, and no position turn exists for it. A
+\* demo breakout never has one. collab.cfg and collab-unfixed.cfg leave it empty, so their
+\* runs are the flow without it; collab-mcp.cfg makes the invitee one.
 EXTENDS Naturals, FiniteSets, TLC
 
-CONSTANTS Fixed, FaultyTurns, MaxFaults
+CONSTANTS Fixed, FaultyTurns, MaxFaults, McpSeats
 
 VARIABLES
   phase, optIn, lensRead, acc, faults,
   tStatus, tLease, tAttempts, tCalls, tOwner, tGen, tMarked, ev, rPc, startOnStored, failOnStored,
   cPc, cTurn, cGen, cSaw,
-  pos, posLog, posChanged, earlyPrompt, staleWrite,
+  pos, posLog, posChanged, xPc, earlyPrompt, staleWrite,
   rv, reveals, revealWriter, revealLog,
   claimIn, stanceIn, hold1, holdS, claimShared, stanceShared, promptClaim1,
   rev, revRow, gHold, asks, ans, ansTurn, ansPrivate, ansOwnerShared, ansEverRefused, ansDelivered,
@@ -37,7 +41,7 @@ VARIABLES
 gOpen   == <<phase, optIn, lensRead, acc, faults>>
 gTurn   == <<tStatus, tLease, tAttempts, tCalls, tOwner, tGen, tMarked, ev, rPc, startOnStored, failOnStored>>
 gCons   == <<cPc, cTurn, cGen, cSaw>>
-gPos    == <<pos, posLog, posChanged, earlyPrompt, staleWrite>>
+gPos    == <<pos, posLog, posChanged, xPc, earlyPrompt, staleWrite>>
 gCross  == <<claimIn, stanceIn, hold1, holdS, claimShared, stanceShared, promptClaim1>>
 gReveal == <<rv, reveals, revealWriter, revealLog, gCross>>
 gRev    == <<rev, revRow, gHold, asks, ans, ansTurn, ansPrivate, ansOwnerShared, ansEverRefused, ansDelivered>>
@@ -50,6 +54,8 @@ Consumer == {1, 2}
 Runner   == {1, 2}
 Dec      == {1, 2}
 Other(s) == 3 - s
+ModelSeats == Seat \ McpSeats
+ASSUME McpSeats \subseteq Seat
 AskCap   == 1
 Inc3(n)  == IF n < 3 THEN n + 1 ELSE 3
 Revealed == {"reviewing", "escalated", "recording", "closed"}
@@ -103,9 +109,10 @@ PeerLogCitesClaim1    == PeerLogShowsPosition1 /\ Crosses(ClaimDecision, hold1)
 
 Init ==
   \* openCollab: a real collab stores the initiator's lens (read while they are present) and
-  \* starts 'invited'; a demo collab stores both persona lenses and starts in 'briefing'.
+  \* starts 'invited'; a demo collab stores both persona lenses and starts in 'briefing', and
+  \* refuses an mcp seat (invalid-input).
   /\ \/ phase = "invited" /\ optIn = FALSE /\ lensRead = {1}
-     \/ phase = "briefing" /\ optIn = TRUE /\ lensRead = Seat
+     \/ phase = "briefing" /\ optIn = TRUE /\ lensRead = Seat /\ McpSeats = {}
   /\ acc = "none"
   /\ faults = 0
   /\ tStatus = <<"absent", "absent">>
@@ -126,6 +133,7 @@ Init ==
   /\ pos = <<0, 0>>
   /\ posLog = <<0, 0>>
   /\ posChanged = FALSE
+  /\ xPc = [s \in Seat |-> "idle"]
   /\ earlyPrompt = FALSE
   /\ staleWrite = FALSE
   /\ rv = 0
@@ -187,7 +195,9 @@ AcceptMove ==
           /\ UNCHANGED <<phase, optIn>>
   /\ UNCHANGED <<lensRead, faults, gTurn, gCons, gPos, gReveal, gRev, gDec>>
 
-\* The evidence, readers and brief inserts, then seat.cardStatus last as the done marker.
+\* The evidence, readers and brief inserts, then seat.cardStatus last as the done marker. With
+\* mcp: true the same UPDATE writes the seat's kind mcp, so an mcp seat is one from before
+\* ApproveBrief can run (lensesComplete) and McpSeats is a constant here.
 AcceptStore ==
   /\ acc = "moved"
   /\ lensRead' = lensRead \cup {2}
@@ -244,11 +254,13 @@ gRetry == <<rPc, startOnStored, failOnStored>>
 \* opened (start) or as it is now; it changed at most once, one way, in between.
 Seen(start, now) == {start, now}
 
-\* plan(state).insertTurns in 'sealing' (src/domain/phase.ts), one INSERT IGNORE of both rows.
+\* plan(state).insertTurns in 'sealing' (src/domain/phase.ts), one INSERT IGNORE of the rows of
+\* every seat but an mcp seat, which gets no position turn.
 InsertPositionTurns ==
   /\ phase = "sealing"
-  /\ tStatus = <<"absent", "absent">>
-  /\ tStatus' = <<"queued", "queued">>
+  /\ ModelSeats # {}
+  /\ \A t \in ModelSeats : tStatus[t] = "absent"
+  /\ tStatus' = [t \in Seat |-> IF t \in ModelSeats THEN "queued" ELSE tStatus[t]]
   /\ UNCHANGED <<gOpen, tLease, tAttempts, tCalls, tOwner, tGen, tMarked, ev, gRetry, gCons, gPos, gReveal, gRev, gDec>>
 
 \* plan(state).push and core.pushDue: a queued turn with no push standing (lease_until NULL or
@@ -321,7 +333,7 @@ Claim(i) ==
           /\ earlyPrompt' = (earlyPrompt \/ (pos[t] = 0 /\ PromptShowsPeer("position", t) /\ ~BothSealed))
      ELSE /\ cPc' = [cPc EXCEPT ![i] = "reload"]
           /\ UNCHANGED <<tStatus, tLease, tAttempts, tOwner, tMarked, cGen, earlyPrompt>>
-  /\ UNCHANGED <<gOpen, tCalls, tGen, ev, gRetry, cTurn, cSaw, pos, posLog, posChanged, staleWrite, gReveal, gRev, gDec>>
+  /\ UNCHANGED <<gOpen, tCalls, tGen, ev, gRetry, cTurn, cSaw, pos, posLog, posChanged, xPc, staleWrite, gReveal, gRev, gDec>>
 
 \* worker.ts model.call: output (valid or not) uses the attempt; a rate limit or provider error
 \* returns no output.
@@ -371,7 +383,7 @@ SavePosition(i) ==
        /\ cPc' = [cPc EXCEPT ![i] = IF cPc[i] = "valid" /\ ~stores THEN "revive" ELSE "saved"]
        /\ staleWrite' = (staleWrite \/ (stores /\ ~cSaw[i]))
   /\ cSaw' = [cSaw EXCEPT ![i] = FALSE]
-  /\ UNCHANGED <<gOpen, gTurn, cTurn, cGen, posLog, earlyPrompt, gReveal, gRev, gDec>>
+  /\ UNCHANGED <<gOpen, gTurn, cTurn, cGen, posLog, xPc, earlyPrompt, gReveal, gRev, gDec>>
 
 \* submitPosition's revive: UPDATE turn SET status = 'running', lease_until = now + 960 s WHERE id
 \* AND status = 'failed' AND lease_token = <its token>. Only the exhaust leaves a failed turn's
@@ -390,7 +402,7 @@ Revive(i) ==
      ELSE /\ cPc' = [cPc EXCEPT ![i] = "saved"]
           /\ UNCHANGED <<tStatus, tLease, staleWrite, cSaw>>
   /\ UNCHANGED <<gOpen, tAttempts, tCalls, tOwner, tGen, tMarked, ev, gRetry, cTurn, cGen, pos, posLog,
-                 posChanged, earlyPrompt, gReveal, gRev, gDec>>
+                 posChanged, xPc, earlyPrompt, gReveal, gRev, gDec>>
 
 \* markDone, fix A: appendResultLog (unique effect_key position:<seat>) before the done update;
 \* plan(state).log holds that entry only once the position is stored.
@@ -400,7 +412,7 @@ AppendPositionLog(i) ==
   /\ cPc[i] = "saved"
   /\ posLog' = [posLog EXCEPT ![t] = IF @ = 0 /\ pos[t] # 0 THEN 1 ELSE @]
   /\ cPc' = [cPc EXCEPT ![i] = "logged"]
-  /\ UNCHANGED <<gOpen, gTurn, cTurn, cGen, cSaw, pos, posChanged, earlyPrompt, staleWrite, gReveal, gRev, gDec>>
+  /\ UNCHANGED <<gOpen, gTurn, cTurn, cGen, cSaw, pos, posChanged, xPc, earlyPrompt, staleWrite, gReveal, gRev, gDec>>
 
 \* markDone's fenced UPDATE turn SET status = 'done'; with no row changed it logs lease-lost.
 \* Either way it then runs ensureFollowUps, whose Repair completes a turn that a write racing
@@ -416,7 +428,7 @@ MarkDone(i) ==
           /\ StaleIf(i)
      ELSE UNCHANGED <<tStatus, tLease, tOwner, staleWrite>>
   /\ ToIdle(i)
-  /\ UNCHANGED <<gOpen, tAttempts, tCalls, tGen, tMarked, ev, gRetry, pos, posLog, posChanged, earlyPrompt, gReveal, gRev,
+  /\ UNCHANGED <<gOpen, tAttempts, tCalls, tGen, tMarked, ev, gRetry, pos, posLog, posChanged, xPc, earlyPrompt, gReveal, gRev,
                  gDec>>
 
 \* The 4 Dec design (no fix A): done first, log after, nothing repairs a lost entry.
@@ -431,7 +443,7 @@ MarkDoneFirst(i) ==
           /\ StaleIf(i)
      ELSE UNCHANGED <<tStatus, tLease, tOwner, staleWrite>>
   /\ cPc' = [cPc EXCEPT ![i] = "marked"]
-  /\ UNCHANGED <<gOpen, tAttempts, tCalls, tGen, tMarked, ev, gRetry, cTurn, cGen, cSaw, pos, posLog, posChanged,
+  /\ UNCHANGED <<gOpen, tAttempts, tCalls, tGen, tMarked, ev, gRetry, cTurn, cGen, cSaw, pos, posLog, posChanged, xPc,
                  earlyPrompt, gReveal, gRev, gDec>>
 
 AppendLogAfterDone(i) ==
@@ -440,7 +452,7 @@ AppendLogAfterDone(i) ==
   /\ cPc[i] = "marked"
   /\ posLog' = [posLog EXCEPT ![t] = IF @ = 0 /\ pos[t] # 0 THEN 1 ELSE @]
   /\ ToIdle(i)
-  /\ UNCHANGED <<gOpen, gTurn, pos, posChanged, earlyPrompt, staleWrite, gReveal, gRev, gDec>>
+  /\ UNCHANGED <<gOpen, gTurn, pos, posChanged, xPc, earlyPrompt, staleWrite, gReveal, gRev, gDec>>
 
 \* failAttempt: a rejected reply (parse or checkCitations), through settleOrTakeOver. Fenced
 \* AND NOT EXISTS the seat's position (noStoredResult): back to 'queued' with lease_until NULL
@@ -468,7 +480,7 @@ FailAttempt(i) ==
        [] OTHER ->
             /\ UNCHANGED <<tStatus, tLease, tOwner, failOnStored, staleWrite>>
             /\ ToIdle(i)
-  /\ UNCHANGED <<gOpen, tAttempts, tCalls, tGen, tMarked, ev, rPc, startOnStored, pos, posLog, posChanged, earlyPrompt,
+  /\ UNCHANGED <<gOpen, tAttempts, tCalls, tGen, tMarked, ev, rPc, startOnStored, pos, posLog, posChanged, xPc, earlyPrompt,
                  gReveal, gRev, gDec>>
 
 \* finish on a rate limit or provider error: fenced, back to 'queued' with attempts - 1 and
@@ -486,7 +498,7 @@ GiveBack(i) ==
           /\ StaleIf(i)
      ELSE UNCHANGED <<tStatus, tAttempts, tLease, tOwner, tMarked, ev, staleWrite>>
   /\ ToIdle(i)
-  /\ UNCHANGED <<gOpen, tCalls, tGen, gRetry, pos, posLog, posChanged, earlyPrompt, gReveal, gRev, gDec>>
+  /\ UNCHANGED <<gOpen, tCalls, tGen, gRetry, pos, posLog, posChanged, xPc, earlyPrompt, gReveal, gRev, gDec>>
 
 \* takeOverOrExhaust after a claim changed no row: it loads the turn again and decides from that
 \* snapshot (settled, busy, take over a stored result, or exhaust).
@@ -563,7 +575,7 @@ ExpireLease(t) ==
   /\ IF ConsumerOn(t) THEN Fault ELSE UNCHANGED faults
   /\ tLease' = [tLease EXCEPT ![t] = FALSE]
   /\ UNCHANGED <<phase, optIn, lensRead, acc, tStatus, tAttempts, tCalls, tOwner, tGen, tMarked, ev, gRetry, gCons,
-                 pos, posLog, posChanged, earlyPrompt, staleWrite, gReveal, gRev, gDec>>
+                 pos, posLog, posChanged, xPc, earlyPrompt, staleWrite, gReveal, gRev, gDec>>
 
 \* retryTurn: a person presses Retry on a failed turn. Its load routes a turn whose position is
 \* stored to ensureFollowUps (Repair) and takes no start; otherwise takeStart spends one of the
@@ -615,13 +627,49 @@ Repair(t) ==
   /\ tOwner' = [tOwner EXCEPT ![t] = 0]
   /\ UNCHANGED <<gOpen, tLease, tAttempts, tCalls, tGen, tMarked, ev, gRetry, gCons, gPos, gReveal, gRev, gDec>>
 
+\* ---- The external MCP seat (src/engine/mcp.ts): its outside client seals its position ----
+
+\* submitPosition: the reply passes checkPosition against the seat's VisibleView (a position
+\* turn's view, so PromptShowsPeer is false), then insertExternalPosition, one INSERT IGNORE
+\* INTO position ... WHERE EXISTS the seat of kind mcp in a collab still 'sealing'. That guard
+\* reads the seat and collab rows without a lock, but the seat's kind never changes after
+\* AcceptStore and the collab leaves 'sealing' only by RevealWrite, which needs this position
+\* stored, so it is one step. The client's payload is 3. A submit that finds the position
+\* stored inserts nothing and returns conflict after ensureFollowUps (RepairLogs), so the model
+\* leaves it out.
+SubmitExternal(s) ==
+  /\ s \in McpSeats
+  /\ phase = "sealing"
+  /\ xPc[s] = "idle"
+  /\ pos[s] = 0
+  /\ pos' = [pos EXCEPT ![s] = 3]
+  /\ xPc' = [xPc EXCEPT ![s] = "stored"]
+  /\ earlyPrompt' = (earlyPrompt \/ (PromptShowsPeer("position", s) /\ ~BothSealed))
+  /\ UNCHANGED <<gOpen, gTurn, gCons, posLog, posChanged, staleWrite, gReveal, gRev, gDec>>
+
+\* Then core.appendResultLog (unique effect_key position:<seat>); ensureFollowUps follows.
+AppendExternalLog(s) ==
+  /\ xPc[s] = "stored"
+  /\ posLog' = [posLog EXCEPT ![s] = IF @ = 0 /\ pos[s] # 0 THEN 1 ELSE @]
+  /\ xPc' = [xPc EXCEPT ![s] = "idle"]
+  /\ UNCHANGED <<gOpen, gTurn, gCons, pos, posChanged, earlyPrompt, staleWrite, gReveal, gRev, gDec>>
+
+\* The resolver dies between the insert and the log append; RepairLogs appends the entry.
+CrashExternal(s) ==
+  /\ xPc[s] = "stored"
+  /\ Fault
+  /\ xPc' = [xPc EXCEPT ![s] = "idle"]
+  /\ UNCHANGED <<phase, optIn, lensRead, acc, gTurn, gCons, pos, posLog, posChanged, earlyPrompt,
+                 staleWrite, gReveal, gRev, gDec>>
+
 \* ---- ensureFollowUps (src/engine/core.ts): run by every delivery, command and panel read ----
 
-\* plan(state).reveal from a loaded snapshot: 'sealing', both positions stored and both
-\* position turns done. rv counts follow-up runs holding such a plan.
+\* plan(state).reveal from a loaded snapshot: 'sealing', both positions stored, and each
+\* position turn done or, for an mcp seat, which has none, its position's log entry appended
+\* (positionSettled). rv counts follow-up runs holding such a plan.
 PlanReveal ==
   /\ phase = "sealing"
-  /\ \A t \in Seat : pos[t] # 0 /\ tStatus[t] = "done"
+  /\ \A t \in Seat : pos[t] # 0 /\ IF t \in McpSeats THEN posLog[t] = 1 ELSE tStatus[t] = "done"
   /\ rv < 2
   /\ rv' = rv + 1
   /\ UNCHANGED <<gOpen, gTurn, gCons, gPos, reveals, revealWriter, revealLog, gCross, gRev, gDec>>
@@ -650,12 +698,12 @@ RevealWrite ==
           /\ cGen' = <<0, 0>>
           /\ cSaw' = <<FALSE, FALSE>>
           /\ rPc' = <<"none", "none">>
-          /\ pos' = [t \in Seat |-> IF pos[t] # 0 THEN 1 ELSE 0]
+          /\ pos' = [t \in Seat |-> IF t \in McpSeats \/ pos[t] = 0 THEN pos[t] ELSE 1]
           /\ faults' = 0
           /\ \E in \in Inputs : claimIn' = in[1] /\ stanceIn' = in[2]
      ELSE UNCHANGED <<phase, reveals, revealWriter, tLease, tAttempts, tCalls, tOwner, tGen, tMarked, ev, gCons, rPc, pos,
                       faults, claimIn, stanceIn>>
-  /\ UNCHANGED <<optIn, lensRead, acc, tStatus, startOnStored, failOnStored, posLog, posChanged, earlyPrompt, staleWrite, revealLog,
+  /\ UNCHANGED <<optIn, lensRead, acc, tStatus, startOnStored, failOnStored, posLog, posChanged, xPc, earlyPrompt, staleWrite, revealLog,
                  hold1, holdS, claimShared, stanceShared, promptClaim1, gRev, gDec>>
 
 \* A follow-up run that planned the reveal dies before its UPDATE.
@@ -687,7 +735,7 @@ RepairLogs ==
   /\ posLog' = [t \in Seat |-> IF pos[t] # 0 /\ posLog[t] = 0 THEN 1 ELSE posLog[t]]
   /\ revealLog' = IF reveals > 0 /\ revealLog = 0 THEN 1 ELSE revealLog
   /\ revealWriter' = (revealWriter /\ revealLog' = 0)
-  /\ UNCHANGED <<gOpen, gTurn, gCons, pos, posChanged, earlyPrompt, staleWrite, rv, reveals, gCross, gRev, gDec>>
+  /\ UNCHANGED <<gOpen, gTurn, gCons, pos, posChanged, xPc, earlyPrompt, staleWrite, rv, reveals, gCross, gRev, gDec>>
 
 \* plan(state).holds: one INSERT IGNORE INTO hold of a 'held' row for each revealed claim and
 \* stance that crossing holds and that has no row yet, only once revealed_at is set.
@@ -742,7 +790,7 @@ StoreReview(s, r) ==
   /\ rev' = [rev EXCEPT ![s] = "stored"]
   /\ earlyPrompt' = (earlyPrompt \/ (PromptShowsPeer("review", s) /\ ~BothSealed))
   /\ promptClaim1' = (promptClaim1 \/ (s = 2 /\ Crosses(ClaimDecision, hold1)))
-  /\ UNCHANGED <<gOpen, gTurn, gCons, pos, posLog, posChanged, staleWrite, rv, reveals, revealWriter,
+  /\ UNCHANGED <<gOpen, gTurn, gCons, pos, posLog, posChanged, xPc, staleWrite, rv, reveals, revealWriter,
                  revealLog, claimIn, stanceIn, hold1, holdS, claimShared, stanceShared, gHold, asks, ans,
                  ansTurn, ansPrivate, ansOwnerShared, ansEverRefused, ansDelivered, gDec>>
 
@@ -1002,6 +1050,7 @@ Next ==
        \/ Claim(i) \/ CallValid(i) \/ CallInvalid(i) \/ CallLimited(i) \/ SavePosition(i) \/ Revive(i)
        \/ AppendPositionLog(i) \/ MarkDone(i) \/ MarkDoneFirst(i) \/ AppendLogAfterDone(i)
        \/ FailAttempt(i) \/ GiveBack(i) \/ Reload(i) \/ TakeOver(i) \/ Exhaust(i) \/ Crash(i)
+  \/ \E s \in McpSeats : SubmitExternal(s) \/ AppendExternalLog(s) \/ CrashExternal(s)
   \/ PlanReveal \/ RevealWrite \/ DropRevealPlan \/ AppendRevealLog \/ CrashRevealWriter \/ RepairLogs
   \/ WriteHolds \/ ShareClaim \/ ShareStance
   \/ QueueReviews \/ \E s \in Seat : DeriveReview(s) \/ \E r \in Replies(s) : StoreReview(s, r)
@@ -1014,9 +1063,9 @@ Next ==
   \/ Idle
 
 \* ---- Fairness: people answer, approve and decide; the queue, the consumers, the follow-ups
-\* ---- and the panel keep going; a model call returns. Faults are bounded, so weak fairness
-\* ---- suffices. Invalid output, pressing Retry, shares, declines, reassigns and reopens are
-\* ---- free; a Retry once pressed runs to its end.
+\* ---- and the panel keep going; a model call returns; an mcp seat's outside client submits.
+\* ---- Faults are bounded, so weak fairness suffices. Invalid output, pressing Retry, shares,
+\* ---- declines, reassigns and reopens are free; a Retry once pressed runs to its end.
 
 InviteReply == AcceptPress \/ DeclineInvite \/ WithdrawInvite
 CallAny(i) == CallValid(i) \/ CallInvalid(i) \/ CallLimited(i)
@@ -1049,6 +1098,9 @@ Fair ==
        /\ WF_vars(Reload(i))
        /\ WF_vars(TakeOver(i))
        /\ WF_vars(Exhaust(i))
+  /\ \A s \in McpSeats :
+       /\ WF_vars(SubmitExternal(s))
+       /\ WF_vars(AppendExternalLog(s))
   /\ WF_vars(PlanReveal)
   /\ WF_vars(RevealWrite)
   /\ WF_vars(AppendRevealLog)
@@ -1097,6 +1149,10 @@ HeldAnswerGated == ansDelivered => ((~ansPrivate \/ ansOwnerShared) /\ ~ansEverR
 
 \* 6. Each effect appears in the log once, however often its event is delivered.
 LogAtMostOnce == (\A t \in Seat : posLog[t] <= 1) /\ revealLog <= 1
+
+\* 6. The log holds each sealed position's entry before the reveal (fix A's order), a turn's
+\* and an outside client's alike.
+RevealAfterPositionsLogged == reveals > 0 => \A t \in Seat : posLog[t] = 1
 EveryEffectLogged ==
   /\ \A t \in Seat : (pos[t] # 0) ~> (posLog[t] = 1)
   /\ (reveals > 0) ~> (revealLog = 1)
@@ -1172,6 +1228,10 @@ NoFailOnSeenResult == ~failOnStored
 \* A turn is done only with its position stored and logged first (fix A's order), the
 \* repaired turn included.
 DoneAfterLogged == \A t \in Seat : tStatus[t] = "done" => (pos[t] # 0 /\ posLog[t] = 1)
+
+\* An mcp seat's position is only ever the one its outside client submitted: no worker
+\* writes it, so it is never overwritten in the worker.
+McpPositionFromClient == \A t \in McpSeats : pos[t] \in {0, 3}
 
 \* No collab records or closes with an open decision (decisions inserted only while reviewing,
 \* recording only when none is undecided).

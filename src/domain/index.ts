@@ -32,6 +32,8 @@ export {
   collabTokens,
   decisionIdOf,
   gapIdOf,
+  isMcpSeat,
+  mcpRefPrefix,
   nextUtcMidnight,
   offersReplay,
   phaseTable,

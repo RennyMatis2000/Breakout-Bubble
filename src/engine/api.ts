@@ -14,6 +14,7 @@ import type {
   QueryResult,
   SeatId,
   TurnId,
+  VisibleView,
   WaitingDecisionSummary,
 } from '../domain';
 
@@ -54,16 +55,20 @@ export interface EngineApi {
     readonly accountId: AccountId;
   }): Promise<readonly WaitingDecisionSummary[]>;
 
-  /** Opens a breakout; the initiator's lens is read through `readLenses` as the initiator. */
+  /** Opens a breakout; the initiator's lens is read through `readLenses` as the initiator. With `mcp` true, on a real breakout only, the initiator's seat is an `mcp` seat whose position their outside MCP client submits. */
   openCollab(input: {
     readonly workItemKey: string;
     readonly actor: Actor;
     readonly other: OtherSeat;
     readonly readLenses: LensReads['readForOpen'];
+    readonly mcp?: boolean;
   }): Promise<CommandResult>;
-  /** The invitee accepts; their lens is read through `readLenses` as them. */
+  /** The invitee accepts; their lens is read through `readLenses` as them. With `mcp` true, on a real breakout only, their seat becomes an `mcp` seat in the statement that completes its lens. */
   acceptInvite(
-    input: CollabInput & { readonly readLenses: LensReads['readForAccept'] },
+    input: CollabInput & {
+      readonly readLenses: LensReads['readForAccept'];
+      readonly mcp?: boolean;
+    },
   ): Promise<CommandResult>;
   declineInvite(input: CollabInput): Promise<CommandResult>;
   withdraw(input: CollabInput): Promise<CommandResult>;
@@ -97,4 +102,8 @@ export interface EngineApi {
   retryTurn(input: CollabInput & { readonly turnId: TurnId }): Promise<CommandResult>;
   /** Opens the recorded run of a demo breakout waiting for quota; a second press returns the same replay. */
   openReplay(input: CollabInput): Promise<CommandResult>;
+  /** What the actor's own `mcp` seat may cite for its position, while the breakout is `sealing` and that position is not sealed: the view the worker would build for the seat's position turn. */
+  getSeatVisibleView(input: CollabInput): Promise<QueryResult<VisibleView>>;
+  /** Seals the position the actor's outside MCP client wrote for their own `mcp` seat, checked as a model's position is; once both positions are sealed the reveal follows. */
+  submitPosition(input: CollabInput & { readonly reply: unknown }): Promise<CommandResult>;
 }

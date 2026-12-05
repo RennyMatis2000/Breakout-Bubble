@@ -141,6 +141,12 @@ export class FaultyStore implements CollabStore {
     );
   }
 
+  insertExternalPosition(row: Position): Promise<number> {
+    return this.run({ method: 'insertExternalPosition', table: 'position', args: [row] }, () =>
+      this.inner.insertExternalPosition(row),
+    );
+  }
+
   insertReviewWhileLeased(row: Review, leaseToken: string): Promise<number> {
     return this.run(
       { method: 'insertReviewWhileLeased', table: 'review', args: [row, leaseToken] },

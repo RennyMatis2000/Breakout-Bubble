@@ -419,6 +419,7 @@ describe('the append-only log', () => {
       | 'recentDecisions'
       | 'insert'
       | 'insertPositionWhileLeased'
+      | 'insertExternalPosition'
       | 'insertReviewWhileLeased'
       | 'insertDecisionsWhileReviewing'
       | 'update'

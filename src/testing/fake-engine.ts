@@ -36,6 +36,7 @@ import type {
   StanceView,
   TurnId,
   TurnView,
+  VisibleView,
   WaitingDecisionSummary,
 } from '../domain';
 import type { Actor, CollabInput, EngineApi } from '../engine';
@@ -926,6 +927,20 @@ export class FakeEngine implements EngineApi {
       input,
       (view) => (view.phase === 'sealing' ? view.canWatchReplay : 'wrong-phase'),
       'replay',
+    );
+  }
+
+  /** No scripted breakout has an `mcp` seat, so a known breakout refuses with `not-allowed`. */
+  getSeatVisibleView(input: CollabInput): Promise<QueryResult<VisibleView>> {
+    return Promise.resolve(
+      keyOf(input.collabId) === undefined ? notFound() : refused('not-allowed'),
+    );
+  }
+
+  /** No scripted breakout has an `mcp` seat, so a known breakout refuses with `not-allowed`. */
+  submitPosition(input: CollabInput): Promise<CommandResult> {
+    return Promise.resolve(
+      refused(keyOf(input.collabId) === undefined ? 'not-found' : 'not-allowed'),
     );
   }
 }

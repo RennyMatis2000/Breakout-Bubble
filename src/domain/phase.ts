@@ -78,6 +78,15 @@ export const answerTurnIdOf = (askId: string): TurnId => `${askId}${answerSuffix
 /** The tokens one breakout may spend before its answer turns stop: an answer turn claimed once the collab's turns have spent this many expires every ask still open (architecture.md, Flow 10). */
 export const answerTokenCeiling = 50_000;
 
+/** Whether a seat of the collab is an `mcp` seat, whose position its outside MCP client submits and no position turn writes. */
+export const isMcpSeat = (state: Pick<CollabState, 'collab' | 'seats'>, seat: SeatId): boolean =>
+  state.seats.some(
+    (row) => row.collabId === state.collab.id && row.seat === seat && row.kind === 'mcp',
+  );
+
+/** The prefix of the `refId` of an `mcp` seat's position log entry, before the position's turn id, so the log shows the position came from the seat's outside MCP client. */
+export const mcpRefPrefix = 'mcp:';
+
 /** The effect key of the log entry a turn's stored result implies: `position:A`, `review:B`, `answer:<ask id>`, or `publish:` for the publish turn. */
 export const resultKeyOf = (turn: Pick<Turn, 'id' | 'kind' | 'seat'>): string =>
   turn.kind === 'answer' && turn.id.endsWith(answerSuffix)
@@ -226,7 +235,7 @@ export interface Plan {
   readonly resumeTurns: readonly Turn[];
   /** Failed turns whose result is stored: to `done`, after their log entry. Under READ COMMITTED a write that fails a turn can commit beside the insert of its result, since each guard reads a row the other writes without locking it. */
   readonly repairTurns: readonly Turn[];
-  /** The conditional move from `sealing` to `reviewing`, once both positions are sealed and both position turns are done. */
+  /** The conditional move from `sealing` to `reviewing`, once both positions are sealed and each seat's position turn is done, or for an `mcp` seat, which has none, its position's log entry is appended. */
   readonly reveal: RevealStep | null;
   /** Missing `gap` rows, each derived from its seat's one stored review by index. */
   readonly gaps: readonly Gap[];
@@ -653,7 +662,9 @@ const impliedLog = (
         actor: `agent:${position.seat}`,
         effect: 'turn',
         objectIds: citationsOf(position),
-        refId: position.turnId,
+        refId: isMcpSeat(state, position.seat)
+          ? `${mcpRefPrefix}${position.turnId}`
+          : position.turnId,
       }),
     );
   }
@@ -811,9 +822,10 @@ const impliedLog = (
  * What should exist next for one collab (architecture.md, Flow 9, step 4), from its stored state and
  * the time alone, so a crash anywhere converges on the next delivery or command:
  *
- * - In `sealing`, a position turn per seat; in `reviewing`, a review turn per seat and an answer
- *   turn, for the seat it is to, per stored ask still `open`.
- * - The reveal, once both positions are stored and both position turns are done.
+ * - In `sealing`, a position turn per seat but an `mcp` seat; in `reviewing`, a review turn per
+ *   seat and an answer turn, for the seat it is to, per stored ask still `open`.
+ * - The reveal, once both positions are stored and each position turn is done, or for an `mcp`
+ *   seat its position's log entry is appended, so the reveal never precedes that entry (fix A).
  * - The gap and ask rows of each stored review, by index, so a crash between the review insert and
  *   them re-derives the same rows from the same reply; no ask exists before the reveal.
  * - After the reveal, a `held` hold row for each revealed claim, stance, stored gap and stored
@@ -842,9 +854,12 @@ export const plan = (state: CollabState, now: IsoTime): Plan => {
   const storedAsks = state.asks.filter((ask) => ask.collabId === collab.id);
   const insertTurns = phaseTable[collab.phase].turns
     .flatMap((kind): Turn[] => {
-      if (kind === 'position' || kind === 'review') {
-        return seats.map((seat) => queuedTurn(collab.id, kind, seat));
+      if (kind === 'position') {
+        return seats
+          .filter((seat) => !isMcpSeat(state, seat))
+          .map((seat) => queuedTurn(collab.id, kind, seat));
       }
+      if (kind === 'review') return seats.map((seat) => queuedTurn(collab.id, kind, seat));
       if (kind === 'answer') {
         return revealed ? storedAsks.filter((ask) => ask.status === 'open').map(answerTurnOf) : [];
       }
@@ -867,13 +882,22 @@ export const plan = (state: CollabState, now: IsoTime): Plan => {
     turns.some(
       (turn) => turn.id === turnIdOf(collab.id, 'position', seat) && turn.status === 'done',
     );
+  const logged = new Set(
+    state.log.filter((row) => row.collabId === collab.id).map((row) => row.effectKey),
+  );
+  const positionSettled = (seat: SeatId): boolean =>
+    isMcpSeat(state, seat)
+      ? logged.has(
+          resultKeyOf({ id: turnIdOf(collab.id, 'position', seat), kind: 'position', seat }),
+        )
+      : positionTurnDone(seat);
   const sealedA = positionOf('A');
   const sealedB = positionOf('B');
   const reveal: RevealStep | null =
     collab.phase === 'sealing' &&
     sealedA !== undefined &&
     sealedB !== undefined &&
-    seats.every(positionTurnDone)
+    seats.every(positionSettled)
       ? { revealedAt: now, echo: echo(sealedA, sealedB).echo }
       : null;
 

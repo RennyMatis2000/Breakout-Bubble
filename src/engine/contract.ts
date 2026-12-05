@@ -144,13 +144,15 @@ export interface CollabStore {
   readUsage(day: UtcDay): Promise<SiteUsage | null>;
   /** The memory query: the owner's `evidenceLimits.memoryItems` most recent `decided` decisions in `closed`, non-replayed collabs of the owner's kind, newest first by `decidedAt`, then by id. */
   recentDecisions(owner: MemoryOwner): Promise<readonly Decision[]>;
-  /** `INSERT IGNORE`: rows whose unique key exists are skipped; returns the rows inserted. A position is stored only through `insertPositionWhileLeased` and a review only through `insertReviewWhileLeased`. */
+  /** `INSERT IGNORE`: rows whose unique key exists are skipped; returns the rows inserted. A position is stored only through `insertPositionWhileLeased` or `insertExternalPosition` and a review only through `insertReviewWhileLeased`. */
   insert<T extends Exclude<TableName, 'position' | 'review'>>(
     table: T,
     rows: readonly Tables[T][],
   ): Promise<number>;
   /** `INSERT IGNORE` of a position only while its turn (`row.turnId`) is `running` under `leaseToken`, in one statement, so a consumer whose lease expired or was taken stores nothing; returns the rows inserted. */
   insertPositionWhileLeased(row: Position, leaseToken: string): Promise<number>;
+  /** `INSERT IGNORE` of a position submitted by an outside MCP client, in one statement, only while the row's seat is of kind `mcp` and its collab is `sealing`: no turn exists for that seat. Returns the rows inserted. */
+  insertExternalPosition(row: Position): Promise<number>;
   /** `INSERT IGNORE` of a review only while its turn (`row.turnId`) is `running` under `leaseToken`, in one statement, as `insertPositionWhileLeased` stores a position; returns the rows inserted. */
   insertReviewWhileLeased(row: Review, leaseToken: string): Promise<number>;
   /** Inserts decisions only while the collab is `reviewing`; returns the rows inserted. Every row must name that collab: a batch with a row of another collab is rejected and inserts nothing. */

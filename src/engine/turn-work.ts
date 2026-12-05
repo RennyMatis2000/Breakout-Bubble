@@ -4,10 +4,9 @@ import {
   answerTokenCeiling,
   checkCitations,
   checkTargets,
-  claimIdOf,
   collabTokens,
+  isMcpSeat,
   parseAnswer,
-  parsePosition,
   parseReview,
   plan,
   planIsEmpty,
@@ -45,6 +44,7 @@ import type {
 import { leaseSeconds, makeCore } from './core';
 import type { Core } from './core';
 import { decisionPage } from './decision';
+import { checkPosition, positionRowOf } from './position';
 
 /** The prefix of an error code that a rejected reply left, which the second attempt carries back to the model. */
 export const replyErrorPrefix = 'reply:';
@@ -93,21 +93,13 @@ export const turnWorkOf = (core: Core): TurnWork => {
       { status: 'running', leaseUntil: addSeconds(core.now(), leaseSeconds), errorCode: null },
     );
 
-  const appendResultLog = async (collabId: string, resultKey: string): Promise<void> => {
-    const state = await store.load(collabId);
-    if (state === null) return;
-    for (const entry of plan(state, core.now()).log) {
-      if (entry.effectKey === resultKey) await store.appendLog(entry);
-    }
-  };
-
   const markDone = async (
     event: TurnEvent,
     leaseToken: string,
     resultKey: string,
     patch: TurnPatch,
   ): Promise<void> => {
-    await appendResultLog(event.collabId, resultKey);
+    await core.appendResultLog(event.collabId, resultKey);
     const marked = await store.update(
       'turn',
       { id: event.turnId, status: 'running', leaseToken },
@@ -211,6 +203,10 @@ export const turnWorkOf = (core: Core): TurnWork => {
     const { kind, seat } = turn;
     if (kind !== 'publish' && seat === null) {
       logger.warn('turn.unsupported', { turnId: turn.id, kind });
+      return settled;
+    }
+    if (kind === 'position' && seat !== null && isMcpSeat(state, seat)) {
+      logger.warn('turn.mcp-seat', { collabId: event.collabId, turnId: turn.id, seat });
       return settled;
     }
     const resultKey = resultKeyOf(turn);
@@ -355,19 +351,13 @@ export const turnWorkOf = (core: Core): TurnWork => {
     reply: PositionReply,
     patch: TurnPatch,
   ): Promise<DeliveryOutcome> => {
-    const { seat } = turn.view;
-    const row = {
-      collabId: turn.event.collabId,
-      seat,
-      stance: reply.stance,
-      claims: reply.claims.map((claim, at) => ({
-        id: claimIdOf(seat, at),
-        text: claim.text,
-        citations: claim.citations,
-      })),
-      sealedAt: core.now(),
-      turnId: turn.event.turnId,
-    };
+    const row = positionRowOf(
+      turn.event.collabId,
+      turn.view.seat,
+      reply,
+      core.now(),
+      turn.event.turnId,
+    );
     const stored = await store.insertPositionWhileLeased(row, turn.leaseToken);
     if (stored === 0 && (await revive(turn)) > 0) {
       await store.insertPositionWhileLeased(row, turn.leaseToken);
@@ -447,17 +437,9 @@ export const turnWorkOf = (core: Core): TurnWork => {
       if (!cited.ok) return failAttempt(turn, cited.reason, patch);
       return submitReview(turn, parsed.value, patch);
     }
-    const parsed = parsePosition(output);
-    if (!parsed.ok) return failAttempt(turn, parsed.reason, patch);
-    const cited = checkCitations(
-      turn.view,
-      parsed.value.claims.map((claim, at) => ({
-        path: `claims[${String(at)}].citations`,
-        citations: claim.citations,
-      })),
-    );
-    if (!cited.ok) return failAttempt(turn, cited.reason, patch);
-    return submitPosition(turn, parsed.value, patch);
+    const checked = checkPosition(turn.view, output);
+    if (!checked.ok) return failAttempt(turn, checked.reason, patch);
+    return submitPosition(turn, checked.value, patch);
   };
 
   const recordUsage = async (outcome: Extract<ModelOutcome, { status: 'output' }>) => {
