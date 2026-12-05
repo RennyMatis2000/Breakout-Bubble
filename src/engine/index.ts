@@ -1,5 +1,6 @@
 export type { Actor, CollabInput, EngineApi } from './api';
 export type {
+  ClaimedPublish,
   ClaimedTurn,
   Clock,
   DecisionPublisher,

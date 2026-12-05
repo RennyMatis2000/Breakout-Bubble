@@ -1,25 +1,72 @@
+import { randomUUID } from 'node:crypto';
+import { Queue } from '@forge/events';
+import { createDecisionPublisher } from './confluence';
+import type { ScenarioId, SeededHistory } from './domain';
+import { createEngine, createTurnWork } from './engine/ports';
+import type { EngineOptions, Ports } from './engine/ports';
 import { createLogger } from './log';
 import { createModelRoutes, forgeIo } from './model';
+import { createNotifier } from './notify';
 import { createAdminResolver, createPanelResolver } from './resolvers';
 import { createRovoActions } from './rovo';
-import { requestMigration, runMigrations } from './store';
-import { FakeEngine } from './testing';
-import { createTurnsConsumer } from './turns';
+import { recordedRuns, scenarios } from './seed';
+import { createForgeStore, requestMigration, runMigrations } from './store';
+import {
+  createForgeTurnQueue,
+  createForgeTurnsConsumer,
+  createTurnsWorker,
+  turnsQueue,
+} from './turns';
+
+/** The environment variable that sets how many breakouts the site may start per UTC day. */
+export const startsPerDayVariable = 'BREAKOUT_STARTS_PER_DAY';
+
+/** The day's starts the variable sets, or undefined for the engine's default when it is unset or not a positive whole number. */
+export const startsPerDayOf = (value: string | undefined): number | undefined => {
+  const parsed = Number(value?.trim() ?? '');
+  return Number.isInteger(parsed) && parsed > 0 ? parsed : undefined;
+};
 
 const logger = createLogger();
-const engine = new FakeEngine();
+const model = createModelRoutes({ io: forgeIo, logger, recordedRuns });
+const publisher = createDecisionPublisher();
+const ports: Ports = {
+  store: createForgeStore(),
+  queue: createForgeTurnQueue(new Queue({ key: turnsQueue })),
+  notifier: createNotifier(),
+  clock: { now: () => new Date() },
+  model,
+  publisher,
+};
+const startsPerDay = startsPerDayOf(process.env[startsPerDayVariable]);
+const options: EngineOptions = { logger, ...(startsPerDay === undefined ? {} : { startsPerDay }) };
+const seededHistory: SeededHistory = Object.fromEntries(
+  scenarios.map((scenario): [ScenarioId, SeededHistory[ScenarioId]] => [
+    scenario.id,
+    { alex: scenario.personas.alex.history, sam: scenario.personas.sam.history },
+  ]),
+);
+const engine = createEngine(ports, seededHistory, options);
+const work = createTurnWork(ports, options);
 const actions = createRovoActions(engine);
 
-/** The issue panel's resolver, on the scripted engine until the real engine is wired. */
+/** The issue panel's resolver, on the real engine. */
 export const panelResolver = createPanelResolver(engine);
 
 /** The admin page's resolver. */
-export const adminResolver = createAdminResolver(
-  createModelRoutes({ io: forgeIo, logger, recordedRuns: [] }),
+export const adminResolver = createAdminResolver(model);
+
+/** The turns queue consumer: one turn per event, on the real engine, model routes and decision publisher. */
+export const turnsConsumer = createForgeTurnsConsumer(
+  createTurnsWorker({ work, model, publisher, logger, newLeaseToken: randomUUID }),
+  logger,
 );
 
-/** The turns queue consumer. */
-export const turnsConsumer = createTurnsConsumer(logger);
+/** The hourly sweep that pushes again any turn whose push was lost while nobody read its panel (Flow 9, step 6). */
+export const sweepTurns = async (): Promise<void> => {
+  const swept = await work.sweep();
+  logger.info('turns.swept', { count: swept });
+};
 
 /** The migrations queue consumer; a failure throws, so the queue delivers the event again. */
 export const migrationConsumer = async (): Promise<void> => {

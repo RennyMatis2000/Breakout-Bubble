@@ -1,6 +1,6 @@
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
-import { evidenceLimits, promptBudget } from './budget';
+import { claimChars, evidenceLimits, promptBudget } from './budget';
 import type { PromptProtocol } from './prompt';
 import { budgetPrompt } from './prompt';
 import { modelTools } from './schemas';
@@ -203,9 +203,6 @@ const cases: fc.Arbitrary<Case> = fc
       protocol: { rules: 'r'.repeat(input.rules), tool: modelTools.position },
     };
   });
-
-const claimChars = (claim: Claim): number =>
-  claim.id.length + claim.text.length + claim.citations.join('').length;
 
 const fixedChars = ({ view, protocol }: Case): number =>
   protocol.rules.length +

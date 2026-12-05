@@ -6,6 +6,8 @@ import {
   parsePosition,
   parseReview,
   plan,
+  planIsEmpty,
+  publishTurnIdOf,
   seedObjectsOf,
   storedResult,
   utcDayOf,
@@ -15,13 +17,16 @@ import type {
   CollabState,
   ModelOutcome,
   ObjectId,
+  Phase,
   PositionReply,
+  PublishOutcome,
   ReviewBody,
   SeatId,
   Turn,
   TurnKind,
 } from '../domain';
 import type {
+  ClaimedPublish,
   ClaimedTurn,
   CreateTurnWork,
   DeliveryOutcome,
@@ -34,6 +39,7 @@ import type {
 } from './contract';
 import { leaseSeconds, makeCore } from './core';
 import type { Core } from './core';
+import { decisionPage } from './decision';
 
 /** The prefix of an error code that a rejected reply left, which the second attempt carries back to the model. */
 export const replyErrorPrefix = 'reply:';
@@ -48,6 +54,18 @@ const turnOf = (state: CollabState, turnId: string): Turn | undefined =>
   state.turns.find((row) => row.collabId === state.collab.id && row.id === turnId);
 
 const resultKeyOf = (kind: TurnKind, seat: SeatId | null): string => `${kind}:${seat ?? ''}`;
+
+const publishLive = (state: CollabState, turn: Turn): boolean =>
+  state.collab.phase === 'recording' &&
+  turn.id === publishTurnIdOf(state.collab.id, state.collab.version) &&
+  !state.decisions.some((row) => row.collabId === state.collab.id && row.status !== 'decided');
+
+const settledResult = (state: CollabState, turn: Turn): boolean =>
+  storedResult(state, turn) || (turn.kind === 'publish' && !publishLive(state, turn));
+
+const sweptPhases: readonly Phase[] = ['sealing', 'reviewing', 'escalated', 'recording'];
+
+const codePattern = /^[a-z0-9:-]{1,64}$/;
 
 const claimedKey = (turn: ClaimedTurn): string => resultKeyOf(turn.kind, turn.view.seat);
 
@@ -101,7 +119,7 @@ export const turnWorkOf = (core: Core): TurnWork => {
   const storedNow = async (event: TurnEvent): Promise<Turn | null> => {
     const state = await store.load(event.collabId);
     const turn = state === null ? undefined : turnOf(state, event.turnId);
-    return state !== null && turn !== undefined && storedResult(state, turn) ? turn : null;
+    return state !== null && turn !== undefined && settledResult(state, turn) ? turn : null;
   };
 
   const settleOrTakeOver = async (
@@ -148,7 +166,7 @@ export const turnWorkOf = (core: Core): TurnWork => {
     if (turn.leaseUntil !== null && turn.leaseUntil >= now) {
       return { kind: 'busy', retryAfterSeconds: secondsUntil(now, turn.leaseUntil) };
     }
-    if (storedResult(state, turn)) {
+    if (settledResult(state, turn)) {
       await takeOver(event, turn, now, leaseToken);
       return settled;
     }
@@ -186,11 +204,11 @@ export const turnWorkOf = (core: Core): TurnWork => {
       logger.warn('turn.unknown', { collabId: event.collabId, turnId: event.turnId });
       return settled;
     }
-    if ((turn.kind !== 'position' && turn.kind !== 'review') || turn.seat === null) {
-      logger.warn('turn.unsupported', { turnId: turn.id, kind: turn.kind });
+    const { kind, seat } = turn;
+    if (kind === 'answer' || (kind !== 'publish' && seat === null)) {
+      logger.warn('turn.unsupported', { turnId: turn.id, kind });
       return settled;
     }
-    const { kind, seat } = turn;
     const resultKey = resultKeyOf(kind, seat);
     if (turn.status === 'done' || turn.status === 'failed' || turn.status === 'waiting_quota') {
       await core.ensureFollowUps(event.collabId);
@@ -219,9 +237,12 @@ export const turnWorkOf = (core: Core): TurnWork => {
     const current = await store.load(event.collabId);
     const mine = current === null ? undefined : turnOf(current, event.turnId);
     if (current === null || mine === undefined) return settled;
-    if (storedResult(current, mine)) {
+    if (settledResult(current, mine)) {
       await markDone(event, leaseToken, resultKey, {});
       return settled;
+    }
+    if (kind === 'publish' || seat === null) {
+      return { kind: 'publish', turn: { event, leaseToken, page: decisionPage(current) } };
     }
     const visible = visibleSet(current, { kind, seat });
     const previousError =
@@ -461,13 +482,66 @@ export const turnWorkOf = (core: Core): TurnWork => {
     }
   };
 
+  const recordPublished = async (
+    turn: ClaimedPublish,
+    outcome: PublishOutcome,
+  ): Promise<DeliveryOutcome> => {
+    const { event, leaseToken, page } = turn;
+    if (outcome.status === 'error') {
+      const given = await store.update(
+        'turn',
+        { id: event.turnId, status: 'running', leaseToken },
+        {
+          status: 'queued',
+          attempts: { add: -1 },
+          leaseUntil: addSeconds(core.now(), outcome.retryAfterSeconds),
+          leaseToken: null,
+          errorCode: `publish:${codePattern.test(outcome.code) ? outcome.code : 'error'}`,
+        },
+      );
+      return given === 0 ? done : { status: 'retry', afterSeconds: outcome.retryAfterSeconds };
+    }
+    const closed = await store.update(
+      'collab',
+      { id: event.collabId, phase: 'recording', version: page.collabVersion, noOpenDecision: true },
+      {
+        phase: 'closed',
+        version: { add: 1 },
+        closedAt: core.now(),
+        activeKey: null,
+        ...(outcome.status === 'published'
+          ? { pageId: outcome.pageId, pageVersion: outcome.pageVersion }
+          : {}),
+      },
+    );
+    if (closed === 0) {
+      logger.warn('publish.not-closed', { collabId: event.collabId, turnId: event.turnId });
+    }
+    await markDone(event, leaseToken, resultKeyOf('publish', null), {});
+    return done;
+  };
+
+  const sweep = async (): Promise<number> => {
+    const collabs = await store.findCollabs({ phases: sweptPhases });
+    let swept = 0;
+    for (const collab of collabs) {
+      const state = await store.load(collab.id);
+      if (state === null || planIsEmpty(plan(state, core.now()))) continue;
+      await core.ensureFollowUps(collab.id);
+      swept += 1;
+    }
+    return swept;
+  };
+
   return {
     begin,
     finish,
     abandon,
+    recordPublished,
     ensureFollowUps: async (collabId) => {
       await core.ensureFollowUps(collabId);
     },
+    sweep,
   };
 };
 

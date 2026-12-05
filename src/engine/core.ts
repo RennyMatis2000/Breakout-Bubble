@@ -1,6 +1,14 @@
 import { randomUUID } from 'node:crypto';
 import { addSeconds, nextUtcMidnight, plan, pushLapseSeconds, utcDayOf } from '../domain';
-import type { Collab, CollabId, CollabState, CommandResult, IsoTime, SiteUsage } from '../domain';
+import type {
+  Collab,
+  CollabId,
+  CollabState,
+  CommandResult,
+  IsoTime,
+  Plan,
+  SiteUsage,
+} from '../domain';
 import { createLogger } from '../log';
 import type { Logger } from '../log';
 import type { CollabStore, EngineOptions, Notifier, Ports, TurnQueue } from './contract';
@@ -12,7 +20,7 @@ import type { CollabStore, EngineOptions, Notifier, Ports, TurnQueue } from './c
  */
 export const leaseSeconds = 960;
 
-const followUpRounds = 6;
+const followUpRounds = 16;
 
 /** The breakouts a site may start per UTC day when the composition root sets no other number. */
 export const defaultStartsPerDay = 3;
@@ -84,6 +92,35 @@ export const makeCore = (ports: Ports, options: EngineOptions = {}): Core => {
     if (events.length > 0) await queue.push(events);
   };
 
+  const movePhase = async (state: CollabState, step: Plan): Promise<boolean | null> => {
+    const { id } = state.collab;
+    if (step.reescalate) {
+      const back = await store.update(
+        'collab',
+        { id, phase: { in: ['recording', 'closed'] } },
+        { phase: 'escalated', version: { add: 1 }, closedAt: null },
+      );
+      return back > 0;
+    }
+    if (step.advance === 'escalated') {
+      const escalated = await store.update(
+        'collab',
+        { id, phase: 'reviewing' },
+        { phase: 'escalated', version: { add: 1 } },
+      );
+      return escalated > 0;
+    }
+    if (step.advance === 'recording') {
+      const recording = await store.update(
+        'collab',
+        { id, phase: state.collab.phase, noOpenDecision: true },
+        { phase: 'recording', version: { add: 1 } },
+      );
+      return recording > 0;
+    }
+    return null;
+  };
+
   const ensureFollowUps = async (collabId: CollabId): Promise<CollabState | null> => {
     let state: CollabState | null = null;
     for (let round = 0; round < followUpRounds; round += 1) {
@@ -137,16 +174,33 @@ export const makeCore = (ports: Ports, options: EngineOptions = {}): Core => {
       ) {
         continue;
       }
-      if (step.escalate) {
-        const escalated = await store.update(
-          'collab',
-          { id: collabId, phase: 'reviewing' },
-          { phase: 'escalated', version: { add: 1 } },
-        );
-        if (escalated > 0) {
+      if (step.decisions.length > 0 || step.agreed.length > 0) {
+        if (step.decisions.length > 0) {
+          await store.insertDecisionsWhileReviewing(collabId, step.decisions);
+        }
+        if (step.agreed.length > 0) {
+          await store.update(
+            'gap',
+            { collabId, id: { in: step.agreed }, status: 'open' },
+            { status: 'agreed' },
+          );
+        }
+        continue;
+      }
+      const moved = await movePhase(state, step);
+      if (moved !== null) {
+        if (moved) {
           const after = await store.load(collabId);
           if (after !== null) await notify(after.collab);
         }
+        continue;
+      }
+      if (step.expire.length > 0) {
+        await store.update(
+          'hold',
+          { collabId, status: 'held' },
+          { status: 'expired', changedAt: at },
+        );
         continue;
       }
       await pushDue(state, at);

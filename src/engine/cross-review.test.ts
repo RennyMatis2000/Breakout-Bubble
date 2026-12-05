@@ -244,6 +244,7 @@ const setup = (
   const worker = createTurnsWorker({
     work,
     model,
+    publisher: ports.publisher,
     logger,
     newLeaseToken: () => {
       leases += 1;
@@ -299,10 +300,11 @@ const expectConverged = async (h: ReturnType<typeof setup>) => {
     ]),
   );
   expect(state.reviews).toHaveLength(2);
-  expect(state.gaps.toSorted((left, right) => left.id.localeCompare(right.id))).toEqual([
-    ...gapsOf('A', reviewA),
-    ...gapsOf('B', reviewB),
-  ]);
+  expect(state.gaps.toSorted((left, right) => left.id.localeCompare(right.id))).toEqual(
+    [...gapsOf('A', reviewA), ...gapsOf('B', reviewB)].map((gap) =>
+      gap.id === `${collabId}:gap:B:1` ? { ...gap, status: 'agreed' } : gap,
+    ),
+  );
   expect(
     state.holds.map(({ itemKind, itemId, seat, status }) => ({
       itemKind,
@@ -572,7 +574,8 @@ describe('the cross-review', () => {
     expect(state.turns.filter((turn) => turn.kind === 'review').map((turn) => turn.status)).toEqual(
       ['done', 'done'],
     );
-    expect(state.collab.phase).toBe('escalated');
+    expect(state.decisions).toEqual([]);
+    expect(state.collab.phase).toBe('closed');
     for (const seat of ['A', 'B'] as const) {
       const calls = h.model.calls.filter((call) => call.turnId === turnIdOf('review', seat));
       expect(calls).toHaveLength(1);

@@ -17,6 +17,7 @@ import type {
   ModelTurnKind,
   NewLogEntry,
   ObjectId,
+  Phase,
   Position,
   PublishOutcome,
   ReaderCheck,
@@ -111,12 +112,13 @@ export type Patch<R> = {
   readonly [K in keyof R]?: R[K] | (R[K] extends number ? { readonly add: number } : never);
 };
 
-/** Which collabs to find: `participant`, where the account holds a seat; `decisionOwner`, where a decision is owned by the account itself, not by a seat, as when `routeOwner` falls back to the assignee or a decision is reassigned to a teammate. `waitingDecisions` reads both. */
+/** Which collabs to find: `participant`, where the account holds a seat; `decisionOwner`, where a decision is owned by the account itself, not by a seat, as when `routeOwner` falls back to the assignee or a decision is reassigned to a teammate. `waitingDecisions` reads both. `phases`, the collabs in any of those phases, which the lost-push sweep reads. */
 export type CollabFilter =
   | { readonly workItemKey: string }
   | { readonly activeKey: string }
   | { readonly participant: AccountId }
-  | { readonly decisionOwner: AccountId };
+  | { readonly decisionOwner: AccountId }
+  | { readonly phases: readonly Phase[] };
 
 /**
  * Forge SQL behind single statements, each safe to repeat. Only the engine calls the write methods.
@@ -245,11 +247,20 @@ export interface ClaimedTurn {
   readonly previousError: string | null;
 }
 
-/** What `TurnWork.begin` found: nothing to do, another delivery holding the lease, or a claimed turn. */
+/** A publish turn the worker claimed: the decision page to write, and the lease token every later write carries. */
+export interface ClaimedPublish {
+  readonly event: TurnEvent;
+  readonly leaseToken: string;
+  /** The page at the version at which recording began; its title is fixed per collab, so the publisher adopts a page it already made. */
+  readonly page: DecisionPage;
+}
+
+/** What `TurnWork.begin` found: nothing to do, another delivery holding the lease, a claimed model turn, or a claimed publish turn. */
 export type TurnStart =
   | { readonly kind: 'settled' }
   | { readonly kind: 'busy'; readonly retryAfterSeconds: number }
-  | { readonly kind: 'claimed'; readonly turn: ClaimedTurn };
+  | { readonly kind: 'claimed'; readonly turn: ClaimedTurn }
+  | { readonly kind: 'publish'; readonly turn: ClaimedPublish };
 
 /** What one model call of a claimed turn returned, and the evidence that went into its prompt. */
 export interface TurnCall {
@@ -268,5 +279,9 @@ export interface TurnWork {
   finish(turn: ClaimedTurn, call: TurnCall): Promise<DeliveryOutcome>;
   /** Fails the turn without a model call, as when its prompt cannot fit the budget; a turn whose result is stored is marked done instead, since no write fails a turn with a stored result. */
   abandon(turn: ClaimedTurn, code: string): Promise<void>;
+  /** Hands a publish's outcome to the engine (`recordPublished`): a page written or skipped closes the collab, still in `recording` at the turn's version with no decision open, and marks the turn done; a Confluence error gives the attempt back. */
+  recordPublished(turn: ClaimedPublish, outcome: PublishOutcome): Promise<DeliveryOutcome>;
   ensureFollowUps(collabId: CollabId): Promise<void>;
+  /** Runs `ensureFollowUps` on every breakout whose stored state plans a step, so a push lost while nobody reads the panel is sent again; returns how many it ran. */
+  sweep(): Promise<number>;
 }

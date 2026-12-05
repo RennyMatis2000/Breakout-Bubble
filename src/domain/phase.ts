@@ -1,10 +1,14 @@
 import type { NextStep } from './panel';
-import { crossing } from './sharing';
+import { routeOwner } from './routing';
+import { crosses, crossing, otherSeat } from './sharing';
 import type { CrossingDecision } from './sharing';
 import type {
+  AccountId,
   Claim,
   CollabId,
   CollabState,
+  Decision,
+  DecisionOwner,
   Gap,
   Hold,
   HoldItemKind,
@@ -36,7 +40,7 @@ export const phaseTable: { readonly [P in Phase]: PhaseRow } = {
   sealing: { terminal: false, turns: ['position'], next: 'agents' },
   reviewing: { terminal: false, turns: ['review'], next: 'agents' },
   escalated: { terminal: false, turns: [], next: 'decisions' },
-  recording: { terminal: false, turns: [], next: 'recording' },
+  recording: { terminal: false, turns: ['publish'], next: 'recording' },
   closed: { terminal: true, turns: [], next: 'none' },
 };
 
@@ -71,13 +75,19 @@ export const nextUtcMidnight = (time: IsoTime): IsoTime => {
 export const addSeconds = (time: IsoTime, seconds: number): IsoTime =>
   new Date(Date.parse(time) + seconds * 1000).toISOString();
 
-/** A fresh outbox row: queued, no attempt, no lease and no push yet. */
-export const queuedTurn = (
-  collabId: CollabId,
-  kind: 'position' | 'review',
-  seat: SeatId,
-): Turn => ({
-  id: turnIdOf(collabId, kind, seat),
+/** The deterministic id of a publish turn: the collab and its version when recording began, as in `c42:publish:7`, so recording after a reopen gets a new turn. */
+export const publishTurnIdOf = (collabId: CollabId, version: number): TurnId =>
+  `${collabId}:publish:${String(version)}`;
+
+/** The subject of the decision between the two stances. */
+export const stanceSubject = 'stance';
+
+/** The deterministic id of a decision, from what it decides: `stanceSubject` or a gap's id, as in `c42:decision:stance` or `c42:decision:c42:gap:B:0`, so resolving twice makes no copy. */
+export const decisionIdOf = (collabId: CollabId, subject: string): string =>
+  `${collabId}:decision:${subject}`;
+
+const freshTurn = (id: TurnId, collabId: CollabId, seat: SeatId | null, kind: TurnKind): Turn => ({
+  id,
   collabId,
   seat,
   kind,
@@ -92,6 +102,14 @@ export const queuedTurn = (
   errorCode: null,
   waitingSince: null,
 });
+
+/** A fresh outbox row: queued, no attempt, no lease and no push yet. */
+export const queuedTurn = (collabId: CollabId, kind: 'position' | 'review', seat: SeatId): Turn =>
+  freshTurn(turnIdOf(collabId, kind, seat), collabId, seat, kind);
+
+/** A fresh publish turn for the recording that began at `version`; it belongs to the collab, not to a seat. */
+export const publishTurnOf = (collabId: CollabId, version: number): Turn =>
+  freshTurn(publishTurnIdOf(collabId, version), collabId, null, 'publish');
 
 /** Whether a turn's result is stored: the `position` row of a position turn's collab and seat, or the `review` row of a review turn's. */
 export const storedResult = (state: CollabState, turn: Turn): boolean => {
@@ -120,8 +138,22 @@ export interface Plan {
   readonly gaps: readonly Gap[];
   /** Missing `hold` rows of revealed claims, stances and stored gaps that crossing holds, written only after the reveal. */
   readonly holds: readonly Hold[];
-  /** The conditional move from `reviewing` to `escalated`, once both reviews are stored, both review turns are done and every gap is derived. */
-  readonly escalate: boolean;
+  /** Decisions the resolution needs that are not stored yet, inserted only while the collab is `reviewing` (Flow 6). */
+  readonly decisions: readonly Decision[];
+  /** Ids of the visible gaps without `needsJudgement` still `open`: to `agreed`. */
+  readonly agreed: readonly string[];
+  /**
+   * The conditional phase move: from `reviewing`, once both reviews are stored, both review turns
+   * are done, every gap and hold row is written and every decision the resolution needs is stored,
+   * to `escalated` when a decision exists and to `recording` when none does; from `escalated` to
+   * `recording` once every decision is decided, the reopened one at the collab's version. Every
+   * move to `recording` also requires that no decision is open when it runs.
+   */
+  readonly advance: 'escalated' | 'recording' | null;
+  /** The repair of a collab in `recording` or `closed` beside an open decision, which READ COMMITTED lets a decision insert and the move to `recording` leave: back to `escalated`. */
+  readonly reescalate: boolean;
+  /** Hold rows still `held` once the collab is closed: to `expired`, so they never cross. */
+  readonly expire: readonly Hold[];
   /** Log entries the stored state implies but the log lacks, each with its deterministic `effectKey`. */
   readonly log: readonly NewLogEntry[];
   /** Turns to push: queued with no push standing (inserted or resumed now included), or running with an expired lease. */
@@ -194,6 +226,139 @@ export const revealedGaps = (state: CollabState): readonly RevealedGap[] =>
       gap,
       decision: crossing(state, { author: gap.raisedBy, text: gap.text, citations: gap.citations }),
     }));
+
+const claimCrosses = (state: CollabState, item: RevealedClaim): boolean =>
+  crosses(item.decision, state.holds, {
+    collabId: state.collab.id,
+    itemKind: 'claim',
+    itemId: item.claim.id,
+    owner: item.seat,
+  });
+
+/** A gap that takes part in resolution, with the other side's claim it targets and the domain its review gave it. */
+export interface ResolvableGap {
+  readonly gap: Gap;
+  readonly target: Claim;
+  readonly domain: string | null;
+}
+
+/**
+ * The gaps that take part in resolution (Flow 6), each derived from its seat's stored review by
+ * index: only a gap that `crosses` lets through to the other side, failing closed, and whose target
+ * is a claim of the other side that crosses too. A gap still held, declined or without its hold row
+ * stays with its raiser and is neither agreed nor a decision. A gap's domain is read from its review,
+ * since the gap row has none.
+ */
+export const resolvableGaps = (state: CollabState): readonly ResolvableGap[] => {
+  const { collab } = state;
+  const claims = revealedClaims(state).filter((item) => claimCrosses(state, item));
+  return state.reviews
+    .filter((review) => review.collabId === collab.id)
+    .flatMap((review) =>
+      review.body.gaps.flatMap((reviewGap, index): ResolvableGap[] => {
+        const id = gapIdOf(collab.id, review.seat, index);
+        const gap = state.gaps.find((row) => row.collabId === collab.id && row.id === id);
+        if (gap === undefined || gap.raisedBy !== review.seat) return [];
+        const target = claims.find(
+          (item) => item.seat === otherSeat(gap.raisedBy) && item.claim.id === gap.targetClaim,
+        );
+        if (target === undefined) return [];
+        const decision = crossing(state, {
+          author: gap.raisedBy,
+          text: gap.text,
+          citations: gap.citations,
+        });
+        const key = {
+          collabId: collab.id,
+          itemKind: 'gap',
+          itemId: gap.id,
+          owner: gap.raisedBy,
+        } as const;
+        if (!crosses(decision, state.holds, key)) return [];
+        return [{ gap, target: target.claim, domain: reviewGap.domain }];
+      }),
+    );
+};
+
+/** What Flow 6 resolves from stored state: every decision that must exist and the visible gaps to record as agreed. */
+export interface Resolution {
+  readonly decisions: readonly Decision[];
+  readonly agreed: readonly string[];
+}
+
+const stanceKey = (stance: string): string =>
+  stance
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .trim();
+
+const openDecision = (
+  state: CollabState,
+  subject: string,
+  title: string,
+  owner: DecisionOwner,
+  gapIds: readonly string[],
+  positions: Readonly<Record<SeatId, string>>,
+): Decision => ({
+  id: decisionIdOf(state.collab.id, subject),
+  collabId: state.collab.id,
+  title,
+  owner,
+  gapIds,
+  positions,
+  status: 'open',
+  choice: null,
+  ownText: null,
+  reassignedFrom: null,
+  decidedBy: null,
+  decidedAt: null,
+  decidedVersion: null,
+  reopenReason: null,
+});
+
+/** The title of the decision between the two stances. */
+export const stanceDecisionTitle = 'Which stance to take';
+
+/**
+ * Resolves in code (architecture.md, Flow 6), from what crosses only: each resolvable gap without
+ * `needsJudgement` is agreed; each one with it becomes a decision carrying the gap and the claim it
+ * targets, routed by the gap's domain; and the stances, when both cross and they differ, become one
+ * decision carrying both, routed with no domain. A stance still held takes no part, as a held gap
+ * does not.
+ */
+export const resolution = (state: CollabState): Resolution => {
+  const stances = revealedStances(state).filter((item) => claimCrosses(state, item));
+  const stanceA = stances.find((item) => item.seat === 'A')?.claim.text;
+  const stanceB = stances.find((item) => item.seat === 'B')?.claim.text;
+  const stance =
+    stanceA !== undefined && stanceB !== undefined && stanceKey(stanceA) !== stanceKey(stanceB)
+      ? [
+          openDecision(state, stanceSubject, stanceDecisionTitle, routeOwner(state, null), [], {
+            A: stanceA,
+            B: stanceB,
+          }),
+        ]
+      : [];
+  const gaps = resolvableGaps(state);
+  const judged = gaps
+    .filter(({ gap }) => gap.needsJudgement)
+    .map(({ gap, target, domain }) =>
+      openDecision(
+        state,
+        gap.id,
+        gap.text,
+        routeOwner(state, domain),
+        [gap.id],
+        gap.raisedBy === 'A' ? { A: gap.text, B: target.text } : { A: target.text, B: gap.text },
+      ),
+    );
+  return {
+    decisions: [...stance, ...judged],
+    agreed: gaps
+      .filter(({ gap }) => !gap.needsJudgement && gap.status === 'open')
+      .map(({ gap }) => gap.id),
+  };
+};
 
 const unique = (ids: readonly ObjectId[]): readonly ObjectId[] => [...new Set(ids)];
 
@@ -313,6 +478,43 @@ const impliedLog = (
         refId: hold.itemId,
       }),
     );
+    if (hold.status === 'expired') {
+      entries.push(
+        entry(`expire:${hold.itemKind}:${hold.itemId}`, {
+          at: hold.changedAt,
+          actor: 'app',
+          effect: 'expire',
+          objectIds: [],
+          refId: hold.itemId,
+        }),
+      );
+    }
+  }
+  const ownerAccount = (owner: DecisionOwner): AccountId =>
+    'seat' in owner ? accountOf(owner.seat) : owner.accountId;
+  for (const decision of state.decisions.filter((row) => row.collabId === collab.id)) {
+    if (decision.reassignedFrom !== null) {
+      entries.push(
+        entry(`reassign:${decision.id}`, {
+          at: now,
+          actor: ownerAccount(decision.reassignedFrom),
+          effect: 'reassign',
+          objectIds: [],
+          refId: decision.id,
+        }),
+      );
+    }
+    if (decision.status === 'decided') {
+      entries.push(
+        entry(`decide:${decision.id}:${String(decision.decidedVersion ?? 0)}`, {
+          at: decision.decidedAt ?? now,
+          actor: decision.decidedBy ?? 'app',
+          effect: 'decide',
+          objectIds: [],
+          refId: decision.id,
+        }),
+      );
+    }
   }
   const logged = new Set(state.log.map((row) => row.effectKey));
   return entries.filter((row) => !logged.has(row.effectKey));
@@ -328,8 +530,13 @@ const impliedLog = (
  *   gaps re-derives the same rows from the same reply.
  * - After the reveal, a `held` hold row for each revealed claim, stance and stored gap that
  *   `crossing` holds; until it is written, views fail closed on `crossing` itself.
- * - The move to `escalated`, once both reviews are stored, both review turns are done and every gap
- *   is derived.
+ * - Once both reviews are stored, both review turns are done and every gap and hold row is written,
+ *   the resolution of Flow 6: the missing decisions, inserted only while `reviewing`, the agreed
+ *   gaps, then the move to `escalated`, or to `recording` when nothing needs deciding.
+ * - From `escalated`, the move to `recording` once every decision is decided; in `recording`, the
+ *   publish turn for the version at which recording began, while no decision is open.
+ * - The move back to `escalated` of a collab in `recording` or `closed` beside an open decision.
+ * - Once closed, every hold still `held` to `expired`.
  * - Each log entry the state implies and the log lacks (fix A).
  * - Turns waiting for quota since an ended UTC day, back to `queued`.
  * - Failed turns whose result is stored, to `done`.
@@ -338,9 +545,15 @@ const impliedLog = (
 export const plan = (state: CollabState, now: IsoTime): Plan => {
   const { collab } = state;
   const turns = state.turns.filter((turn) => turn.collabId === collab.id);
+  const stored = state.decisions.filter((row) => row.collabId === collab.id);
+  const open = stored.some((row) => row.status !== 'decided');
   const insertTurns = phaseTable[collab.phase].turns
-    .filter((kind) => kind === 'position' || kind === 'review')
-    .flatMap((kind) => seats.map((seat) => queuedTurn(collab.id, kind, seat)))
+    .flatMap((kind): Turn[] => {
+      if (kind === 'position' || kind === 'review') {
+        return seats.map((seat) => queuedTurn(collab.id, kind, seat));
+      }
+      return kind === 'publish' && !open ? [publishTurnOf(collab.id, collab.version)] : [];
+    })
     .filter((turn) => !turns.some((row) => row.id === turn.id));
 
   const today = utcDayOf(now);
@@ -415,10 +628,36 @@ export const plan = (state: CollabState, now: IsoTime): Plan => {
     state.reviews.find((row) => row.collabId === collab.id && row.seat === seat);
   const reviewTurnDone = (seat: SeatId): boolean =>
     turns.some((turn) => turn.id === turnIdOf(collab.id, 'review', seat) && turn.status === 'done');
-  const escalate =
+  const resolvable =
     collab.phase === 'reviewing' &&
     gaps.length === 0 &&
+    holds.length === 0 &&
     seats.every((seat) => reviewOf(seat) !== undefined && reviewTurnDone(seat));
+  const required: Resolution = resolvable ? resolution(state) : { decisions: [], agreed: [] };
+  const storedIds = new Set(stored.map((row) => row.id));
+  const decisions = required.decisions.filter((row) => !storedIds.has(row.id));
+  const { agreed } = required;
+  const reopenSettled =
+    collab.reopenDecisionId === null ||
+    stored.some(
+      (row) =>
+        row.id === collab.reopenDecisionId &&
+        row.status === 'decided' &&
+        row.decidedVersion === collab.version,
+    );
+  const advance: Plan['advance'] =
+    resolvable && decisions.length === 0 && agreed.length === 0
+      ? stored.length > 0
+        ? 'escalated'
+        : 'recording'
+      : collab.phase === 'escalated' && !open && reopenSettled
+        ? 'recording'
+        : null;
+  const reescalate = (collab.phase === 'recording' || collab.phase === 'closed') && open;
+  const expire =
+    collab.phase === 'closed'
+      ? state.holds.filter((row) => row.collabId === collab.id && row.status === 'held')
+      : [];
 
   const resumed = new Set(resumeTurns.map((turn) => turn.id));
   const push = [
@@ -439,7 +678,11 @@ export const plan = (state: CollabState, now: IsoTime): Plan => {
     reveal,
     gaps,
     holds,
-    escalate,
+    decisions,
+    agreed,
+    advance,
+    reescalate,
+    expire,
     log: impliedLog(
       state,
       new Map(crossingItems.map((item) => [holdKeyOf(item.itemKind, item.itemId), item.decision])),
@@ -457,6 +700,10 @@ export const planIsEmpty = (step: Plan): boolean =>
   step.reveal === null &&
   step.gaps.length === 0 &&
   step.holds.length === 0 &&
-  !step.escalate &&
+  step.decisions.length === 0 &&
+  step.agreed.length === 0 &&
+  step.advance === null &&
+  !step.reescalate &&
+  step.expire.length === 0 &&
   step.log.length === 0 &&
   step.push.length === 0;

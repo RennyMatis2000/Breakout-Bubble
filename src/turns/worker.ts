@@ -1,13 +1,21 @@
 import { budgetPrompt, modelTools, promptBudget } from '../domain';
 import type { ModelTool, Prompt, PromptTokens } from '../domain';
-import type { DeliveryOutcome, ModelAdapter, TurnEvent, TurnWork } from '../engine';
+import type {
+  DecisionPublisher,
+  DeliveryOutcome,
+  ModelAdapter,
+  TurnEvent,
+  TurnWork,
+} from '../engine';
 import type { Logger } from '../log';
 import { turnProtocol } from './prompt';
+import { runPublish } from './publish';
 
-/** What the turns worker drives: the engine's turn steps and the model adapter. */
+/** What the turns worker drives: the engine's turn steps, the model adapter and the decision publisher. */
 export interface TurnsWorkerPorts {
   readonly work: TurnWork;
   readonly model: ModelAdapter;
+  readonly publisher: DecisionPublisher;
   readonly logger: Logger;
   /** A fresh lease token per delivery. */
   readonly newLeaseToken: () => string;
@@ -44,14 +52,16 @@ export const callTokens = (prompt: Prompt, tool: ModelTool): number =>
 /**
  * Builds the turns worker (architecture.md, Flow 9): it claims the turn through the engine, renders
  * the prompt from the claim's `VisibleView`, refuses to send a call over the per-call budget or a
- * section cap, calls the model once and hands the outcome back to the engine.
+ * section cap, calls the model once and hands the outcome back to the engine. A publish turn writes
+ * the decision page through the publisher instead.
  */
 export const createTurnsWorker =
-  ({ work, model, logger, newLeaseToken }: TurnsWorkerPorts): TurnsWorker =>
+  ({ work, model, publisher, logger, newLeaseToken }: TurnsWorkerPorts): TurnsWorker =>
   async (event) => {
     const start = await work.begin(event, newLeaseToken());
     if (start.kind === 'settled') return { status: 'done' };
     if (start.kind === 'busy') return { status: 'retry', afterSeconds: start.retryAfterSeconds };
+    if (start.kind === 'publish') return runPublish(work, publisher, logger, start.turn);
     const { turn } = start;
     const tool = modelTools[turn.kind];
     const budgeted = budgetPrompt(
