@@ -30,6 +30,13 @@ const visibleViewIsBuiltOnlyByDomain = [
   },
 ];
 
+const promptsAreBuiltOnlyByBudgetPrompt = ['Prompt', 'BudgetedPrompt'].flatMap((name) =>
+  ['TSAsExpression', 'TSTypeAssertion'].map((node) => ({
+    selector: `${node}[typeAnnotation.typeName.name='${name}']`,
+    message: `Only budgetPrompt() in src/domain/prompt.ts may produce a ${name}: build it from a VisibleView.`,
+  })),
+);
+
 const specsWaitForWhatThePageShows = [
   {
     selector:
@@ -160,6 +167,7 @@ export default defineConfig([
         'error',
         ...publishGlobalNeedsToken,
         ...visibleViewIsBuiltOnlyByDomain,
+        ...promptsAreBuiltOnlyByBudgetPrompt,
       ],
     },
   },
@@ -211,6 +219,7 @@ export default defineConfig([
         'error',
         ...publishGlobalNeedsToken,
         ...visibleViewIsBuiltOnlyByDomain,
+        ...promptsAreBuiltOnlyByBudgetPrompt,
         ...specsWaitForWhatThePageShows,
       ],
     },
@@ -241,6 +250,7 @@ export default defineConfig([
         'error',
         ...publishGlobalNeedsToken,
         ...visibleViewIsBuiltOnlyByDomain,
+        ...promptsAreBuiltOnlyByBudgetPrompt,
         ...domainStaysPure,
       ],
     },
@@ -248,7 +258,23 @@ export default defineConfig([
   {
     files: ['src/domain/visible.ts'],
     rules: {
-      'no-restricted-syntax': ['error', ...publishGlobalNeedsToken, ...domainStaysPure],
+      'no-restricted-syntax': [
+        'error',
+        ...publishGlobalNeedsToken,
+        ...promptsAreBuiltOnlyByBudgetPrompt,
+        ...domainStaysPure,
+      ],
+    },
+  },
+  {
+    files: ['src/domain/prompt.ts'],
+    rules: {
+      'no-restricted-syntax': [
+        'error',
+        ...publishGlobalNeedsToken,
+        ...visibleViewIsBuiltOnlyByDomain,
+        ...domainStaysPure,
+      ],
     },
   },
   {
