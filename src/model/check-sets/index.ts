@@ -3,6 +3,7 @@ import echo from './echo.json';
 import heldAnswer from './held-answer.json';
 import heldGap from './held-gap.json';
 import invalidPosition from './invalid-position.json';
+import twoDecisions from './two-decisions.json';
 
 /**
  * The check sets `REPLAY_SET` may name, each keyed by its file name in this folder. A check set is
@@ -15,6 +16,7 @@ export const checkSetFiles: Readonly<Record<string, unknown>> = {
   'held-answer': heldAnswer,
   'held-gap': heldGap,
   'invalid-position': invalidPosition,
+  'two-decisions': twoDecisions,
 };
 
 /** One check set: the scenario it answers and its replies. */

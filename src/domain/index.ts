@@ -37,6 +37,7 @@ export {
   plan,
   planIsEmpty,
   publishTurnIdOf,
+  reopenerOf,
   publishTurnOf,
   pushLapseSeconds,
   queuedTurn,

@@ -1,4 +1,4 @@
-import { crosses, otherSeat, revealedClaims, sharedReaders } from '../domain';
+import { crosses, otherSeat, reopenerOf, revealedClaims, sharedReaders } from '../domain';
 import type {
   AgentView,
   CollabState,
@@ -120,6 +120,8 @@ const seatOfEntry = (state: CollabState, entry: LogEntry): SeatId | null => {
       return ownerSeat(decision?.owner);
     case 'reassign':
       return ownerSeat(decision?.reassignedFrom);
+    case 'reopen':
+      return decision === undefined ? null : reopenerOf(state, decision);
     case 'share':
     case 'decline': {
       if (entry.effectKey === 'decline') return invitee;

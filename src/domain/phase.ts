@@ -163,6 +163,47 @@ export interface RevealStep {
   readonly echo: boolean;
 }
 
+/**
+ * The seat that may reopen a decided decision with "I disagree" (Flow 7, rule 9): the seat other
+ * than the one that decided it. A seat owner decides as its own seat; an account owner, who holds
+ * no seat, stands where `reassign` would hand the decision, the initiator's seat, so the invitee is
+ * the one who may reopen it.
+ */
+export const reopenerOf = (
+  state: Pick<CollabState, 'collab'>,
+  decision: Pick<Decision, 'owner'>,
+): SeatId => {
+  const decider = 'seat' in decision.owner ? decision.owner.seat : state.collab.initiatorSeat;
+  return decider === 'A' ? 'B' : 'A';
+};
+
+/** The second statement of a reopen (Flow 7, fix C): the decision `reopen_decision_id` names, still `decided` before the collab's version, to `reopened`. */
+export interface ReopenStep {
+  readonly decisionId: string;
+  /** The collab's version once the first statement moved it back to `escalated`. */
+  readonly version: number;
+  readonly reason: string | null;
+}
+
+/**
+ * The version at which the collab's latest reopen moved it back to `escalated`, or null when it
+ * was never reopened: the collab's version while it is `escalated`, since nothing there bumps it,
+ * and once the reopened decision is decided again and the collab has moved on, the version that
+ * decision was decided at, since recording waits until it is decided at that version.
+ */
+export const reopenVersionOf = (state: CollabState): number | null => {
+  const { collab } = state;
+  const reopened = state.decisions.find(
+    (row) => row.collabId === collab.id && row.id === collab.reopenDecisionId,
+  );
+  if (reopened === undefined) return null;
+  return collab.phase !== 'escalated' &&
+    reopened.status === 'decided' &&
+    reopened.decidedVersion !== null
+    ? reopened.decidedVersion
+    : collab.version;
+};
+
 /** What should exist next for one collab, from its stored state alone (Flow 9, step 4). */
 export interface Plan {
   /** Missing turns, inserted with `INSERT IGNORE`. */
@@ -194,6 +235,8 @@ export interface Plan {
   readonly advance: 'escalated' | 'recording' | null;
   /** The repair of a collab in `recording` or `closed` beside an open decision, which READ COMMITTED lets a decision insert and the move to `recording` leave: back to `escalated`. */
   readonly reescalate: boolean;
+  /** A reopen a crash left half done: the collab is back in `escalated` naming the decision, which is still `decided` before the collab's version; to `reopened`, after the move to `recording` was refused by the version gate. */
+  readonly reopen: ReopenStep | null;
   /** Hold rows still `held` once the collab is closed: to `expired`, so they never cross. */
   readonly expire: readonly Hold[];
   /** Log entries the stored state implies but the log lacks, each with its deterministic `effectKey`. */
@@ -731,6 +774,21 @@ const impliedLog = (
       );
     }
   }
+  const reopenVersion = reopenVersionOf(state);
+  const reopened = state.decisions.find(
+    (row) => row.collabId === collab.id && row.id === collab.reopenDecisionId,
+  );
+  if (reopenVersion !== null && reopened !== undefined) {
+    entries.push(
+      entry(`reopen:${reopened.id}:${String(reopenVersion)}`, {
+        at: now,
+        actor: accountOf(reopenerOf(state, reopened)),
+        effect: 'reopen',
+        objectIds: [],
+        refId: reopened.id,
+      }),
+    );
+  }
   const logged = new Set(state.log.map((row) => row.effectKey));
   return entries.filter((row) => !logged.has(row.effectKey));
 };
@@ -753,6 +811,8 @@ const impliedLog = (
  * - From `escalated`, the move to `recording` once every decision is decided; in `recording`, the
  *   publish turn for the version at which recording began, while no decision is open.
  * - The move back to `escalated` of a collab in `recording` or `closed` beside an open decision.
+ * - The second statement of a reopen a crash left undone: in `escalated`, the decision
+ *   `reopen_decision_id` names, still `decided` before the collab's version, to `reopened`.
  * - Once closed, every hold still `held` to `expired`.
  * - Each log entry the state implies and the log lacks (fix A).
  * - Turns waiting for quota since an ended UTC day, back to `queued`.
@@ -896,6 +956,17 @@ export const plan = (state: CollabState, now: IsoTime): Plan => {
         ? 'recording'
         : null;
   const reescalate = (collab.phase === 'recording' || collab.phase === 'closed') && open;
+  const halfReopened = stored.find(
+    (row) =>
+      row.id === collab.reopenDecisionId &&
+      row.status === 'decided' &&
+      row.decidedVersion !== null &&
+      row.decidedVersion < collab.version,
+  );
+  const reopen: ReopenStep | null =
+    collab.phase === 'escalated' && halfReopened !== undefined
+      ? { decisionId: halfReopened.id, version: collab.version, reason: collab.reopenReason }
+      : null;
   const expire =
     collab.phase === 'closed'
       ? state.holds.filter((row) => row.collabId === collab.id && row.status === 'held')
@@ -925,6 +996,7 @@ export const plan = (state: CollabState, now: IsoTime): Plan => {
     agreed,
     advance,
     reescalate,
+    reopen,
     expire,
     log: impliedLog(
       state,
@@ -948,6 +1020,7 @@ export const planIsEmpty = (step: Plan): boolean =>
   step.agreed.length === 0 &&
   step.advance === null &&
   !step.reescalate &&
+  step.reopen === null &&
   step.expire.length === 0 &&
   step.log.length === 0 &&
   step.push.length === 0;

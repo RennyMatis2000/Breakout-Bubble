@@ -353,10 +353,15 @@ const withoutEntry = async (h: Harness, dropped: LogEntry): Promise<InMemoryStor
   return copy;
 };
 
-const repairEvery = async (h: Harness): Promise<readonly LogEffect[]> => {
+const repairEvery = async (
+  h: Harness,
+  superseded: readonly string[] = [],
+): Promise<readonly LogEffect[]> => {
   const finished = await h.stateOf();
   expect(finished.log.length).toBeGreaterThan(0);
-  for (const dropped of finished.log) {
+  const repairable = finished.log.filter((entry) => !superseded.includes(entry.effectKey));
+  expect(repairable).toHaveLength(finished.log.length - superseded.length);
+  for (const dropped of repairable) {
     const copy = await withoutEntry(h, dropped);
     expect((await copy.load(collabId))?.log.map((entry) => entry.effectKey)).not.toContain(
       dropped.effectKey,
@@ -369,7 +374,7 @@ const repairEvery = async (h: Harness): Promise<readonly LogEffect[]> => {
     const restored = repaired.find((entry) => entry.effectKey === dropped.effectKey);
     expect(restored === undefined ? undefined : comparable(restored)).toEqual(comparable(dropped));
   }
-  return finished.log.map((entry) => entry.effect);
+  return repairable.map((entry) => entry.effect);
 };
 
 const everyEffect = {
@@ -385,7 +390,7 @@ const everyEffect = {
   answer: true,
   decide: true,
   reassign: true,
-  reopen: false,
+  reopen: true,
   reveal: true,
   echo: true,
   turn: true,
@@ -850,6 +855,32 @@ describe('the log repair (Fix A)', () => {
       await h.decideAll();
       expect((await h.stateOf()).collab.phase).toBe('closed');
     });
+
+    const reopened = setup();
+    await reopened.seal();
+    await reopened.queue.drain(reopened.worker);
+    expect(
+      await reopened.engine.reassign({ collabId, actor: asA, decisionId: stanceDecision }),
+    ).toMatchObject({ ok: true });
+    await reopened.decideAll();
+    const firstDecision = (await reopened.stateOf()).decisions.find(
+      (row) => row.id === stanceDecision,
+    );
+    expect(
+      await reopened.engine.reopen({
+        collabId,
+        actor: asA,
+        decisionId: stanceDecision,
+        reason: 'The flag plan covers the load test',
+      }),
+    ).toMatchObject({ ok: true, phase: 'escalated' });
+    await reopened.decideAll();
+    expect((await reopened.stateOf()).collab.phase).toBe('closed');
+    for (const effect of await repairEvery(reopened, [
+      `decide:${stanceDecision}:${String(firstDecision?.decidedVersion)}`,
+    ])) {
+      effects.add(effect);
+    }
 
     await run(
       async (h) => {

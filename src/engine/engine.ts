@@ -5,17 +5,19 @@ import type { CreateEngine } from './contract';
 import { makeCore, refused } from './core';
 import { createDecisionCommands } from './decision';
 import { createLogQueries } from './log';
+import { createReopenCommands } from './reopen';
 import { createQueries } from './views';
 
 const unavailable = (step: string) => () =>
   Promise.resolve(refused('unavailable', `${step} is not available in this version.`));
 
-/** Builds the engine over the ports: the sealed round's, the held items' and the decisions' commands the read queries and the log queries. */
+/** Builds the engine over the ports: the sealed round's, the held items', the decisions' and the reopen's commands, the read queries and the log queries. */
 export const createEngine: CreateEngine = (ports, _seededHistory, options): EngineApi => {
   const core = makeCore(ports, options);
   const commands = createCommands(core);
   const holds = createHoldCommands(core);
   const decisions = createDecisionCommands(core);
+  const reopens = createReopenCommands(core);
   const queries = createQueries(core);
   const logQueries = createLogQueries(core);
   return {
@@ -24,7 +26,7 @@ export const createEngine: CreateEngine = (ports, _seededHistory, options): Engi
     ...commands,
     ...holds,
     ...decisions,
-    reopen: unavailable('Reopening a decision'),
+    ...reopens,
     openReplay: unavailable('Watching the recorded run'),
   };
 };

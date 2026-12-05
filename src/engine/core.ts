@@ -7,6 +7,7 @@ import type {
   CommandResult,
   IsoTime,
   Plan,
+  ReopenStep,
   SiteUsage,
 } from '../domain';
 import { createLogger } from '../log';
@@ -58,6 +59,28 @@ const emptyUsage = (day: string): SiteUsage => ({
   tokensOut: 0,
   byRoute: {},
 });
+
+/**
+ * The second statement of a reopen (Flow 7, fix C), run only after the collab is back in
+ * `escalated` naming the decision: that decision to `reopened` with the reason, its decider
+ * cleared, guarded on its still being `decided` before the reopen's version, so a stale repeat
+ * never undoes the owner's new decision at that version.
+ */
+export const reopenDecision = (
+  store: CollabStore,
+  collabId: CollabId,
+  step: ReopenStep,
+): Promise<number> =>
+  store.update(
+    'decision',
+    {
+      id: step.decisionId,
+      collabId,
+      status: 'decided',
+      decidedVersion: { lt: step.version },
+    },
+    { status: 'reopened', reopenReason: step.reason, decidedBy: null, decidedAt: null },
+  );
 
 const notifyWith = (notifier: Notifier, logger: Logger) => async (collab: Collab) => {
   try {
@@ -113,7 +136,7 @@ export const makeCore = (ports: Ports, options: EngineOptions = {}): Core => {
     if (step.advance === 'recording') {
       const recording = await store.update(
         'collab',
-        { id, phase: state.collab.phase, noOpenDecision: true },
+        { id, phase: state.collab.phase, version: state.collab.version, noOpenDecision: true },
         { phase: 'recording', version: { add: 1 } },
       );
       return recording > 0;
@@ -195,6 +218,10 @@ export const makeCore = (ports: Ports, options: EngineOptions = {}): Core => {
           const after = await store.load(collabId);
           if (after !== null) await notify(after.collab);
         }
+        continue;
+      }
+      if (step.reopen !== null) {
+        await reopenDecision(store, collabId, step.reopen);
         continue;
       }
       if (step.expire.length > 0) {
