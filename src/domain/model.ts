@@ -1,24 +1,9 @@
+import type { ModelTool, Prompt } from './prompt';
 import type { SeedObjects } from './replay';
 import type { LiveRoute, ModelTurnKind, PersonaId, Route, ScenarioId, TurnId } from './types';
 import type { ReviewMode } from './visible';
 
-declare const promptBrand: unique symbol;
-
-/** A prompt rendered from one `VisibleView`, branded so that only `budgetPrompt` in prompt.ts makes one. */
-export interface Prompt {
-  /** The protocol rules. */
-  readonly system: string;
-  /** The view, rendered with the own lens the budget kept. */
-  readonly user: string;
-  readonly [promptBrand]: true;
-}
-
-/** The tool the model must answer through, with the JSON schema of its arguments. */
-export interface ModelTool {
-  readonly name: string;
-  readonly description: string;
-  readonly parameters: Readonly<Record<string, unknown>>;
-}
+export type { ModelTool } from './prompt';
 
 /** Which recorded reply the replay route returns. */
 export interface ReplayKey {

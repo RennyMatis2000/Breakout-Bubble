@@ -28,6 +28,13 @@ describe('the prompt guard', () => {
     expectTypeOf(buildBad).returns.toEqualTypeOf<Prompt>();
   });
 
+  it('refuses a copy of a real prompt with other text spread into it', () => {
+    const widen = (prompt: Prompt, state: CollabState): Prompt =>
+      // @ts-expect-error A spread copy lacks the Prompt class's private #brand, so only budgetPrompt's own instance passes.
+      ({ ...prompt, user: `${prompt.user}\n${String(state.positions.length)}` });
+    expectTypeOf(widen).returns.toEqualTypeOf<Prompt>();
+  });
+
   it('refuses budgetPrompt called with collab state in place of a VisibleView', () => {
     const budgetState = (state: CollabState): BudgetedPrompt =>
       // @ts-expect-error budgetPrompt takes a VisibleView, which only visibleSet builds.

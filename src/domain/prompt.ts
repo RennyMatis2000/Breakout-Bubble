@@ -1,8 +1,34 @@
 import { evidenceLimits, promptBudget, trimOrder } from './budget';
 import type { TrimmedPart } from './budget';
-import type { ModelTool, Prompt } from './model';
 import type { Claim, ObjectId } from './types';
 import type { VisibleContent, VisibleObject, VisibleView } from './visible';
+
+/** The tool the model must answer through, with the JSON schema of its arguments. */
+export interface ModelTool {
+  readonly name: string;
+  readonly description: string;
+  readonly parameters: Readonly<Record<string, unknown>>;
+}
+
+/** A prompt rendered from one `VisibleView`. Only `budgetPrompt` makes one: no other module can construct it, and a copy such as `{ ...prompt }` lacks its private member `#brand`, so it is not a `Prompt`. */
+class Prompt {
+  /** The protocol rules. */
+  readonly system: string;
+  /** The view, rendered with the own lens the budget kept. */
+  readonly user: string;
+
+  constructor(system: string, user: string) {
+    this.system = system;
+    this.user = user;
+    this.#brand();
+  }
+
+  #brand(): void {
+    Object.freeze(this);
+  }
+}
+
+export type { Prompt };
 
 /** What a prompt always carries whole: its protocol rules and the tool whose JSON schema the reply follows. */
 export interface PromptProtocol {
@@ -177,9 +203,6 @@ const render = (view: VisibleView, lens: readonly VisibleObject[]): string =>
  */
 export const budgetPrompt = (view: VisibleView, protocol: PromptProtocol): BudgetedPrompt => {
   const budget = budgetParts({ ...view, protocol });
-  const prompt = Object.freeze({
-    system: protocol.rules,
-    user: render(view, budget.lens),
-  }) as Prompt;
+  const prompt = new Prompt(protocol.rules, render(view, budget.lens));
   return Object.freeze({ ...budget, prompt }) as BudgetedPrompt;
 };
