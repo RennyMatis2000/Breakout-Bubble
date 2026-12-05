@@ -1,6 +1,6 @@
 # Breakout Bubble: agent instructions
 
-Breakout Bubble is one Atlassian Forge app for Jira, with Confluence optional, plus a Node baseline harness in `baseline/`. Read `docs/decisions/architecture.md` for the modules, data model and flows, `docs/decisions/guardrails.md` for the rules and their checks, `docs/decisions/plan.md` for the PR plan, and the numbered records in `docs/decisions/` for why. Those files are decisions: do not edit them.
+Breakout Bubble is one Atlassian Forge app for Jira, with Confluence optional, plus a Node baseline harness in `baseline/`. Read `docs/decisions/architecture.md` for the modules, data model and flows, `docs/decisions/guardrails.md` for the rules and their checks, `docs/decisions/plan.md` for the PR plan, and the numbered records in `docs/decisions/` for why. Those files are decisions: do not edit them, except the plan in a plan change (see Tracks, pull requests and merging).
 
 ## Prerequisites
 
@@ -39,6 +39,20 @@ Track A's pull requests come from `build/pr-<n>-…` branches and form a stack, 
 - Track A's agents never merge any pull request, never turn on auto-merge and never push to `main`. The Track A owner merges Track A's pull requests by hand, bottom of the stack first, with a merge commit, never a squash.
 - Track B's agents never merge a Track A pull request. How Track B's own pull requests are merged is the Track B owner's choice; merging by hand is recommended.
 - When the track of a pull request is unclear, read the label on the issue it closes. If it closes none, leave it alone and ask its author.
+
+The plan comes first. Every agent builds from `docs/decisions/plan.md`, so a new PR, a change to the landing order or a change to a PR's dependencies goes into the plan before anything else.
+
+- One docs pull request carries the change: the PR's section in `docs/decisions/plan.md` and its rows in the plan's tracks table, dependency graph, schedule and Feature map, the same Feature map row in `docs/feature-map.md`, and the tracks table above. A GitHub issue for each new PR, labelled with its track and on project board 7, is opened with it and named in the pull request.
+- The owner of the track merges that docs pull request before any agent builds the change. Agents build only what the plan on `main` says.
+- No agent edits the other track's entries in the plan without that track's owner.
+
+Branches that are no longer useful are deleted. At the start of each session, and after the owner merges, an agent deletes its own track's head branches of merged pull requests, on `origin` (`git push origin --delete <branch>`) and locally (`git branch -D <branch>`), after removing any git worktree on them (`git worktree remove <path>`), then runs `git worktree prune` and `git fetch --prune`. Before deleting a branch it checks:
+
+- The pull request is merged, not just closed: `gh pr view <n> --json state` says `MERGED`.
+- Which open pull requests are based on it: `gh pr list --base <branch>`. Deleting the head branch of a merged pull request makes GitHub retarget them to that pull request's base, so after deleting, confirm each one moved, and tell the owner if one did not.
+- The branch holds no commit that `main` lacks: `git log --oneline origin/main..origin/<branch>` prints nothing.
+
+It never deletes `main`, a branch with an open pull request or a branch of the other track. A branch whose pull request was closed without merging is deleted only with its owner's OK. The owner can also press **Delete branch** on a pull request right after merging it. In a stack that matters: until a merged base branch is deleted, the next pull request stays based on it, and merging that one lands it on the old branch, not on `main`.
 
 ## The contract
 
