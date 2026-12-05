@@ -387,6 +387,25 @@ describe('the lenses of two real accounts on recorded Jira and Confluence respon
     ]);
   });
 
+  it('fails the read when the work item has moved to another key or the page search fails', async () => {
+    const open = (recorded: Recorded) =>
+      createLensReads({
+        request: recordedSite(recorded).request,
+        scenarios: [],
+        logger: quietLogger,
+      }).readForOpen({
+        workItemKey: 'KAN-1',
+        initiator: ana.accountId,
+        other: { kind: 'account', accountId: ben.accountId },
+      });
+    await expect(
+      open({ ...asAna, [getWorkItem('user', 'KAN-1')]: ok({ ...kan1, key: 'OPS-9' }) }),
+    ).rejects.toThrow(new LensError('work-item-moved'));
+    await expect(
+      open({ ...asAna, [cql('user', pageQuery, 'body.storage')]: status(500) }),
+    ).rejects.toThrow(new LensError('pages-http-500'));
+  });
+
   it('degrades to a Jira-only lens with no_confluence when Confluence is absent', async () => {
     for (const absent of [status(404), status(403), 'rejected' as const]) {
       const site = recordedSite({ ...asBen, [cql('user', pageQuery, 'body.storage')]: absent });
@@ -493,6 +512,22 @@ describe('the reader check', () => {
       commentPage([], 1, false),
     ])
       expect((await pages(malformed)).inviteeReadable).toEqual([]);
+  });
+
+  it('fails closed after 10 pages of a comment list that never ends', async () => {
+    const endless: Recorded = Object.fromEntries(
+      Array.from({ length: 20 }, (_, startAt) => [
+        commentList('user', [10001], { startAt }),
+        commentPage([onKan1('10001')], startAt, false),
+      ]),
+    );
+    const { inviteeReadable, site } = await approve(
+      { [bulkFetch('user', ['KAN-1'], ['summary'])]: kan1, ...endless },
+      [check('jira-comment:10001', 'KAN-1')],
+    );
+    expect(inviteeReadable).toEqual([]);
+    expect(site.unrecorded).toEqual([]);
+    expect(site.calls.filter((call) => call.includes('/comment/list'))).toHaveLength(10);
   });
 
   it('reads nothing as readable when a check fails, is absent or returns another key', async () => {
@@ -609,9 +644,21 @@ describe('the persona lenses of a demo open on recorded responses', () => {
       'Storage cap is 2 GB per tenant.',
       tag('sync-cap', 'alex', ['alex', 'sam']),
     ),
+    unseen: comment(
+      '20005',
+      'DEMO-1',
+      'Sam-only legal note the opener cannot see.',
+      tag('sync-legal', 'sam', ['alex', 'sam']),
+    ),
+    moved: comment(
+      '20006',
+      'DEMO-1',
+      'Board note on the launch budget.',
+      tag('sync-budget', 'alex', ['alex', 'sam']),
+    ),
   };
   const userBulkFetch = bulkFetch('user', ['DEMO-2', 'DEMO-3', 'HR-9'], ['summary']);
-  const userComments = commentList('user', [20001, 20002, 20003]);
+  const userComments = commentList('user', [20001, 20002, 20003, 20005, 20006]);
   const userPages = cql('user', 'type = page and id in (601,602,603,604,605,9001)', '');
   const recorded: Recorded = {
     [myself]: ok({ accountId: 'ana-1', displayName: 'Ana' }),
@@ -622,6 +669,8 @@ describe('the persona lenses of a demo open on recorded responses', () => {
         tagged('DEMO-1', 'Ship settings sync', tag('sync-1', null, ['alex', 'sam']), [
           '20001',
           '20002',
+          '20005',
+          '20006',
         ]),
         tagged('DEMO-2', 'Sync usage numbers', tag('sync-usage', 'alex', ['alex', 'sam'])),
         tagged('DEMO-3', 'Sync storage limits', tag('sync-storage', 'sam', ['sam']), [
@@ -637,7 +686,7 @@ describe('the persona lenses of a demo open on recorded responses', () => {
       ],
       isLast: true,
     }),
-    [commentList('app', [20001, 20002, 20003, 20004], { tags: true })]: commentPage(
+    [commentList('app', [20001, 20002, 20005, 20006, 20003, 20004], { tags: true })]: commentPage(
       Object.values(seededComments),
     ),
     [pagesCql]: ok({
@@ -658,7 +707,12 @@ describe('the persona lenses of a demo open on recorded responses', () => {
         tagged('DEMO-3', 'Sync storage limits', null),
       ],
     }),
-    [userComments]: commentPage([seededComments.ask, seededComments.quota, seededComments.limits]),
+    [userComments]: commentPage([
+      seededComments.ask,
+      seededComments.quota,
+      seededComments.limits,
+      { ...seededComments.moved, self: commentSelf(issueIds['DEMO-3'] ?? '0', '20006') },
+    ]),
     [userPages]: ok({
       results: ['601', '602', '603', '604', '605'].map((id) => page(id, `Page ${id}`)),
       _links: {},
@@ -764,6 +818,25 @@ describe('the persona lenses of a demo open on recorded responses', () => {
     expect(texts.join(' ')).not.toMatch(/Layoff|salary/);
   });
 
+  it('keeps out of every lens and readers set a seeded comment the opener cannot read, or reads on another work item', async () => {
+    const site = recordedSite(recorded);
+    const lenses = await openDemo(site);
+    if (lenses.kind !== 'demo') throw new Error('expected a demo open');
+    expect(site.calls).toContain(userComments);
+    const everywhere = [
+      ...ids(lenses.initiator.lens.objects),
+      ...ids(lenses.other.lens.objects),
+      ...lenses.initiator.readableByOther,
+      ...lenses.other.readableByOther,
+    ];
+    expect(everywhere).not.toContain('jira-comment:20005');
+    expect(everywhere).not.toContain('jira-comment:20006');
+    const texts = [...lenses.initiator.lens.objects, ...lenses.other.lens.objects].map(
+      (o) => o.excerpt,
+    );
+    expect(texts.join(' ')).not.toMatch(/legal note|launch budget/);
+  });
+
   it('holds a comment only in the lens of a persona its own tag and its work item both name', async () => {
     const lenses = await openDemo(recordedSite(recorded));
     if (lenses.kind !== 'demo') throw new Error('expected a demo open');
@@ -818,12 +891,21 @@ describe('the persona lenses of a demo open on recorded responses', () => {
     }
   });
 
-  it('opens no demo on a work item without a demo tag or a scenario the reads were not given', async () => {
+  it('opens no demo on a work item without a demo tag, one tagged for a persona, or a scenario the reads were not given', async () => {
     const untagged = recordedSite({
       ...recorded,
       [getWorkItem('user', 'DEMO-1')]: ok({ ...demo1, properties: {} }),
     });
     await expect(openDemo(untagged)).rejects.toThrow(new LensError('not-a-demo-work-item'));
+    const personaTagged = recordedSite({
+      ...recorded,
+      [getWorkItem('user', 'DEMO-1')]: ok({
+        ...demo1,
+        properties: { breakoutbubble_seed: tag('sync-1', 'alex', ['alex', 'sam']) },
+      }),
+    });
+    await expect(openDemo(personaTagged)).rejects.toThrow(new LensError('not-a-demo-work-item'));
+    expect(personaTagged.calls).toEqual([myself, getWorkItem('user', 'DEMO-1')]);
     const site = recordedSite(recorded);
     await expect(
       createLensReads({ request: site.request, scenarios: [], logger: quietLogger }).readForOpen({
