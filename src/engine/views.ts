@@ -1,10 +1,14 @@
 import {
+  answerCrosses,
+  askCrosses,
   crosses,
+  isShareable,
   otherSeat,
   phaseTable,
   plan,
   planIsEmpty,
   rankObjects,
+  revealedAnswers,
   revealedClaims,
   revealedGaps,
   revealedStances,
@@ -14,12 +18,15 @@ import {
 import type {
   AccountId,
   AgentView,
+  AnswerView,
+  AskView,
   BreakoutSummary,
   BriefItemView,
   ClaimView,
   CollabBase,
   CollabId,
   CollabState,
+  CrossingDecision,
   DecisionView,
   EvidenceObject,
   GapView,
@@ -176,15 +183,63 @@ const turnViewOf = (
 
 const holdViewOf = (
   state: CollabState,
+  acting: SeatId | null,
+  itemKind: HoldItemKind,
   itemId: string,
-  itemKind: HoldItemKind = 'claim',
+  decision: CrossingDecision | undefined,
 ): HoldView | null => {
   const row = state.holds.find(
     (hold) =>
       hold.collabId === state.collab.id && hold.itemKind === itemKind && hold.itemId === itemId,
   );
-  return row === undefined ? null : { status: row.status, canShare: false, canDecline: false };
+  if (row === undefined) return null;
+  const owns =
+    row.status === 'held' &&
+    acting === row.seat &&
+    !phaseTable[state.collab.phase].terminal &&
+    decision !== undefined &&
+    isShareable(decision);
+  return { status: row.status, canShare: owns, canDecline: owns };
 };
+
+const answersOf = (
+  state: CollabState,
+  acting: SeatId | null,
+  ref: (objectId: ObjectId) => ObjectRefView,
+  gapId: string,
+): readonly AnswerView[] =>
+  revealedAnswers(state)
+    .filter((item) => item.ask.gapId === gapId)
+    .toSorted((left, right) => left.ask.id.localeCompare(right.ask.id))
+    .map((item): AnswerView => {
+      const { ask } = item;
+      const hold = holdViewOf(state, acting, 'answer', ask.id, item.decision);
+      return acting === ask.toSeat || (acting !== null && answerCrosses(state, item))
+        ? {
+            askId: ask.id,
+            hold,
+            visibility: 'visible',
+            text: item.answer,
+            citations: ask.citations.map(ref),
+          }
+        : { askId: ask.id, hold, visibility: 'withheld' };
+    });
+
+const asksOf = (state: CollabState, acting: SeatId | null): readonly AskView[] =>
+  state.asks
+    .filter((ask) => ask.collabId === state.collab.id)
+    .toSorted((left, right) => left.id.localeCompare(right.id))
+    .map((ask) => ({
+      id: ask.id,
+      fromSeat: ask.fromSeat,
+      toSeat: ask.toSeat,
+      gapId: ask.gapId,
+      status: ask.status,
+      question:
+        acting === ask.fromSeat || (acting !== null && askCrosses(state, ask))
+          ? { visibility: 'visible', text: ask.question }
+          : { visibility: 'withheld' },
+    }));
 
 const gapsOf = (
   state: CollabState,
@@ -205,8 +260,8 @@ const gapsOf = (
         waitsOn !== undefined &&
         waitsOn.status !== 'decided' &&
         isOwner(state, actor, waitsOn.owner),
-      hold: holdViewOf(state, gap.id, 'gap'),
-      answers: [],
+      hold: holdViewOf(state, acting, 'gap', gap.id, decision),
+      answers: answersOf(state, acting, ref, gap.id),
     };
     const key = {
       collabId: state.collab.id,
@@ -272,7 +327,7 @@ const positionsOf = (
   const stanceOf = (seat: SeatId): StanceView => {
     const item = stances.find((row) => row.seat === seat);
     const id = stanceIdOf(seat);
-    const hold = holdViewOf(state, id);
+    const hold = holdViewOf(state, acting, 'claim', id, item?.decision);
     return item !== undefined && seenBy(state, acting, item)
       ? { id, hold, visibility: 'visible', text: item.claim.text }
       : { id, hold, visibility: 'withheld' };
@@ -289,7 +344,7 @@ const positionsOf = (
         .filter((item) => item.seat === seat)
         .map((item): ClaimView => {
           const { claim } = item;
-          const hold = holdViewOf(state, claim.id);
+          const hold = holdViewOf(state, acting, 'claim', claim.id, item.decision);
           return seenBy(state, acting, item)
             ? {
                 id: claim.id,
@@ -437,7 +492,7 @@ export const createQueries = (core: Core): Queries => {
       echo: { detected: collab.echo, mode: collab.echo ? 'devils-advocate' : 'normal' },
       positions: positionsOf(state, acting, ref),
       gaps: gapsOf(state, actor, acting, ref),
-      asks: [],
+      asks: asksOf(state, acting),
     };
     if (collab.phase === 'reviewing') return { ...revealed, phase: 'reviewing' };
     const decisions = decisionsOf(state, actor);

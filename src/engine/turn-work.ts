@@ -1,19 +1,25 @@
 import {
   addSeconds,
+  answerAskOf,
+  answerTokenCeiling,
   checkCitations,
   checkTargets,
   claimIdOf,
+  collabTokens,
+  parseAnswer,
   parsePosition,
   parseReview,
   plan,
   planIsEmpty,
   publishTurnIdOf,
+  resultKeyOf,
   seedObjectsOf,
   storedResult,
   utcDayOf,
   visibleSet,
 } from '../domain';
 import type {
+  AnswerReply,
   CollabState,
   ModelOutcome,
   ObjectId,
@@ -21,9 +27,8 @@ import type {
   PositionReply,
   PublishOutcome,
   ReviewBody,
-  SeatId,
   Turn,
-  TurnKind,
+  VisibleResult,
 } from '../domain';
 import type {
   ClaimedPublish,
@@ -53,8 +58,6 @@ const secondsUntil = (from: string, to: string): number =>
 const turnOf = (state: CollabState, turnId: string): Turn | undefined =>
   state.turns.find((row) => row.collabId === state.collab.id && row.id === turnId);
 
-const resultKeyOf = (kind: TurnKind, seat: SeatId | null): string => `${kind}:${seat ?? ''}`;
-
 const publishLive = (state: CollabState, turn: Turn): boolean =>
   state.collab.phase === 'recording' &&
   turn.id === publishTurnIdOf(state.collab.id, state.collab.version) &&
@@ -67,7 +70,8 @@ const sweptPhases: readonly Phase[] = ['sealing', 'reviewing', 'escalated', 'rec
 
 const codePattern = /^[a-z0-9:-]{1,64}$/;
 
-const claimedKey = (turn: ClaimedTurn): string => resultKeyOf(turn.kind, turn.view.seat);
+const claimedKey = (turn: ClaimedTurn): string =>
+  resultKeyOf({ id: turn.event.turnId, kind: turn.kind, seat: turn.view.seat });
 
 type TurnPatch = Patch<Tables['turn']>;
 
@@ -151,7 +155,7 @@ export const turnWorkOf = (core: Core): TurnWork => {
       { id: turn.id, status: 'running', leaseUntil: { lt: now } },
       { leaseUntil: addSeconds(now, leaseSeconds), leaseToken },
     );
-    if (taken > 0) await markDone(event, leaseToken, resultKeyOf(turn.kind, turn.seat), {});
+    if (taken > 0) await markDone(event, leaseToken, resultKeyOf(turn), {});
   };
 
   const takeOverOrExhaust = async (event: TurnEvent, leaseToken: string): Promise<TurnStart> => {
@@ -205,11 +209,11 @@ export const turnWorkOf = (core: Core): TurnWork => {
       return settled;
     }
     const { kind, seat } = turn;
-    if (kind === 'answer' || (kind !== 'publish' && seat === null)) {
+    if (kind !== 'publish' && seat === null) {
       logger.warn('turn.unsupported', { turnId: turn.id, kind });
       return settled;
     }
-    const resultKey = resultKeyOf(kind, seat);
+    const resultKey = resultKeyOf(turn);
     if (turn.status === 'done' || turn.status === 'failed' || turn.status === 'waiting_quota') {
       await core.ensureFollowUps(event.collabId);
       return settled;
@@ -244,7 +248,27 @@ export const turnWorkOf = (core: Core): TurnWork => {
     if (kind === 'publish' || seat === null) {
       return { kind: 'publish', turn: { event, leaseToken, page: decisionPage(current) } };
     }
-    const visible = visibleSet(current, { kind, seat });
+    if (kind === 'answer' && collabTokens(current) >= answerTokenCeiling) {
+      await store.update(
+        'ask',
+        { collabId: event.collabId, status: 'open' },
+        { status: 'expired' },
+      );
+      logger.warn('turn.token-ceiling', {
+        collabId: event.collabId,
+        turnId: event.turnId,
+        count: collabTokens(current),
+      });
+      await markDone(event, leaseToken, resultKey, {});
+      return settled;
+    }
+    const asked = kind === 'answer' ? answerAskOf(current, event.turnId) : null;
+    const visible: VisibleResult =
+      kind !== 'answer'
+        ? visibleSet(current, { kind, seat })
+        : asked === null
+          ? { ok: false, reason: 'question-withheld' }
+          : visibleSet(current, { kind, seat, askId: asked.ask.id });
     const previousError =
       mine.attempts >= 2 && mine.errorCode?.startsWith(replyErrorPrefix) === true
         ? mine.errorCode.slice(replyErrorPrefix.length)
@@ -274,7 +298,7 @@ export const turnWorkOf = (core: Core): TurnWork => {
               scenarioId: collab.scenarioId,
               kind,
               persona,
-              index: 0,
+              index: asked?.index ?? 0,
               mode: visible.view.mode,
             },
             seedObjects: seedObjectsOf(current.evidence),
@@ -373,11 +397,38 @@ export const turnWorkOf = (core: Core): TurnWork => {
     return done;
   };
 
+  const submitAnswer = async (
+    turn: ClaimedTurn,
+    askId: string,
+    reply: AnswerReply,
+    patch: TurnPatch,
+  ): Promise<DeliveryOutcome> => {
+    await store.update(
+      'ask',
+      { id: askId, collabId: turn.event.collabId, status: 'open' },
+      { status: 'answered', answer: reply.answer, citations: reply.citations },
+    );
+    await core.ensureFollowUps(turn.event.collabId);
+    await markDone(turn.event, turn.leaseToken, claimedKey(turn), patch);
+    return done;
+  };
+
   const submitOutput = (
     turn: ClaimedTurn,
     output: unknown,
     patch: TurnPatch,
   ): Promise<DeliveryOutcome> => {
+    if (turn.kind === 'answer') {
+      const parsed = parseAnswer(output);
+      if (!parsed.ok) return failAttempt(turn, parsed.reason, patch);
+      const cited = checkCitations(turn.view, [
+        { path: 'citations', citations: parsed.value.citations },
+      ]);
+      if (!cited.ok) return failAttempt(turn, cited.reason, patch);
+      const askId = turn.view.question?.askId;
+      if (askId === undefined) return failAttempt(turn, 'question is missing', patch);
+      return submitAnswer(turn, askId, parsed.value, patch);
+    }
     if (turn.kind === 'review') {
       const parsed = parseReview(output);
       if (!parsed.ok) return failAttempt(turn, parsed.reason, patch);
@@ -517,7 +568,12 @@ export const turnWorkOf = (core: Core): TurnWork => {
     if (closed === 0) {
       logger.warn('publish.not-closed', { collabId: event.collabId, turnId: event.turnId });
     }
-    await markDone(event, leaseToken, resultKeyOf('publish', null), {});
+    await markDone(
+      event,
+      leaseToken,
+      resultKeyOf({ id: event.turnId, kind: 'publish', seat: null }),
+      {},
+    );
     return done;
   };
 

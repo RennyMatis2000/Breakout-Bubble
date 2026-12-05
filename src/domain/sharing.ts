@@ -84,6 +84,10 @@ export type HoldReason =
 /** The hold reasons whose item its owner may share, so a `shared` hold row lets it cross. */
 export const shareableReasons: readonly HoldReason[] = ['private-citation', 'private-overlap'];
 
+/** Whether an item's owner may share it, so that a `shared` hold row lets it cross: never one that crossing holds for a reason outside `shareableReasons`. */
+export const isShareable = (decision: CrossingDecision): boolean =>
+  decision.outcome === 'share' || shareableReasons.includes(decision.reason);
+
 /** Whether an item may cross: `share`, or `hold` with the reason and, for a private citation, the cited objects the other person cannot read. */
 export type CrossingDecision =
   | { readonly outcome: 'share' }

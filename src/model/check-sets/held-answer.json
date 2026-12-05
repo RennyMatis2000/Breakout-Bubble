@@ -1,0 +1,117 @@
+{
+  "scenarioId": "settings-sync",
+  "replies": [
+    {
+      "kind": "position",
+      "persona": "alex",
+      "index": 0,
+      "mode": "normal",
+      "output": {
+        "stance": "Ship settings sync behind a flag this release.",
+        "claims": [
+          {
+            "text": "The work item asks for sync in this release.",
+            "citations": ["seed:sync-1"]
+          }
+        ]
+      }
+    },
+    {
+      "kind": "position",
+      "persona": "sam",
+      "index": 0,
+      "mode": "normal",
+      "output": {
+        "stance": "Hold settings sync until the next release.",
+        "claims": [
+          {
+            "text": "The work item leaves the rollout plan open.",
+            "citations": ["seed:sync-1"]
+          }
+        ]
+      }
+    },
+    {
+      "kind": "review",
+      "persona": "alex",
+      "index": 0,
+      "mode": "normal",
+      "output": {
+        "gaps": [
+          {
+            "targetClaim": "B:0",
+            "text": "Waiting a release leaves the customers who asked for sync without it.",
+            "citations": ["seed:sync-1"],
+            "severity": "medium",
+            "needsJudgement": true,
+            "domain": "product"
+          }
+        ],
+        "asks": [
+          {
+            "gapIndex": 0,
+            "question": "What would running sync from this release on cost us?"
+          },
+          {
+            "gapIndex": 0,
+            "question": "Which check has to pass before the rollout can start?"
+          }
+        ]
+      }
+    },
+    {
+      "kind": "review",
+      "persona": "sam",
+      "index": 0,
+      "mode": "normal",
+      "output": {
+        "gaps": [
+          {
+            "targetClaim": "A:0",
+            "text": "Shipping this release leaves no time to load test sync.",
+            "citations": ["seed:sync-1"],
+            "severity": "medium",
+            "needsJudgement": false,
+            "domain": null
+          }
+        ],
+        "asks": [
+          {
+            "gapIndex": 0,
+            "question": "Who is waiting for sync to arrive in this release?"
+          }
+        ]
+      }
+    },
+    {
+      "kind": "answer",
+      "persona": "sam",
+      "index": 0,
+      "mode": "normal",
+      "output": {
+        "answer": "The storage cost sheet prices the extra storage above what we planned.",
+        "citations": ["seed:sync-cost"]
+      }
+    },
+    {
+      "kind": "answer",
+      "persona": "sam",
+      "index": 1,
+      "mode": "normal",
+      "output": {
+        "answer": "The work item names a load test of the sync endpoint before rollout.",
+        "citations": ["seed:sync-1"]
+      }
+    },
+    {
+      "kind": "answer",
+      "persona": "alex",
+      "index": 0,
+      "mode": "normal",
+      "output": {
+        "answer": "The work item says customers asked for sync in this release.",
+        "citations": ["seed:sync-1"]
+      }
+    }
+  ]
+}

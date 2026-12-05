@@ -1,3 +1,4 @@
+import { answerTurnIdOf } from '../domain';
 import type {
   Collab,
   CollabId,
@@ -138,7 +139,13 @@ const resultIn = (result: 'position' | 'review'): string => {
   return `EXISTS (SELECT 1 FROM ${r} WHERE ${t}.${quote('kind')} = '${result}' AND ${r}.${quote('collab_id')} = ${t}.${quote('collab_id')} AND ${r}.${quote('seat')} = ${t}.${quote('seat')})`;
 };
 
-/** The `UPDATE` of one conditional statement: every column condition, one of `or` when given, for a collab `noOpenDecision` and for a turn `noStoredResult` or `hasStoredResult`. */
+const answerIn = (): string => {
+  const t = quote('turn');
+  const a = quote('ask');
+  return `EXISTS (SELECT 1 FROM ${a} WHERE ${t}.${quote('kind')} = 'answer' AND ${a}.${quote('collab_id')} = ${t}.${quote('collab_id')} AND CONCAT(${a}.${quote('id')}, '${answerTurnIdOf('')}') = ${t}.${quote('id')} AND ${a}.${quote('status')} <> 'open')`;
+};
+
+/** The `UPDATE` of one conditional statement: every column condition, one of `or` when given, for a collab `noOpenDecision` and for a turn `noStoredResult` or `hasStoredResult`: a stored position or review of the turn's collab and seat, or for an answer turn its ask no longer `open`. */
 export const updateStatement = (table: TableKey, guard: Fields, patch: Fields): Statement => {
   const spec = tables[table];
   const params: SqlValue[] = [];
@@ -173,11 +180,15 @@ export const updateStatement = (table: TableKey, guard: Fields, patch: Fields): 
   }
   if (noStoredResult === true) {
     if (table !== 'turn') throw new Error('noStoredResult guards only a turn');
-    conditions.push(`NOT ${resultIn('position')}`, `NOT ${resultIn('review')}`);
+    conditions.push(
+      `NOT ${resultIn('position')}`,
+      `NOT ${resultIn('review')}`,
+      `NOT ${answerIn()}`,
+    );
   }
   if (hasStoredResult === true) {
     if (table !== 'turn') throw new Error('hasStoredResult guards only a turn');
-    conditions.push(`(${resultIn('position')} OR ${resultIn('review')})`);
+    conditions.push(`(${resultIn('position')} OR ${resultIn('review')} OR ${answerIn()})`);
   }
   return {
     query: `UPDATE ${quote(table)} SET ${sets.join(', ')} WHERE ${conditions.join(' AND ') || 'TRUE'}`,
