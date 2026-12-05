@@ -1,0 +1,253 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 800" width="1200" height="800" role="img" aria-labelledby="title desc">
+  <title id="title">How one breakout works</title>
+  <desc id="desc">Alex, a product manager, is on the left. Sam, a back-end lead, is on the right. The context of each person goes only to their own agent. The two agents meet in the breakout bubble. There they agree the brief, write sealed positions, show both positions at once with an echo check, and review each other with up to two questions. Each decision then goes to its owner, who picks position A, position B or a new answer. The app records the decision on a Confluence page that links to the Jira work item. An item crosses to the other side only if both people can read it, or if its owner shares it.</desc>
+  <defs>
+    <style>
+      text { font-family: 'Segoe UI', 'Helvetica Neue', Helvetica, Arial, sans-serif; fill: #34566a; }
+      .name { font-size: 24px; font-weight: 700; fill: #10364c; }
+      .role { font-size: 17px; }
+      .h { font-size: 20px; font-weight: 700; fill: #10364c; }
+      .item { font-size: 17px; }
+      .small { font-size: 16.5px; }
+      .cap { font-size: 16px; font-style: italic; fill: #3d6a80; }
+      .orb { font-size: 17px; font-weight: 700; fill: #ffffff; }
+      .step { font-size: 19.5px; font-weight: 700; fill: #10364c; }
+      .num { font-size: 19px; font-weight: 700; fill: #ffffff; }
+      .bubble-title { font-size: 30px; font-weight: 800; fill: #0b8cc4; letter-spacing: 0.3px; }
+      .bubble-sub { font-size: 16.5px; fill: #3d6a80; }
+    </style>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#d6f1ff"/>
+      <stop offset="0.55" stop-color="#f4fbff"/>
+      <stop offset="1" stop-color="#e6f9ec"/>
+    </linearGradient>
+    <radialGradient id="bubbleFill" cx="0.42" cy="0.32" r="0.72">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.96"/>
+      <stop offset="0.6" stop-color="#eefaff" stop-opacity="0.92"/>
+      <stop offset="0.88" stop-color="#c6edfc" stop-opacity="0.9"/>
+      <stop offset="1" stop-color="#93d8f5" stop-opacity="0.95"/>
+    </radialGradient>
+    <linearGradient id="rim" x1="1" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#4cc3f2"/>
+      <stop offset="0.55" stop-color="#36b2e6"/>
+      <stop offset="1" stop-color="#7fd64e"/>
+    </linearGradient>
+    <linearGradient id="gloss" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.95"/>
+      <stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
+    </linearGradient>
+    <radialGradient id="orbA" cx="0.38" cy="0.3" r="0.75">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="0.22" stop-color="#a6e8ff"/>
+      <stop offset="0.62" stop-color="#28afe8"/>
+      <stop offset="1" stop-color="#0a72ad"/>
+    </radialGradient>
+    <radialGradient id="orbB" cx="0.38" cy="0.3" r="0.75">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="0.22" stop-color="#b2f3d0"/>
+      <stop offset="0.62" stop-color="#26bf8d"/>
+      <stop offset="1" stop-color="#0d7a57"/>
+    </radialGradient>
+    <linearGradient id="badge" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#5fd5f7"/>
+      <stop offset="1" stop-color="#0f95cf"/>
+    </linearGradient>
+    <linearGradient id="badgeGreen" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#8be37a"/>
+      <stop offset="1" stop-color="#2aa95f"/>
+    </linearGradient>
+    <linearGradient id="card" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="1" stop-color="#eef9ff"/>
+    </linearGradient>
+    <linearGradient id="cardGreen" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="1" stop-color="#ebfaf1"/>
+    </linearGradient>
+    <linearGradient id="flow" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#1fa6e0"/>
+      <stop offset="1" stop-color="#22b98a"/>
+    </linearGradient>
+    <radialGradient id="mini" cx="0.35" cy="0.3" r="0.75">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.95"/>
+      <stop offset="0.7" stop-color="#bfeeff" stop-opacity="0.55"/>
+      <stop offset="1" stop-color="#5cc8f0" stop-opacity="0.8"/>
+    </radialGradient>
+    <filter id="shadow" x="-20%" y="-20%" width="140%" height="150%">
+      <feDropShadow dx="0" dy="6" stdDeviation="8" flood-color="#0b4f74" flood-opacity="0.16"/>
+    </filter>
+    <filter id="softShadow" x="-20%" y="-20%" width="140%" height="160%">
+      <feDropShadow dx="0" dy="3" stdDeviation="4" flood-color="#0b4f74" flood-opacity="0.14"/>
+    </filter>
+  </defs>
+
+  <!-- Background -->
+  <rect x="0" y="0" width="1200" height="800" rx="32" fill="url(#bg)"/>
+  <path d="M0 640 C 260 590 460 700 720 650 C 940 610 1080 640 1200 610 L 1200 768 Q 1200 800 1168 800 L 32 800 Q 0 800 0 768 Z" fill="#ffffff" opacity="0.55"/>
+
+  <!-- Small decorative bubbles -->
+  <circle cx="858" cy="96" r="22" fill="url(#mini)" stroke="#7fd0f2" stroke-width="1.5"/>
+  <ellipse cx="851" cy="88" rx="8" ry="5" fill="#ffffff" opacity="0.9"/>
+  <circle cx="892" cy="58" r="10" fill="url(#mini)" stroke="#7fd0f2" stroke-width="1.2"/>
+  <circle cx="356" cy="572" r="13" fill="url(#mini)" stroke="#8ad96a" stroke-width="1.2"/>
+
+  <!-- Person A: Alex -->
+  <circle cx="62" cy="74" r="30" fill="url(#orbA)" filter="url(#softShadow)"/>
+  <ellipse cx="56" cy="60" rx="15" ry="8" fill="url(#gloss)"/>
+  <circle cx="62" cy="68" r="9" fill="#ffffff"/>
+  <path d="M45 92 C 47 80 77 80 79 92 Z" fill="#ffffff"/>
+  <text class="name" x="104" y="70">Alex</text>
+  <text class="role" x="104" y="96">Product manager</text>
+
+  <rect x="30" y="124" width="280" height="228" rx="18" fill="url(#card)" stroke="#9fdbf4" stroke-width="1.5" filter="url(#shadow)"/>
+  <text class="h" x="50" y="158">Alex's context</text>
+  <line x1="50" y1="172" x2="290" y2="172" stroke="#cdeefb" stroke-width="1.5"/>
+  <circle cx="56" cy="195" r="5.5" fill="url(#badge)"/>
+  <text class="item" x="70" y="200">Jira and Confluence items</text>
+  <text class="item" x="70" y="222">that Alex can read</text>
+  <circle cx="56" cy="251" r="5.5" fill="url(#badge)"/>
+  <text class="item" x="70" y="256">Agent card: Alex's role,</text>
+  <text class="item" x="70" y="278">priorities and constraints</text>
+  <circle cx="56" cy="307" r="5.5" fill="url(#badge)"/>
+  <text class="item" x="70" y="312">Decisions Alex owned</text>
+  <text class="item" x="70" y="334">in earlier breakouts</text>
+
+  <line x1="170" y1="358" x2="170" y2="400" stroke="#1fa6e0" stroke-width="4" stroke-linecap="round"/>
+  <polygon points="159,398 181,398 170,414" fill="#1fa6e0"/>
+
+  <circle cx="170" cy="484" r="66" fill="url(#orbA)" filter="url(#shadow)"/>
+  <ellipse cx="160" cy="448" rx="38" ry="20" fill="url(#gloss)"/>
+  <g transform="translate(170 462)">
+    <line x1="0" y1="-20" x2="0" y2="-12" stroke="#ffffff" stroke-width="3" stroke-linecap="round"/>
+    <circle cx="0" cy="-22" r="3.5" fill="#ffffff"/>
+    <rect x="-19" y="-12" width="38" height="26" rx="9" fill="#ffffff"/>
+    <circle cx="-7" cy="1" r="3.6" fill="#0f86c2"/>
+    <circle cx="7" cy="1" r="3.6" fill="#0f86c2"/>
+  </g>
+  <text class="orb" x="170" y="507" text-anchor="middle">Alex's agent</text>
+  <text class="cap" x="170" y="580" text-anchor="middle">Sees only what Alex can see</text>
+
+  <!-- Person B: Sam -->
+  <circle cx="1138" cy="74" r="30" fill="url(#orbB)" filter="url(#softShadow)"/>
+  <ellipse cx="1132" cy="60" rx="15" ry="8" fill="url(#gloss)"/>
+  <circle cx="1138" cy="68" r="9" fill="#ffffff"/>
+  <path d="M1121 92 C 1123 80 1153 80 1155 92 Z" fill="#ffffff"/>
+  <text class="name" x="1096" y="70" text-anchor="end">Sam</text>
+  <text class="role" x="1096" y="96" text-anchor="end">Back-end lead</text>
+
+  <rect x="890" y="124" width="280" height="228" rx="18" fill="url(#cardGreen)" stroke="#a6e6c6" stroke-width="1.5" filter="url(#shadow)"/>
+  <text class="h" x="910" y="158">Sam's context</text>
+  <line x1="910" y1="172" x2="1150" y2="172" stroke="#cdf2df" stroke-width="1.5"/>
+  <circle cx="916" cy="195" r="5.5" fill="url(#badgeGreen)"/>
+  <text class="item" x="930" y="200">Jira and Confluence items</text>
+  <text class="item" x="930" y="222">that Sam can read</text>
+  <circle cx="916" cy="251" r="5.5" fill="url(#badgeGreen)"/>
+  <text class="item" x="930" y="256">Agent card: Sam's role,</text>
+  <text class="item" x="930" y="278">priorities and constraints</text>
+  <circle cx="916" cy="307" r="5.5" fill="url(#badgeGreen)"/>
+  <text class="item" x="930" y="312">Decisions Sam owned</text>
+  <text class="item" x="930" y="334">in earlier breakouts</text>
+
+  <line x1="1030" y1="358" x2="1030" y2="400" stroke="#22b98a" stroke-width="4" stroke-linecap="round"/>
+  <polygon points="1019,398 1041,398 1030,414" fill="#22b98a"/>
+
+  <circle cx="1030" cy="484" r="66" fill="url(#orbB)" filter="url(#shadow)"/>
+  <ellipse cx="1020" cy="448" rx="38" ry="20" fill="url(#gloss)"/>
+  <g transform="translate(1030 462)">
+    <line x1="0" y1="-20" x2="0" y2="-12" stroke="#ffffff" stroke-width="3" stroke-linecap="round"/>
+    <circle cx="0" cy="-22" r="3.5" fill="#ffffff"/>
+    <rect x="-19" y="-12" width="38" height="26" rx="9" fill="#ffffff"/>
+    <circle cx="-7" cy="1" r="3.6" fill="#16946b"/>
+    <circle cx="7" cy="1" r="3.6" fill="#16946b"/>
+  </g>
+  <text class="orb" x="1030" y="507" text-anchor="middle">Sam's agent</text>
+  <text class="cap" x="1030" y="580" text-anchor="middle">Sees only what Sam can see</text>
+
+  <!-- Breakout bubble -->
+  <circle cx="600" cy="330" r="262" fill="url(#bubbleFill)" stroke="url(#rim)" stroke-width="4" filter="url(#shadow)"/>
+  <ellipse cx="474" cy="158" rx="116" ry="50" fill="url(#gloss)" transform="rotate(-32 474 158)" opacity="0.9"/>
+  <circle cx="398" cy="242" r="9" fill="#ffffff" opacity="0.85"/>
+  <path d="M 776 494 A 242 242 0 0 1 690 558" fill="none" stroke="#ffffff" stroke-width="7" stroke-linecap="round" opacity="0.7"/>
+
+  <text class="bubble-title" x="600" y="118" text-anchor="middle">Breakout bubble</text>
+  <text class="bubble-sub" x="600" y="145" text-anchor="middle">A sealed discussion on one Jira work item</text>
+
+  <g filter="url(#softShadow)">
+    <rect x="395" y="162" width="410" height="66" rx="33" fill="url(#card)" stroke="#97d7f2" stroke-width="1.5"/>
+    <rect x="395" y="254" width="410" height="66" rx="33" fill="url(#card)" stroke="#97d7f2" stroke-width="1.5"/>
+    <rect x="395" y="346" width="410" height="66" rx="33" fill="url(#card)" stroke="#97d7f2" stroke-width="1.5"/>
+    <rect x="395" y="438" width="410" height="66" rx="33" fill="url(#card)" stroke="#97d7f2" stroke-width="1.5"/>
+  </g>
+  <circle cx="431" cy="195" r="21" fill="url(#badge)"/>
+  <circle cx="431" cy="287" r="21" fill="url(#badge)"/>
+  <circle cx="431" cy="379" r="21" fill="url(#badge)"/>
+  <circle cx="431" cy="471" r="21" fill="url(#badge)"/>
+  <ellipse cx="431" cy="183" rx="12" ry="6" fill="url(#gloss)"/>
+  <ellipse cx="431" cy="275" rx="12" ry="6" fill="url(#gloss)"/>
+  <ellipse cx="431" cy="367" rx="12" ry="6" fill="url(#gloss)"/>
+  <ellipse cx="431" cy="459" rx="12" ry="6" fill="url(#gloss)"/>
+  <text class="num" x="431" y="202" text-anchor="middle">1</text>
+  <text class="num" x="431" y="294" text-anchor="middle">2</text>
+  <text class="num" x="431" y="386" text-anchor="middle">3</text>
+  <text class="num" x="431" y="478" text-anchor="middle">4</text>
+  <text class="step" x="466" y="190">Agree the brief</text>
+  <text class="small" x="466" y="213">Alex approves the shared facts</text>
+  <text class="step" x="466" y="282">Write sealed positions</text>
+  <text class="small" x="466" y="305">Neither agent sees the other one</text>
+  <text class="step" x="466" y="374">Show both positions at once</text>
+  <text class="small" x="466" y="397">The echo check flags matching answers</text>
+  <text class="step" x="466" y="466">Review each other</text>
+  <text class="small" x="466" y="489">Find gaps and ask up to 2 questions</text>
+  <g fill="#5cc3ec">
+    <polygon points="593,234 607,234 600,247"/>
+    <polygon points="593,326 607,326 600,339"/>
+    <polygon points="593,418 607,418 600,431"/>
+  </g>
+
+  <!-- Agents work in the bubble -->
+  <line x1="254" y1="484" x2="366" y2="484" stroke="#1fa6e0" stroke-width="4" stroke-linecap="round"/>
+  <polygon points="244,484 260,474 260,494" fill="#1fa6e0"/>
+  <polygon points="380,484 364,474 364,494" fill="#1fa6e0"/>
+  <line x1="834" y1="484" x2="946" y2="484" stroke="#22b98a" stroke-width="4" stroke-linecap="round"/>
+  <polygon points="820,484 836,474 836,494" fill="#22b98a"/>
+  <polygon points="956,484 940,474 940,494" fill="#22b98a"/>
+
+  <!-- Decisions -->
+  <line x1="600" y1="600" x2="600" y2="638" stroke="url(#flow)" stroke-width="4" stroke-linecap="round"/>
+  <polygon points="589,636 611,636 600,652" fill="#1fa6e0"/>
+  <text class="cap" x="614" y="630">Decisions</text>
+
+  <rect x="425" y="656" width="350" height="112" rx="18" fill="url(#card)" stroke="#9fdbf4" stroke-width="1.5" filter="url(#shadow)"/>
+  <circle cx="465" cy="690" r="20" fill="url(#badge)"/>
+  <ellipse cx="465" cy="680" rx="11" ry="5.5" fill="url(#gloss)"/>
+  <path d="M456 690 L 463 697 L 475 683" fill="none" stroke="#ffffff" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <text class="h" x="496" y="697">Decision owner</text>
+  <text class="small" x="447" y="731">Each call goes to its owner.</text>
+  <text class="small" x="447" y="753">The owner picks A, B or a new answer.</text>
+
+  <line x1="781" y1="712" x2="790" y2="712" stroke="#22b98a" stroke-width="4" stroke-linecap="round"/>
+  <polygon points="789,702 789,722 805,712" fill="#22b98a"/>
+
+  <rect x="810" y="656" width="360" height="112" rx="18" fill="url(#cardGreen)" stroke="#a6e6c6" stroke-width="1.5" filter="url(#shadow)"/>
+  <g transform="translate(848 690)">
+    <path d="M-13 -18 H 6 L 14 -10 V 18 H -13 Z" fill="url(#badgeGreen)"/>
+    <path d="M6 -18 V -10 H 14" fill="#d9f7e6"/>
+    <line x1="-7" y1="-2" x2="8" y2="-2" stroke="#ffffff" stroke-width="2.4" stroke-linecap="round"/>
+    <line x1="-7" y1="5" x2="8" y2="5" stroke="#ffffff" stroke-width="2.4" stroke-linecap="round"/>
+    <line x1="-7" y1="12" x2="3" y2="12" stroke="#ffffff" stroke-width="2.4" stroke-linecap="round"/>
+  </g>
+  <text class="h" x="876" y="697">Confluence decision page</text>
+  <text class="small" x="832" y="731">Links to the Jira work item.</text>
+  <text class="small" x="832" y="753">Keeps both positions.</text>
+
+  <!-- Sharing rule -->
+  <rect x="30" y="656" width="360" height="112" rx="18" fill="#ffffff" fill-opacity="0.7" stroke="#8fd3ef" stroke-width="1.5" stroke-dasharray="6 5"/>
+  <g transform="translate(66 690)">
+    <path d="M-8 -4 V -10 A 8 8 0 0 1 8 -10 V -4" fill="none" stroke="#1590c9" stroke-width="3.5"/>
+    <rect x="-13" y="-5" width="26" height="22" rx="5" fill="url(#badge)"/>
+    <circle cx="0" cy="5" r="3.2" fill="#ffffff"/>
+  </g>
+  <text class="h" x="92" y="697">Private items stay private</text>
+  <text class="small" x="52" y="731">An item crosses only if both people</text>
+  <text class="small" x="52" y="753">can read it, or its owner shares it.</text>
+</svg>
