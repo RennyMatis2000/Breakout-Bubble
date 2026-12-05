@@ -1,0 +1,183 @@
+import type {
+  AcceptLenses,
+  AcceptLensRequest,
+  ApproveLenses,
+  ApproveLensRequest,
+  LensReads,
+  OpenLenses,
+  OpenLensRequest,
+  PersonaId,
+  PersonaLens,
+  ScenarioId,
+  ScenarioPersona,
+} from '../domain';
+import type { Logger } from '../log';
+import { AccountLensSource, workItemObject } from './account';
+import { readDisplayName, readMyself, readWorkItem } from './jira';
+import type { ScenarioSnapshot } from './persona';
+import { PersonaLensSource, readScenario } from './persona';
+import type { LensRequest, Rest } from './rest';
+import { isWorkItemKey, LensError } from './rest';
+import { isPersona, parseSeedTag } from './tags';
+
+/** What the persona lens needs of a scenario: each persona's name, routing domain and card seed key. */
+export interface LensScenario {
+  readonly id: ScenarioId;
+  readonly personas: Readonly<
+    Record<
+      PersonaId,
+      Pick<ScenarioPersona, 'displayName' | 'domain'> & {
+        readonly card: { readonly seedKey: string };
+      }
+    >
+  >;
+}
+
+/** What the lens reads need: the REST port, the seeded scenarios and the logger. */
+export interface LensDeps {
+  readonly request: LensRequest;
+  readonly scenarios: readonly LensScenario[];
+  readonly logger: Logger;
+}
+
+const run = async <T>(
+  deps: LensDeps,
+  kind: string,
+  workItemKey: string,
+  read: (rest: Rest) => Promise<T>,
+): Promise<T> => {
+  if (!isWorkItemKey(workItemKey)) throw new LensError('invalid-work-item-key');
+  let requests = 0;
+  const rest: Rest = {
+    send: (call) => {
+      requests += 1;
+      return deps.request(call);
+    },
+    logger: deps.logger,
+  };
+  const started = Date.now();
+  try {
+    return await read(rest);
+  } finally {
+    deps.logger.info('lens.read', {
+      kind,
+      workItemKey,
+      count: requests,
+      durationMs: Date.now() - started,
+    });
+  }
+};
+
+const presentUser = async (rest: Rest, expected: string): Promise<string> => {
+  const me = await readMyself(rest);
+  if (me.accountId !== expected) throw new LensError('not-the-present-user');
+  return me.displayName;
+};
+
+const openDemo = async (
+  rest: Rest,
+  scenarios: readonly LensScenario[],
+  workItemKey: string,
+  other: PersonaId,
+): Promise<OpenLenses> => {
+  const workItem = await readWorkItem(rest, 'user', workItemKey);
+  const tag = parseSeedTag(workItem.seedTag);
+  if (tag?.persona !== null) throw new LensError('not-a-demo-work-item');
+  const scenario = scenarios.find((cast) => cast.id === tag.scenarioId);
+  if (scenario === undefined) throw new LensError('scenario-not-cast');
+  const initiator = (Object.keys(scenario.personas) as PersonaId[]).find(
+    (persona) => persona !== other,
+  );
+  if (!isPersona(other) || initiator === undefined) throw new LensError('unknown-persona');
+
+  let snapshot: Promise<ScenarioSnapshot> | null = null;
+  const shared = (): Promise<ScenarioSnapshot> =>
+    (snapshot ??= readScenario(rest, workItem, tag.scenarioId));
+  const sourceOf = (persona: PersonaId): PersonaLensSource =>
+    new PersonaLensSource(shared, persona, scenario.personas[persona].card.seedKey);
+  const [initiatorSource, otherSource] = [sourceOf(initiator), sourceOf(other)];
+  const [initiatorLens, otherLens] = await Promise.all([
+    initiatorSource.read(workItemKey),
+    otherSource.read(workItemKey),
+  ]);
+  const [initiatorReadable, otherReadable] = await Promise.all([
+    otherSource.readableBy(initiatorLens.objects),
+    initiatorSource.readableBy(otherLens.objects),
+  ]);
+  const personaLens = (
+    persona: PersonaId,
+    lens: PersonaLens['lens'],
+    readable: PersonaLens['readableByOther'],
+  ): PersonaLens => ({
+    persona,
+    displayName: scenario.personas[persona].displayName,
+    domain: scenario.personas[persona].domain,
+    lens,
+    readableByOther: readable,
+  });
+  return {
+    kind: 'demo',
+    scenarioId: tag.scenarioId,
+    workItem: workItemObject(workItem, tag.seedKey, false),
+    assignee: workItem.assignee,
+    initiator: personaLens(initiator, initiatorLens, initiatorReadable),
+    other: personaLens(other, otherLens, otherReadable),
+  };
+};
+
+const openReal = async (
+  rest: Rest,
+  request: OpenLensRequest,
+  other: string,
+): Promise<OpenLenses> => {
+  const [displayName, workItem] = await Promise.all([
+    presentUser(rest, request.initiator),
+    readWorkItem(rest, 'user', request.workItemKey),
+  ]);
+  const [otherName, lens] = await Promise.all([
+    readDisplayName(rest, other),
+    new AccountLensSource(rest).readOn(workItem),
+  ]);
+  return {
+    kind: 'real',
+    workItem: workItemObject(workItem, null, false),
+    assignee: workItem.assignee,
+    initiator: { displayName, lens },
+    other: { accountId: other, displayName: otherName },
+  };
+};
+
+/**
+ * The three lens reads of Flow 2. A demo open reads the work item as the initiator, so nobody opens
+ * a breakout on a work item they cannot read, then both persona lenses as the app with readers from
+ * the tags. Every real read runs as the present user, who must be the account the request names,
+ * so a lens or a reader check never runs for anyone but the person present.
+ */
+export const createLensReads = (deps: LensDeps): LensReads => ({
+  readForOpen: (request: OpenLensRequest): Promise<OpenLenses> =>
+    run(deps, 'open', request.workItemKey, (rest) =>
+      request.other.kind === 'persona'
+        ? openDemo(rest, deps.scenarios, request.workItemKey, request.other.persona)
+        : openReal(rest, request, request.other.accountId),
+    ),
+  readForAccept: (request: AcceptLensRequest): Promise<AcceptLenses> =>
+    run(deps, 'accept', request.workItemKey, async (rest) => {
+      const source = new AccountLensSource(rest);
+      const [, workItem] = await Promise.all([
+        presentUser(rest, request.invitee),
+        readWorkItem(rest, 'user', request.workItemKey),
+      ]);
+      const [invitee, initiatorReadable] = await Promise.all([
+        source.readOn(workItem),
+        source.readableBy(request.initiatorObjects),
+      ]);
+      return { invitee, initiatorReadable };
+    }),
+  readForApprove: (request: ApproveLensRequest): Promise<ApproveLenses> =>
+    run(deps, 'approve', request.workItemKey, async (rest) => {
+      await presentUser(rest, request.initiator);
+      return {
+        inviteeReadable: await new AccountLensSource(rest).readableBy(request.inviteeObjects),
+      };
+    }),
+});
