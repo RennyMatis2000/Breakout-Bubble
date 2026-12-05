@@ -3,13 +3,23 @@ import {
   checkCitations,
   claimIdOf,
   parsePosition,
+  parseReview,
   plan,
   seedObjectsOf,
   storedResult,
   utcDayOf,
   visibleSet,
 } from '../domain';
-import type { CollabState, ModelOutcome, ObjectId, PositionReply, Turn } from '../domain';
+import type {
+  CollabState,
+  ModelOutcome,
+  ObjectId,
+  PositionReply,
+  ReviewBody,
+  SeatId,
+  Turn,
+  TurnKind,
+} from '../domain';
 import type {
   ClaimedTurn,
   CreateTurnWork,
@@ -36,6 +46,10 @@ const secondsUntil = (from: string, to: string): number =>
 const turnOf = (state: CollabState, turnId: string): Turn | undefined =>
   state.turns.find((row) => row.collabId === state.collab.id && row.id === turnId);
 
+const resultKeyOf = (kind: TurnKind, seat: SeatId | null): string => `${kind}:${seat ?? ''}`;
+
+const claimedKey = (turn: ClaimedTurn): string => resultKeyOf(turn.kind, turn.view.seat);
+
 type TurnPatch = Patch<Tables['turn']>;
 
 /** The turn steps of Flow 9 over the shared core. */
@@ -56,21 +70,21 @@ export const turnWorkOf = (core: Core): TurnWork => {
       { status: 'running', leaseUntil: addSeconds(core.now(), leaseSeconds), errorCode: null },
     );
 
-  const appendResultLog = async (collabId: string, seat: string): Promise<void> => {
+  const appendResultLog = async (collabId: string, resultKey: string): Promise<void> => {
     const state = await store.load(collabId);
     if (state === null) return;
     for (const entry of plan(state, core.now()).log) {
-      if (entry.effectKey === `position:${seat}`) await store.appendLog(entry);
+      if (entry.effectKey === resultKey) await store.appendLog(entry);
     }
   };
 
   const markDone = async (
     event: TurnEvent,
     leaseToken: string,
-    seat: string,
+    resultKey: string,
     patch: TurnPatch,
   ): Promise<void> => {
-    await appendResultLog(event.collabId, seat);
+    await appendResultLog(event.collabId, resultKey);
     const marked = await store.update(
       'turn',
       { id: event.turnId, status: 'running', leaseToken },
@@ -92,7 +106,7 @@ export const turnWorkOf = (core: Core): TurnWork => {
   const settleOrTakeOver = async (
     event: TurnEvent,
     leaseToken: string,
-    seat: string,
+    resultKey: string,
     patch: TurnPatch,
     kept: TurnPatch,
   ): Promise<'changed' | 'taken-over' | 'lease-lost'> => {
@@ -103,7 +117,7 @@ export const turnWorkOf = (core: Core): TurnWork => {
     );
     if (changed > 0) return 'changed';
     if ((await storedNow(event)) === null) return 'lease-lost';
-    await markDone(event, leaseToken, seat, kept);
+    await markDone(event, leaseToken, resultKey, kept);
     return 'taken-over';
   };
 
@@ -118,7 +132,7 @@ export const turnWorkOf = (core: Core): TurnWork => {
       { id: turn.id, status: 'running', leaseUntil: { lt: now } },
       { leaseUntil: addSeconds(now, leaseSeconds), leaseToken },
     );
-    if (taken > 0) await markDone(event, leaseToken, turn.seat ?? '', {});
+    if (taken > 0) await markDone(event, leaseToken, resultKeyOf(turn.kind, turn.seat), {});
   };
 
   const takeOverOrExhaust = async (event: TurnEvent, leaseToken: string): Promise<TurnStart> => {
@@ -171,10 +185,12 @@ export const turnWorkOf = (core: Core): TurnWork => {
       logger.warn('turn.unknown', { collabId: event.collabId, turnId: event.turnId });
       return settled;
     }
-    if (turn.kind !== 'position' || turn.seat === null) {
+    if ((turn.kind !== 'position' && turn.kind !== 'review') || turn.seat === null) {
       logger.warn('turn.unsupported', { turnId: turn.id, kind: turn.kind });
       return settled;
     }
+    const { kind, seat } = turn;
+    const resultKey = resultKeyOf(kind, seat);
     if (turn.status === 'done' || turn.status === 'failed' || turn.status === 'waiting_quota') {
       await core.ensureFollowUps(event.collabId);
       return settled;
@@ -203,11 +219,10 @@ export const turnWorkOf = (core: Core): TurnWork => {
     const mine = current === null ? undefined : turnOf(current, event.turnId);
     if (current === null || mine === undefined) return settled;
     if (storedResult(current, mine)) {
-      await markDone(event, leaseToken, turn.seat, {});
+      await markDone(event, leaseToken, resultKey, {});
       return settled;
     }
-    const visible = visibleSet(current, { kind: 'position', seat: turn.seat });
-    const kind = 'position' as const;
+    const visible = visibleSet(current, { kind, seat });
     const previousError =
       mine.attempts >= 2 && mine.errorCode?.startsWith(replyErrorPrefix) === true
         ? mine.errorCode.slice(replyErrorPrefix.length)
@@ -216,7 +231,7 @@ export const turnWorkOf = (core: Core): TurnWork => {
       await settleOrTakeOver(
         event,
         leaseToken,
-        turn.seat,
+        resultKey,
         {
           status: 'failed',
           attempts: { add: -1 },
@@ -229,7 +244,7 @@ export const turnWorkOf = (core: Core): TurnWork => {
       return settled;
     }
     const { collab } = current;
-    const persona = current.seats.find((row) => row.seat === turn.seat)?.persona ?? null;
+    const persona = current.seats.find((row) => row.seat === seat)?.persona ?? null;
     const replay =
       collab.kind === 'demo' && collab.scenarioId !== null && persona !== null
         ? {
@@ -267,7 +282,7 @@ export const turnWorkOf = (core: Core): TurnWork => {
     const settledAs = await settleOrTakeOver(
       turn.event,
       turn.leaseToken,
-      turn.view.seat,
+      claimedKey(turn),
       {
         ...patch,
         status: exhausted ? 'failed' : 'queued',
@@ -311,8 +326,60 @@ export const turnWorkOf = (core: Core): TurnWork => {
     if (stored === 0 && (await revive(turn)) > 0) {
       await store.insertPositionWhileLeased(row, turn.leaseToken);
     }
-    await markDone(turn.event, turn.leaseToken, seat, patch);
+    await markDone(turn.event, turn.leaseToken, claimedKey(turn), patch);
     return done;
+  };
+
+  const submitReview = async (
+    turn: ClaimedTurn,
+    body: ReviewBody,
+    patch: TurnPatch,
+  ): Promise<DeliveryOutcome> => {
+    const row = {
+      collabId: turn.event.collabId,
+      seat: turn.view.seat,
+      body,
+      submittedAt: core.now(),
+      turnId: turn.event.turnId,
+    };
+    const stored = await store.insertReviewWhileLeased(row, turn.leaseToken);
+    if (stored === 0 && (await revive(turn)) > 0) {
+      await store.insertReviewWhileLeased(row, turn.leaseToken);
+    }
+    await core.ensureFollowUps(turn.event.collabId);
+    await markDone(turn.event, turn.leaseToken, claimedKey(turn), patch);
+    return done;
+  };
+
+  const submitOutput = (
+    turn: ClaimedTurn,
+    output: unknown,
+    patch: TurnPatch,
+  ): Promise<DeliveryOutcome> => {
+    if (turn.kind === 'review') {
+      const parsed = parseReview(output);
+      if (!parsed.ok) return failAttempt(turn, parsed.reason, patch);
+      const cited = checkCitations(
+        turn.view,
+        parsed.value.gaps.map((gap, at) => ({
+          path: `gaps[${String(at)}].citations`,
+          citations: gap.citations,
+        })),
+      );
+      if (!cited.ok) return failAttempt(turn, cited.reason, patch);
+      return submitReview(turn, parsed.value, patch);
+    }
+    const parsed = parsePosition(output);
+    if (!parsed.ok) return failAttempt(turn, parsed.reason, patch);
+    const cited = checkCitations(
+      turn.view,
+      parsed.value.claims.map((claim, at) => ({
+        path: `claims[${String(at)}].citations`,
+        citations: claim.citations,
+      })),
+    );
+    if (!cited.ok) return failAttempt(turn, cited.reason, patch);
+    return submitPosition(turn, parsed.value, patch);
   };
 
   const recordUsage = async (outcome: Extract<ModelOutcome, { status: 'output' }>) => {
@@ -337,17 +404,7 @@ export const turnWorkOf = (core: Core): TurnWork => {
         tokensOut: { add: outcome.tokensOut },
         objectIds,
       };
-      const parsed = parsePosition(outcome.output);
-      if (!parsed.ok) return failAttempt(turn, parsed.reason, patch);
-      const cited = checkCitations(
-        turn.view,
-        parsed.value.claims.map((claim, at) => ({
-          path: `claims[${String(at)}].citations`,
-          citations: claim.citations,
-        })),
-      );
-      if (!cited.ok) return failAttempt(turn, cited.reason, patch);
-      return submitPosition(turn, parsed.value, patch);
+      return submitOutput(turn, outcome.output, patch);
     }
     if (outcome.status === 'quota-spent') {
       await fenced(turn, {
@@ -382,7 +439,7 @@ export const turnWorkOf = (core: Core): TurnWork => {
     const settledAs = await settleOrTakeOver(
       turn.event,
       turn.leaseToken,
-      turn.view.seat,
+      claimedKey(turn),
       {
         status: 'failed',
         attempts: { add: -1 },

@@ -6,6 +6,7 @@ import {
   planIsEmpty,
   rankObjects,
   revealedClaims,
+  revealedGaps,
   revealedStances,
   sharedReaders,
   stanceIdOf,
@@ -21,6 +22,8 @@ import type {
   CollabState,
   DecisionView,
   EvidenceObject,
+  GapView,
+  HoldItemKind,
   HoldView,
   LogView,
   NoBreakoutView,
@@ -163,13 +166,54 @@ const turnViewOf = (
       canSeeInputs: turn.status === 'done' && acting !== null,
     }));
 
-const holdViewOf = (state: CollabState, itemId: string): HoldView | null => {
+const holdViewOf = (
+  state: CollabState,
+  itemId: string,
+  itemKind: HoldItemKind = 'claim',
+): HoldView | null => {
   const row = state.holds.find(
     (hold) =>
-      hold.collabId === state.collab.id && hold.itemKind === 'claim' && hold.itemId === itemId,
+      hold.collabId === state.collab.id && hold.itemKind === itemKind && hold.itemId === itemId,
   );
   return row === undefined ? null : { status: row.status, canShare: false, canDecline: false };
 };
+
+const gapsOf = (
+  state: CollabState,
+  acting: SeatId | null,
+  ref: (objectId: ObjectId) => ObjectRefView,
+): readonly GapView[] =>
+  revealedGaps(state).map(({ gap, decision }): GapView => {
+    const common = {
+      id: gap.id,
+      raisedBy: gap.raisedBy,
+      status: gap.status,
+      dismissedReason: gap.dismissedReason,
+      canDismiss: false,
+      hold: holdViewOf(state, gap.id, 'gap'),
+      answers: [],
+    };
+    const key = {
+      collabId: state.collab.id,
+      itemKind: 'gap',
+      itemId: gap.id,
+      owner: gap.raisedBy,
+    } as const;
+    const seen =
+      acting === gap.raisedBy ||
+      (acting !== null && state.collab.revealedAt !== null && crosses(decision, state.holds, key));
+    return seen
+      ? {
+          ...common,
+          visibility: 'visible',
+          targetClaimId: gap.targetClaim,
+          text: gap.text,
+          citations: gap.citations.map(ref),
+          severity: gap.severity,
+          needsJudgement: gap.needsJudgement,
+        }
+      : { ...common, visibility: 'withheld' };
+  });
 
 const seenBy = (state: CollabState, acting: SeatId | null, item: RevealedClaim): boolean => {
   if (acting === item.seat) return true;
@@ -359,7 +403,7 @@ export const createQueries = (core: Core): Queries => {
       revealedAt: collab.revealedAt ?? collab.createdAt,
       echo: { detected: collab.echo, mode: collab.echo ? 'devils-advocate' : 'normal' },
       positions: positionsOf(state, acting, ref),
-      gaps: [],
+      gaps: gapsOf(state, acting, ref),
       asks: [],
     };
     if (collab.phase === 'reviewing') return { ...revealed, phase: 'reviewing' };

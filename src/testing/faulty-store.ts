@@ -5,6 +5,7 @@ import type {
   Decision,
   NewLogEntry,
   Position,
+  Review,
   Route,
   SiteUsage,
   UtcDay,
@@ -117,7 +118,7 @@ export class FaultyStore implements CollabStore {
     );
   }
 
-  insert<T extends Exclude<TableName, 'position'>>(
+  insert<T extends Exclude<TableName, 'position' | 'review'>>(
     table: T,
     rows: readonly Tables[T][],
   ): Promise<number> {
@@ -130,6 +131,13 @@ export class FaultyStore implements CollabStore {
     return this.run(
       { method: 'insertPositionWhileLeased', table: 'position', args: [row, leaseToken] },
       () => this.inner.insertPositionWhileLeased(row, leaseToken),
+    );
+  }
+
+  insertReviewWhileLeased(row: Review, leaseToken: string): Promise<number> {
+    return this.run(
+      { method: 'insertReviewWhileLeased', table: 'review', args: [row, leaseToken] },
+      () => this.inner.insertReviewWhileLeased(row, leaseToken),
     );
   }
 

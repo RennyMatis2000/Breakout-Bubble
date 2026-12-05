@@ -20,6 +20,7 @@ export { checkCitations, visibleObjectIds } from './citations';
 export {
   addSeconds,
   claimIdOf,
+  gapIdOf,
   nextUtcMidnight,
   phaseTable,
   plan,
@@ -27,7 +28,9 @@ export {
   pushLapseSeconds,
   queuedTurn,
   revealedClaims,
+  revealedGaps,
   revealedStances,
+  reviewGaps,
   stanceIdOf,
   storedResult,
   turnIdOf,

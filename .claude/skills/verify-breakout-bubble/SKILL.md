@@ -85,7 +85,11 @@ PR-5 (PR-8 wires the engine, the SQL store and the turns consumer into `src/inde
 
 #### Track A
 
-Not built yet: PR-7 fills this section, and PR-8 adds the live spec.
+PR-7 (PR-8 adds the live spec at Join 1):
+
+- Unit, the check until Join 1: `npx vitest run src/engine/cross-review.test.ts`. It passes when every test passes; `npm run ci` runs the same tests. It drives the real engine and turns worker through the `src/testing` fakes from a sealed demo breakout through both review turns and proves: a delivery that crashes after the review insert, before or after the gap insert, before the gap's hold insert or before the review's log entry is redelivered and ends with the same gap rows (`<collab>:gap:<seat>:<index>`, raised by their seat) derived from the one stored review, one model call per review turn, each log entry once and the phase `escalated`; a stale consumer replying after the fresh consumer stored its review and crashed before the gaps stores nothing, so every gap of that seat comes from the one stored reply; a gap citing its raiser's private object gets a `held` hold row (item kind `gap`), the other seat's panel shows it only as withheld with no text or citation and its log never names the object, while the raiser sees it in full and each visible gap carries its raiser; and a failed review turn keeps the breakout in `reviewing` with the other seat's gaps derived.
+- Live, at Join 1 (`npx playwright test e2e/cross-review.spec.ts`, with the variables of Before a run and `BB_PROOF_DIR` set to `.claude/proof/PR-8`), on the live routes (`REPLAY_SET` unset): open a demo breakout on Scenario 1's work item, approve the brief and wait, without a reload, until both review turns are done and the panel leaves `reviewing`. Each seat's panel lists cited gaps, each with a "caught by" badge naming its raiser, from both seats. Then deploy with `REPLAY_SET=held-gap` (`forge variables set REPLAY_SET held-gap`, then `forge deploy`), check the setup page names the active check set, and run a new Scenario 1 breakout: Sam's gap citing `seed:sync-cost`, Sam's private storage cost sheet, shows in full when acting as Sam and only as **withheld** when acting as Alex, and Alex's log names no such object. Unset `REPLAY_SET` afterwards.
+- Live pass: every test passes, both seats' gaps carry their raiser on the live routes, and with `held-gap` the held gap reached Alex only as withheld. Report the command, the pass count and the proof folder.
 
 ### ask-agent
 

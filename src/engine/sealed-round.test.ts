@@ -44,7 +44,11 @@ type UpdatePick = (table: UpdatableTable, patch: object) => boolean;
 class InterleavingStore extends FaultyStore {
   private pending: { readonly pick: UpdatePick; readonly run: () => Promise<unknown> } | null =
     null;
-  readonly changed: { readonly table: UpdatableTable; readonly patch: object }[] = [];
+  readonly changed: {
+    readonly table: UpdatableTable;
+    readonly guard: object;
+    readonly patch: object;
+  }[] = [];
 
   beforeUpdate(pick: UpdatePick, run: () => Promise<unknown>): void {
     this.pending = { pick, run };
@@ -61,7 +65,7 @@ class InterleavingStore extends FaultyStore {
       await pending.run();
     }
     const count = await super.update(table, guard, patch);
-    if (count > 0) this.changed.push({ table, patch });
+    if (count > 0) this.changed.push({ table, guard, patch });
     return count;
   }
 }
@@ -87,10 +91,22 @@ const failsTurn: UpdatePick = (table, patch) =>
   table === 'turn' && 'status' in patch && patch.status === 'failed';
 
 const turnsFailed = (store: InterleavingStore) =>
-  store.changed.filter(({ table, patch }) => failsTurn(table, patch)).length;
+  store.changed.filter(
+    ({ table, guard, patch }) =>
+      failsTurn(table, patch) && String((guard as { id?: unknown }).id).includes(':position:'),
+  ).length;
+
+const noReview: ModelOutcome = {
+  status: 'output',
+  route: 'cloudflare',
+  output: null,
+  tokensIn: 10,
+  tokensOut: 1,
+};
 
 class SeatModel implements ModelAdapter {
   readonly calls: { readonly seat: SeatId; readonly call: ModelCall }[] = [];
+  readonly reviewCalls: ModelCall[] = [];
   answer: Answer;
 
   constructor(answer: Answer) {
@@ -98,6 +114,10 @@ class SeatModel implements ModelAdapter {
   }
 
   call(call: ModelCall): Promise<ModelOutcome> {
+    if (call.turnId.includes(':review:')) {
+      this.reviewCalls.push(call);
+      return Promise.resolve(noReview);
+    }
     const seat: SeatId = call.turnId.endsWith(':A') ? 'A' : 'B';
     const nth = this.callsOf(seat);
     this.calls.push({ seat, call });
