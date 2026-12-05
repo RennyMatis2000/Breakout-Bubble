@@ -33,6 +33,7 @@ import type {
   SeatView,
   SeenObjectView,
   SetupView,
+  StanceView,
   TurnId,
   TurnView,
   WaitingDecisionSummary,
@@ -219,6 +220,13 @@ const sharedClaim = (id: string, text: string, citations: readonly ObjectRefView
   citations,
 });
 
+const stanceOf = (seat: SeatId, text: string): StanceView => ({
+  id: `${seat}:stance`,
+  hold: null,
+  visibility: 'visible',
+  text,
+});
+
 /** An `EngineApi` that returns a scripted view for every phase, so the screens and resolvers run before the engine exists. */
 export class FakeEngine implements EngineApi {
   private readonly startsPerDay: number;
@@ -392,7 +400,7 @@ export class FakeEngine implements EngineApi {
       ? {
           A: {
             seat: 'A',
-            stance: sharedStance,
+            stance: stanceOf('A', sharedStance),
             sealedAt: at(4),
             claims: [
               sharedClaim('A:0', 'The requirements ask for sync in this release.', [prd]),
@@ -403,7 +411,7 @@ export class FakeEngine implements EngineApi {
           },
           B: {
             seat: 'B',
-            stance: sharedStance,
+            stance: stanceOf('B', sharedStance),
             sealedAt: at(5),
             claims: [
               sharedClaim('B:0', 'A last-write-wins rule covers two devices editing at once.', [
@@ -416,7 +424,7 @@ export class FakeEngine implements EngineApi {
       : {
           A: {
             seat: 'A',
-            stance: sharedStance,
+            stance: stanceOf('A', sharedStance),
             sealedAt: at(4),
             claims: [
               sharedClaim('A:0', 'The requirements ask for sync in this release.', [prd]),
@@ -432,7 +440,7 @@ export class FakeEngine implements EngineApi {
           },
           B: {
             seat: 'B',
-            stance: 'Hold sync until a conflict policy exists',
+            stance: stanceOf('B', 'Hold sync until a conflict policy exists'),
             sealedAt: at(5),
             claims: [
               sharedClaim(

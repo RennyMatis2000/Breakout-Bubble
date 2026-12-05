@@ -1,11 +1,14 @@
 import {
   crosses,
+  otherSeat,
   phaseTable,
   plan,
   planIsEmpty,
   rankObjects,
   revealedClaims,
+  revealedStances,
   sharedReaders,
+  stanceIdOf,
 } from '../domain';
 import type {
   AccountId,
@@ -31,8 +34,10 @@ import type {
   QueryResult,
   Readers,
   RevealedBase,
+  RevealedClaim,
   SeatId,
   SeatView,
+  StanceView,
   TurnId,
   TurnView,
   WaitingDecisionSummary,
@@ -166,33 +171,58 @@ const holdViewOf = (state: CollabState, itemId: string): HoldView | null => {
   return row === undefined ? null : { status: row.status, canShare: false, canDecline: false };
 };
 
+const seenBy = (state: CollabState, acting: SeatId | null, item: RevealedClaim): boolean => {
+  if (acting === item.seat) return true;
+  if (acting === null || state.collab.revealedAt === null) return false;
+  const key = {
+    collabId: state.collab.id,
+    itemKind: 'claim',
+    itemId: item.claim.id,
+    owner: item.seat,
+  } as const;
+  return crosses(item.decision, state.holds, key);
+};
+
+const crossingCitations = (
+  state: CollabState,
+  acting: SeatId | null,
+  seat: SeatId,
+): ReadonlySet<ObjectId> =>
+  new Set(
+    revealedClaims(state)
+      .filter((item) => item.seat === seat && seenBy(state, acting, item))
+      .flatMap((item) => item.claim.citations),
+  );
+
 const positionsOf = (
   state: CollabState,
   acting: SeatId | null,
   ref: (objectId: ObjectId) => ObjectRefView,
 ): Readonly<Record<SeatId, PositionView>> => {
   const claims = revealedClaims(state);
+  const stances = revealedStances(state);
+  const stanceOf = (seat: SeatId): StanceView => {
+    const item = stances.find((row) => row.seat === seat);
+    const id = stanceIdOf(seat);
+    const hold = holdViewOf(state, id);
+    return item !== undefined && seenBy(state, acting, item)
+      ? { id, hold, visibility: 'visible', text: item.claim.text }
+      : { id, hold, visibility: 'withheld' };
+  };
   const positionOf = (seat: SeatId): PositionView => {
     const position = state.positions.find(
       (row) => row.collabId === state.collab.id && row.seat === seat,
     );
     return {
       seat,
-      stance: position?.stance ?? '',
+      stance: stanceOf(seat),
       sealedAt: position?.sealedAt ?? state.collab.revealedAt ?? state.collab.createdAt,
       claims: claims
         .filter((item) => item.seat === seat)
-        .map(({ claim, decision }): ClaimView => {
+        .map((item): ClaimView => {
+          const { claim } = item;
           const hold = holdViewOf(state, claim.id);
-          const key = {
-            collabId: state.collab.id,
-            itemKind: 'claim',
-            itemId: claim.id,
-            owner: seat,
-          } as const;
-          const visible =
-            acting === seat || (acting !== null && crosses(decision, state.holds, key));
-          return visible
+          return seenBy(state, acting, item)
             ? {
                 id: claim.id,
                 hold,
@@ -438,18 +468,28 @@ export const createQueries = (core: Core): Queries => {
     const acting = actingSeat(state, input.actor);
     if (acting === null) return notAllowed('Act as a seat of this breakout to read its log.');
     const { ref } = objectsFor(state, acting);
+    const peer = otherSeat(acting);
+    const peerCitations =
+      peer === null ? new Set<ObjectId>() : crossingCitations(state, acting, peer);
+    const byPeer = (actor: string): boolean =>
+      actor.startsWith('agent:') && actor !== `agent:${acting}`;
     return {
       ok: true,
       value: {
         collabId: state.collab.id,
-        entries: state.log.map((entry) => ({
-          id: entry.id,
-          at: entry.at,
-          actor: actorName(state, entry.actor),
-          effect: entry.effect,
-          objects: entry.objectIds.map(ref),
-          refId: entry.refId,
-        })),
+        entries: state.log
+          .filter((entry) => !byPeer(entry.actor) || state.collab.revealedAt !== null)
+          .map((entry) => ({
+            id: entry.id,
+            at: entry.at,
+            actor: actorName(state, entry.actor),
+            effect: entry.effect,
+            objects: (byPeer(entry.actor)
+              ? entry.objectIds.filter((objectId) => peerCitations.has(objectId))
+              : entry.objectIds
+            ).map(ref),
+            refId: entry.refId,
+          })),
       },
     };
   };

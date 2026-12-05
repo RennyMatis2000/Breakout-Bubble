@@ -112,10 +112,15 @@ export type ClaimView = { readonly id: string; readonly hold: HoldView | null } 
   readonly citations: readonly ObjectRefView[];
 }>;
 
+/** A revealed position's stance: it crosses like a claim, and its `id` (as in `A:stance`) is its `hold` row's claim item id. */
+export type StanceView = { readonly id: string; readonly hold: HoldView | null } & CrossingView<{
+  readonly text: string;
+}>;
+
 /** One revealed position. */
 export interface PositionView {
   readonly seat: SeatId;
-  readonly stance: string;
+  readonly stance: StanceView;
   readonly claims: readonly ClaimView[];
   readonly sealedAt: IsoTime;
 }

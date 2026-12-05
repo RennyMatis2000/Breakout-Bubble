@@ -6,6 +6,7 @@ import type {
   ModelPing,
   NewLogEntry,
   ObjectId,
+  ObjectRefView,
   OpenLenses,
   LensObject,
   PanelView,
@@ -282,6 +283,61 @@ const claimsOf = (view: PanelView, seat: SeatId) => {
   if (view.phase !== 'reviewing') throw new Error(`expected reviewing, got ${view.phase}`);
   return view.positions[seat].claims;
 };
+
+const stanceOf = (view: PanelView, seat: SeatId) => {
+  if (view.phase !== 'reviewing') throw new Error(`expected reviewing, got ${view.phase}`);
+  return view.positions[seat].stance;
+};
+
+const ana: Actor = { accountId: 'acc-1', actAs: null };
+const ben: Actor = { accountId: 'acc-2', actAs: null };
+
+const openReal = (h: ReturnType<typeof setup>) =>
+  h.engine.openCollab({
+    workItemKey: 'KAN-1',
+    actor: ana,
+    other: { kind: 'account', accountId: 'acc-2' },
+    readLenses: () =>
+      Promise.resolve({
+        kind: 'real',
+        workItem,
+        assignee: null,
+        initiator: {
+          displayName: 'Ana',
+          lens: { objects: demoLenses.initiator.lens.objects, cardStatus: 'missing' },
+        },
+        other: { accountId: 'acc-2', displayName: 'Ben' },
+      }),
+  });
+
+const acceptReal = (h: ReturnType<typeof setup>) =>
+  h.engine.acceptInvite({
+    collabId,
+    actor: ben,
+    readLenses: () =>
+      Promise.resolve({
+        invitee: { objects: demoLenses.other.lens.objects, cardStatus: 'missing' },
+        initiatorReadable: ['confluence:100'],
+      }),
+  });
+
+const approveReal = (h: ReturnType<typeof setup>) =>
+  h.engine.approveBrief({
+    collabId,
+    actor: ana,
+    removedObjectIds: [],
+    readLenses: () => Promise.resolve({ inviteeReadable: ['confluence:200'] }),
+  });
+
+const logOf = async (h: ReturnType<typeof setup>, actor: Actor, effectKey: string) => {
+  const log = await h.engine.log({ collabId, actor });
+  if (!log.ok) throw new Error(log.error.code);
+  const ids = new Map((await h.stateOf()).log.map((entry) => [entry.id, entry.effectKey]));
+  return log.value.entries.filter((entry) => ids.get(entry.id) === effectKey);
+};
+
+const objectIdsOf = (objects: readonly ObjectRefView[]) =>
+  objects.map((object) => (object.kind === 'object' ? object.objectId : 'private'));
 
 describe('the sealed round', () => {
   it('reveals at most once when both positions finish together and deliveries repeat (RevealAtMostOnce)', async () => {
@@ -660,5 +716,85 @@ describe('the sealed round', () => {
     await h.queue.drain(h.worker);
     expect(h.turn('A')).toMatchObject({ status: 'done', attempts: 1 });
     expect((await h.stateOf()).collab.phase).toBe('reviewing');
+  });
+
+  it('holds a stance that overlaps its author’s private text, so the peer sees it only once its owner shares it', async () => {
+    const h = setup((seat) =>
+      seat === 'A'
+        ? output('Spend is capped at forty.', [
+            {
+              text: 'Every rollout step keeps a flag to turn it off',
+              citations: ['confluence:100'],
+            },
+          ])
+        : replies.B,
+    );
+    await h.seal();
+    await h.worker(eventOf('A'));
+    h.store.crashAt({
+      match: ({ method, table }) => method === 'insert' && table === 'hold',
+      when: 'before',
+    });
+    await expect(h.worker(eventOf('B'))).rejects.toBeInstanceOf(InjectedCrash);
+    expect(h.memory.rows('hold')).toEqual([]);
+    expect(stanceOf(await h.panel(asB), 'A')).toEqual({
+      id: 'A:stance',
+      hold: { status: 'held', canShare: false, canDecline: false },
+      visibility: 'withheld',
+    });
+    expect(h.memory.rows('hold')).toEqual([
+      expect.objectContaining({ itemKind: 'claim', itemId: 'A:stance', seat: 'A', status: 'held' }),
+    ]);
+    expect(stanceOf(await h.panel(asA), 'A')).toMatchObject({
+      visibility: 'visible',
+      text: 'Spend is capped at forty.',
+    });
+    expect(stanceOf(await h.panel(asA), 'B')).toMatchObject({
+      id: 'B:stance',
+      hold: null,
+      visibility: 'visible',
+      text: 'Wait one sprint',
+    });
+    await h.memory.update(
+      'hold',
+      { collabId, itemKind: 'claim', itemId: 'A:stance', status: 'held' },
+      { status: 'shared' },
+    );
+    expect(stanceOf(await h.panel(asB), 'A')).toMatchObject({
+      visibility: 'visible',
+      text: 'Spend is capped at forty.',
+    });
+  });
+
+  it('shows the peer nothing of a sealed position in the log before the reveal, and after it only what crosses', async () => {
+    const h = setup((seat) =>
+      seat === 'A'
+        ? output('Ship it behind a flag', [
+            { text: 'The work item asks for a rollout', citations: ['jira:KAN-1'] },
+            {
+              text: 'The plan and the budget memo agree',
+              citations: ['confluence:100', 'confluence:101'],
+            },
+          ])
+        : replies.B,
+    );
+    expect(await openReal(h)).toMatchObject({ ok: true, phase: 'invited' });
+    expect(await acceptReal(h)).toMatchObject({ ok: true, phase: 'briefing' });
+    expect(await approveReal(h)).toMatchObject({ ok: true, phase: 'sealing' });
+    await h.worker(eventOf('A'));
+    expect(await logOf(h, ben, 'position:A')).toEqual([]);
+    const own = await logOf(h, ana, 'position:A');
+    expect(own.map((entry) => objectIdsOf(entry.objects))).toEqual([
+      ['jira:KAN-1', 'confluence:100', 'confluence:101'],
+    ]);
+    await h.queue.drain(h.worker);
+    expect((await h.stateOf()).collab.phase).toBe('reviewing');
+    const seen = await logOf(h, ben, 'position:A');
+    expect(seen.map((entry) => objectIdsOf(entry.objects))).toEqual([['jira:KAN-1']]);
+    const held = await logOf(h, ben, 'hold:claim:A:1');
+    expect(held.map((entry) => objectIdsOf(entry.objects))).toEqual([[]]);
+    expect((await logOf(h, ana, 'position:B')).map((entry) => objectIdsOf(entry.objects))).toEqual([
+      ['confluence:200'],
+    ]);
   });
 });

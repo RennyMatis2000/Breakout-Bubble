@@ -48,6 +48,9 @@ export const turnIdOf = (collabId: CollabId, kind: 'position' | 'review', seat: 
 /** A claim's seat-qualified id, as in `A:0`: its `hold` row's item id. */
 export const claimIdOf = (seat: SeatId, index: number): string => `${seat}:${String(index)}`;
 
+/** A stance's seat-qualified id, as in `A:stance`: the item id of its `hold` row, whose item kind is `claim`. */
+export const stanceIdOf = (seat: SeatId): string => `${seat}:stance`;
+
 /** The UTC day of an instant. */
 export const utcDayOf = (time: IsoTime): UtcDay => new Date(time).toISOString().slice(0, 10);
 
@@ -98,7 +101,7 @@ export interface Plan {
   readonly resumeTurns: readonly Turn[];
   /** The conditional move from `sealing` to `reviewing`, once both positions are sealed and both position turns are done. */
   readonly reveal: RevealStep | null;
-  /** Missing `hold` rows of revealed claims that crossing holds, written only after the reveal. */
+  /** Missing `hold` rows of revealed claims and stances that crossing holds, written only after the reveal. */
   readonly holds: readonly Hold[];
   /** Log entries the stored state implies but the log lacks, each with its deterministic `effectKey`. */
   readonly log: readonly NewLogEntry[];
@@ -106,7 +109,7 @@ export interface Plan {
   readonly push: readonly Turn[];
 }
 
-/** A claim of a sealed position with its seat-qualified id, and its crossing decision. */
+/** A claim of a sealed position with its seat-qualified id, or a position's stance as a claim with no citations, and its crossing decision. */
 export interface RevealedClaim {
   readonly seat: SeatId;
   readonly claim: Claim;
@@ -128,6 +131,16 @@ export const revealedClaims = (state: CollabState): readonly RevealedClaim[] =>
         }),
       })),
     );
+
+/** Every revealed stance as a claim with id `stanceIdOf(seat)` and no citations, with its crossing decision, so a stance that overlaps its author's private text is held like a claim. */
+export const revealedStances = (state: CollabState): readonly RevealedClaim[] =>
+  state.positions
+    .filter((position) => position.collabId === state.collab.id)
+    .map((position) => ({
+      seat: position.seat,
+      claim: { id: stanceIdOf(position.seat), text: position.stance, citations: [] },
+      decision: crossing(state, { author: position.seat, text: position.stance, citations: [] }),
+    }));
 
 const unique = (ids: readonly ObjectId[]): readonly ObjectId[] => [...new Set(ids)];
 
@@ -246,8 +259,8 @@ const impliedLog = (
  *
  * - In `sealing`, a position turn per seat.
  * - The reveal, once both positions are stored and both position turns are done.
- * - After the reveal, a `held` hold row for each revealed claim that `crossing` holds; until it is
- *   written, views fail closed on `crossing` itself.
+ * - After the reveal, a `held` hold row for each revealed claim and stance that `crossing` holds;
+ *   until it is written, views fail closed on `crossing` itself.
  * - Each log entry the state implies and the log lacks (fix A).
  * - Turns waiting for quota since an ended UTC day, back to `queued`.
  * - A push for each queued turn whose push has lapsed and each running turn whose lease expired.
@@ -280,7 +293,8 @@ export const plan = (state: CollabState, now: IsoTime): Plan => {
       ? { revealedAt: now, echo: false }
       : null;
 
-  const claims = collab.revealedAt === null ? [] : revealedClaims(state);
+  const claims =
+    collab.revealedAt === null ? [] : [...revealedClaims(state), ...revealedStances(state)];
   const holds: Hold[] = claims
     .filter((item) => item.decision.outcome === 'hold')
     .filter(

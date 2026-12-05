@@ -27,6 +27,8 @@ export {
   pushLapseSeconds,
   queuedTurn,
   revealedClaims,
+  revealedStances,
+  stanceIdOf,
   turnIdOf,
   utcDayOf,
 } from './phase';
