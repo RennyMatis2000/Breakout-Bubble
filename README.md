@@ -303,26 +303,28 @@ This is how one request moves through the code:
 
 ### What is built on main
 
-This table shows the status on `main` on 5 December 2026. The [plan](docs/decisions/plan.md) gives each pull request.
+This table shows the status on `main` on 6 December 2026. The [plan](docs/decisions/plan.md) gives each pull request.
 
-| Feature                                               | What it gives                                                               | Status on `main`                                                       |
-| ----------------------------------------------------- | --------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
-| Contract and guardrails                               | Domain types, ports, fakes, manifest, CI and the guardrail checks           | Built (PR-0)                                                           |
-| `model-adapter`                                       | Free model routes with fallback, the prompt budget and the prompt guard     | Built (PR-1, PR-25). The recorded run is planned (PR-23).              |
-| `brief`                                               | The brief, the visible set and the sharing checks                           | Built (PR-2)                                                           |
-| `personal-lens`                                       | The context of each seat, read as its person                                | Built (PR-3). The agent card and decision memory are planned (PR-24).  |
-| `sealed-round`                                        | SQL store, phase machine, turns worker and the formal check                 | Built (PR-5)                                                           |
-| `cross-review`                                        | Review turns and the sharing check for gaps                                 | Built (PR-7)                                                           |
-| `owner-decision`                                      | Routing, resolution, the publish turn and the real engine wiring            | Engine built (PR-8). The decision page and screens are planned (PR-9). |
-| `site-setup`                                          | Demo seeder and admin page                                                  | Planned (PR-4)                                                         |
-| `collab-panel`                                        | Live issue panel                                                            | Planned (PR-6)                                                         |
-| `ask-agent`                                           | Questions, answers and held answers                                         | Engine built (PR-10). The screens are planned (PR-15).                 |
-| `echo-check`                                          | Echo flag and the devil's-advocate round                                    | Built (PR-11)                                                          |
-| `collab-log`                                          | Audit log and the view of what each agent could see                         | Planned (PR-12, PR-16)                                                 |
-| `review-reopen`                                       | "I disagree" and reopen                                                     | Planned (PR-13, PR-17)                                                 |
-| `rovo-front-door`                                     | Rovo agent, actions and skill                                               | Planned (PR-14)                                                        |
-| `baseline`                                            | The measured comparison                                                     | Planned (PR-18)                                                        |
-| `teamwork-graph-lens`, `mcp-seat`, `assignable-agent` | Teamwork Graph context, an outside agent in a seat, a Jira assignable agent | Stretch (PR-19 to PR-22)                                               |
+| Feature                 | What it gives                                                                             | Status on `main`                                                                         |
+| ----------------------- | ----------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| Contract and guardrails | Domain types, ports, fakes, manifest, CI and the guardrail checks                         | Built (PR-0)                                                                             |
+| `model-adapter`         | Free model routes with fallback, the prompt budget, the prompt guard and the recorded run | Built (PR-1, PR-25, PR-23)                                                               |
+| `brief`                 | The brief, the visible set and the sharing checks                                         | Built (PR-2)                                                                             |
+| `personal-lens`         | The context of each seat, read as its person, with the agent card and decision memory     | Built (PR-3, PR-24)                                                                      |
+| `sealed-round`          | SQL store, phase machine, turns worker and the formal check                               | Built (PR-5)                                                                             |
+| `cross-review`          | Review turns and the sharing check for gaps                                               | Built (PR-7)                                                                             |
+| `owner-decision`        | Routing, resolution, the publish turn and the real engine wiring                          | Engine built (PR-8). The decision page and screens are planned (PR-9).                   |
+| `site-setup`            | Demo seeder and admin page                                                                | Planned (PR-4)                                                                           |
+| `collab-panel`          | Live issue panel                                                                          | Planned (PR-6)                                                                           |
+| `ask-agent`             | Questions, answers and held answers                                                       | Engine built (PR-10). The screens are planned (PR-15).                                   |
+| `echo-check`            | Echo flag and the devil's-advocate round                                                  | Built (PR-11)                                                                            |
+| `collab-log`            | Audit log and the view of what each agent could see                                       | Engine built (PR-12). The screens are planned (PR-16).                                   |
+| `review-reopen`         | "I disagree" and reopen                                                                   | Engine built (PR-13). The screens are planned (PR-17).                                   |
+| `rovo-front-door`       | Rovo agent, actions and skill                                                             | Planned (PR-14)                                                                          |
+| `baseline`              | The measured comparison                                                                   | Planned (PR-18)                                                                          |
+| `teamwork-graph-lens`   | Teamwork Graph objects added to a real account's lens                                     | Built (PR-19, stretch). Off until the owner sets it up (see Deploy).                     |
+| `mcp-seat`              | An outside agent in a seat, over MCP                                                      | Stretch, in progress: engine (PR-20), tool handlers and badge (PR-21, Track B issue #49) |
+| `assignable-agent`      | A Jira assignable agent                                                                   | Skipped (PR-22)                                                                          |
 
 ## Install and run
 
@@ -383,7 +385,18 @@ This table shows the status on `main` on 5 December 2026. The [plan](docs/decisi
 
    If the scopes or the egress change, run `forge install --upgrade`.
 
-4. Open a Jira work item and find the Breakout Bubble panel.
+4. Optional: turn on the Teamwork Graph lens. Without it, a real account's lens reads Jira and Confluence through REST only. The app owner does this once:
+   1. Register the persisted Cypher query that the [verify skill](.claude/skills/verify-breakout-bubble/SKILL.md) prints, in Teamwork Graph Labs or through `POST /gateway/api/twg/cypher-queries`.
+   2. Set its key as a Forge variable:
+
+      ```sh
+      forge variables set TWG_LENS_QUERY_KEY <query-key>
+      ```
+
+   3. Run `forge deploy`. The lens needs the scopes `read:graph:issue:jira` and `read:graph:page:confluence`, which made this a major version.
+   4. Upgrade the install with `forge install --upgrade`, as an org admin who approves the two graph scopes.
+
+5. Open a Jira work item and find the Breakout Bubble panel.
 
 Do not set `REPLAY_SET` on a site that judges use. It is only for live checks on the development site.
 
