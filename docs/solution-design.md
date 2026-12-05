@@ -170,7 +170,7 @@ Dependabot checks npm and GitHub Actions each week, with a 7-day cooldown. It ig
 
 ### Baseline harness
 
-`npm run baseline` runs `baseline/cli.ts` with Node on the developer machine, outside Forge. It compares Breakout Bubble with one agent that has the context of both people (architecture.md, Flow 11). The `baseline/` folder is planned (PR-18, Track B). On `main`, the script and the import rule for `baseline/` already exist: it may import `domain`, `engine`, `turns`, `model`, `seed` and `testing`.
+`npm run baseline` runs `baseline/cli.ts` with Node on the developer machine, outside Forge. It compares Breakout Bubble with one agent that has the context of both people (architecture.md, Flow 11). The `baseline/` folder is planned (PR-18, Track B). On `main`, the `npm run baseline` script and the import rule for `baseline/` already exist. The rule lets the harness import `domain`, `engine`, `turns`, `model`, `seed` and `testing`.
 
 ## Containers
 
