@@ -14,30 +14,36 @@ export type SharingState = Pick<CollabState, 'collab' | 'evidence'>;
 /**
  * The overlap check holds an item whose `paraphraseOverlap` score is above this (architecture.md,
  * Flow 4 step 6): more than a quarter of its windows private, or any of the absolute matches that
- * score 1 (a private run of `overlapLimits.run` units, a whole short private text, or a private
- * window that states a figure). This is defence in depth, not proof (0004): a model that rewrites
- * private text in new words, synonyms included, passes it.
+ * score 1 (a private run of `overlapLimits.run` units, a whole short private text, a private window
+ * that states a figure, or a word that mixes Latin with look-alike letters of another alphabet).
+ * This is defence in depth, not proof (0004): a model that rewrites private text in new words,
+ * synonyms and spelled-out numbers included, passes it.
  */
 export const paraphraseThreshold = 0.25;
 
 /**
- * The bounds and units of the overlap check. A unit is a content word, or, in a script written
- * without spaces (Han, Hiragana, Katakana, Thai, Hangul, Lao, Khmer, Myanmar), each overlapping run
- * of `gram` characters inside a segment, so a lead-in or tail does not hide a copied sentence.
- * Segments end at Hiragana, in which Japanese writes its particles and endings, and at a small fixed
- * list of common Chinese function words, pronouns and modals (simplified and traditional, such as
- * 我们 "we", 应该 "should", 必须 "must", 继续 "keep on", 的), with three generic words of software
- * talk (开发 "develop", 功能 "feature", 本季度 "this quarter"), so phrasing that English drops as
- * function words holds nothing by itself.
+ * The bounds and units of the overlap check. A unit is a content word, a negation (every English
+ * negation and `n't` contraction, and the Japanese negative endings ない, なかっ, なく, なけれ,
+ * ません and ず, all fold to the one unit `not`), or, in a script written without spaces (Han,
+ * Hiragana, Katakana, Thai, Hangul, Lao, Khmer, Myanmar), each overlapping run of `gram` characters
+ * inside a segment, so a lead-in or tail does not hide a copied sentence. Segments end at Hiragana,
+ * in which Japanese writes its particles and endings, and at a small fixed list of common Chinese
+ * function words, pronouns and modals (simplified and traditional, such as 我们 "we", 应该 "should",
+ * 必须 "must", 继续 "keep on", 的), with three generic words of software talk (开发 "develop", 功能
+ * "feature", 本季度 "this quarter"), so phrasing that English drops as function words holds nothing
+ * by itself; the Chinese negations 不, 没, 未, 无 and 别 stay inside their segment.
  *
  * - `window` is the number of consecutive units in one window of the share score.
  * - `run` units of the item that lie within `span` consecutive units of a private text, in any
  *   order, hold it whatever its length; in a script without spaces the run must be consecutive.
- * - `distinct` is how many distinctive units (no digit, and not found in any text both people can
- *   read) a private text needs before it can hold anything, and a text shorter than `window` units
- *   before it can be held.
- * - `figureDigits` is the shortest figure (after `1,500`, `$1.5k` and `1.5 thousand` are folded to
- *   `1500`) that holds a private window of `window` units by itself.
+ * - `gap` is how many other units may sit among the units of a private text shorter than `run`
+ *   units when the item repeats it whole; in a script without spaces they must be consecutive.
+ * - `distinct` is how many distinct content units (no digit, and not the negation) a private text
+ *   needs before it can hold anything, and a text shorter than `window` units before it can be held.
+ * - `figureDigits` is the shortest figure (after `1,500`, `1.500`, `1 500`, `$1.5k` and
+ *   `1.5 thousand` are folded to `1500`) that holds a private window of `window` units by itself.
+ * - `mixedLetters` is the shortest word in which Latin letters beside letters of another alphabet
+ *   hold an item whose author has any private text.
  * - `textChars` is the longest crossing text it reads, and a longer text counts as full overlap, so
  *   it is held; `sourceChars` is how much of each excerpt or title it reads, more than any view
  *   shows of one.
@@ -46,9 +52,11 @@ export const overlapLimits = {
   window: 3,
   run: 4,
   span: 6,
+  gap: 3,
   gram: 2,
   distinct: 2,
   figureDigits: 3,
+  mixedLetters: 3,
   textChars: 4_000,
   sourceChars: 8_000,
 } as const;
@@ -144,7 +152,7 @@ const stopWords: ReadonlySet<string> = new Set(
     'a about above after again all also am an and any are as at be been before being below between ' +
     'both but by can could did do does doing down during each few for from further had has have ' +
     'having he her here hers him his how i if in into is it its itself just may me might more most ' +
-    'must my need needs no nor not now of off on once only or other our ours out over own same shall ' +
+    'must my need needs now of off on once only or other others our ours out over own same shall ' +
     'she should so some such than that the their theirs them then there these they this those ' +
     'through to too under until up very was we were what when where which while who whom why will ' +
     'with would you your yours s t d m ll re ve don doesn didn isn aren wasn weren hasn haven hadn ' +
@@ -152,11 +160,27 @@ const stopWords: ReadonlySet<string> = new Set(
   ).split(' '),
 );
 
+const negation = 'not';
+
+const negations: ReadonlySet<string> = new Set(
+  (
+    'not no nor never none neither nobody nothing nowhere cannot dont doesnt didnt isnt arent wasnt ' +
+    'werent hasnt havent hadnt wont wouldnt shouldnt couldnt cant mustnt neednt shant aint'
+  ).split(' '),
+);
+
+const irregularNegatives: Readonly<Record<string, string>> = {
+  won: 'will',
+  can: 'can',
+  shan: 'shall',
+  ain: 'is',
+};
+
 const cjkStopWords: ReadonlySet<string> = new Set(
   (
     '我们 我們 你们 你們 他们 他們 她们 她們 它们 它們 咱们 咱們 大家 应该 應該 必须 必須 需要 可以 ' +
     '能够 能夠 已经 已經 继续 繼續 然后 然後 因为 因為 所以 但是 如果 还是 還是 或者 而且 以及 并且 ' +
-    '並且 就是 不是 没有 沒有 这个 這個 那个 那個 这些 這些 那些 这样 這樣 什么 什麼 怎么 怎麼 为了 ' +
+    '並且 就是 这个 這個 那个 那個 这些 這些 那些 这样 這樣 什么 什麼 怎么 怎麼 为了 ' +
     '為了 关于 關於 之前 之后 之後 以前 以后 以後 现在 現在 目前 一个 一個 本季度 开发 開發 功能 ' +
     '的 了 是 在 和 与 與 也 都 就 还 還 再 又 把 被 让 讓 对 對 这 這 那 我 你 他 她 它 吗 嗎 呢 吧 啊 ' +
     '着 著 过 過 将 將 而 及 或 并 並 之 其 此 该 該 本 很 更'
@@ -183,17 +207,29 @@ const lookAlikes: ReadonlyMap<string, string> = new Map(
 
 const lookAlike = new RegExp(`[${[...lookAlikes.keys()].join('')}]`, 'gu');
 const invisible = /[\p{M}\p{Cf}\p{Default_Ignorable_Code_Point}\p{sc=Brai}]/gu;
+const innerSpace = /(?<=\p{L})(?:(?! )\p{Zs})+(?=\p{L})/gu;
+const apostrophe = /\u02BC/gu;
+const irregularNegative = /(?<![\p{L}\p{N}])(won|can|shan|ain)['’]t(?![\p{L}\p{N}])/gu;
+const negativeContraction = /(?<=\p{L})n['’]t(?![\p{L}\p{N}])/gu;
 const keyHyphen = /(?<=(?<![\p{L}\p{N}])[a-z][a-z0-9]*)-(?=\d+(?![\p{L}\p{N}]))/gu;
 const figure =
-  /(?<![\p{L}\p{N}])(\d{1,3}(?:[,']\d{3})+|\d+)(?:\.(\d+))?(?:\s?(thousand|million|billion)|(k|m|bn)|st|nd|rd|th)?(?![\p{L}\p{N}])/gu;
+  /(?<![\p{L}\p{N}])(\d{1,3}(?:[,'.\p{Zs}]\d{3})+|\d+)(?:\.(\d+))?(?:\s?(thousand|million|billion)|(k|m|bn)|st|nd|rd|th)?(?![\p{L}\p{N}])/gu;
+const decimalGroup = /^\d{1,3}\.\d{3}$/;
 const nonWord = /[^\p{L}\p{N}]+/u;
 const spacelessScripts =
   '\\p{scx=Han}\\p{scx=Hira}\\p{scx=Kana}\\p{scx=Thai}\\p{scx=Hang}\\p{scx=Laoo}\\p{scx=Khmr}\\p{scx=Mymr}';
 const spacelessRun = new RegExp(`([${spacelessScripts}]+)`, 'u');
 const spacelessChar = new RegExp(`[${spacelessScripts}]`, 'u');
 const hiragana = /^\p{sc=Hira}$/u;
+const negativeEnding = /ない|なかっ|なく|なけれ|ません|ず/u;
+const letterRun = /\p{L}+/gu;
+const latinLetter = /^\p{sc=Latn}$/u;
+const phoneticLetter =
+  /^[\u0250-\u02AF\u1D00-\u1DBF\uA720-\uA7FF\uAB30-\uAB6F\u{10780}-\u{107BF}\u{1DF00}-\u{1DFFF}]$/u;
+const ordinaryLetter = new RegExp(`^[${spacelessScripts}\\p{sc=Zyyy}\\p{sc=Zinh}]$`, 'u');
+const hasLetterOrDigit = /[\p{L}\p{N}]/u;
 const vowel = /[aeiouy]/;
-const doubled = /([bcdfghjkmnpqrtvwx])\1$/;
+const doubled = /([b-df-hj-np-tv-z])\1$/;
 const plainWord = /^[a-z]+$/;
 
 const scales: Readonly<Record<string, number>> = {
@@ -214,10 +250,14 @@ const foldFigure = (
   word: string | undefined,
   short: string | undefined,
 ): string => {
-  const digits = whole.replace(/\D/g, '');
-  if (digits.length > figureDigitsMax) return match;
   const scale = scales[word ?? short ?? ''] ?? 1;
-  const value = Number(`${digits}.${fraction ?? '0'}`) * scale;
+  const [integer, part] =
+    scale > 1 && fraction === undefined && decimalGroup.test(whole)
+      ? whole.split('.')
+      : [whole, fraction];
+  const digits = (integer ?? '').replace(/\D/g, '');
+  if (digits.length > figureDigitsMax) return match;
+  const value = Number(`${digits}.${part ?? '0'}`) * scale;
   if (scale > 1 || Number.isInteger(value)) return String(Math.round(value));
   return String(value).replace('.', 'p');
 };
@@ -226,57 +266,95 @@ const stem = (word: string): string => {
   if (!plainWord.test(word)) return word;
   let stemmed = word;
   if (stemmed.length > 4 && /ie[sd]$/.test(stemmed)) stemmed = `${stemmed.slice(0, -3)}y`;
-  else if (stemmed.length > 3 && stemmed.endsWith('s') && !/(?:ss|us|is)$/.test(stemmed)) {
-    stemmed = stemmed.slice(0, -1);
-  }
-  if (stemmed.length > 4 && stemmed.endsWith('eed')) stemmed = stemmed.slice(0, -1);
   else {
-    const base = stemmed.replace(/(?:ing|ed)$/, '');
-    if (base !== stemmed && base.length >= 3 && vowel.test(base)) stemmed = base;
+    if (stemmed.length > 3 && stemmed.endsWith('s') && !/(?:ss|us|is)$/.test(stemmed)) {
+      stemmed = stemmed.slice(0, -1);
+    }
+    const base = stemmed.endsWith('eed') ? stemmed : stemmed.replace(/(?:ing|ed)$/, '');
+    if (base.length >= 2 && vowel.test(base)) stemmed = base;
+    if (stemmed.endsWith('eed')) stemmed = stemmed.slice(0, -1);
   }
+  if (stemmed.length >= 3 && stemmed.endsWith('e')) stemmed = stemmed.slice(0, -1);
+  if (stemmed.length >= 3 && doubled.test(stemmed)) stemmed = stemmed.slice(0, -1);
   if (stemmed.length >= 6 && stemmed.endsWith('er') && vowel.test(stemmed.slice(0, -2))) {
     stemmed = stemmed.slice(0, -2);
   }
-  if (doubled.test(stemmed)) stemmed = stemmed.slice(0, -1);
-  if (stemmed.length > 3 && stemmed.endsWith('e')) stemmed = stemmed.slice(0, -1);
   return stemmed;
 };
 
 const toLatin = (char: string): string => lookAlikes.get(char) ?? char;
 
+const joinedText = (text: string, maxChars: number): string =>
+  text.slice(0, maxChars).replace(invisible, '').replace(innerSpace, '');
+
 const tokensOf = (text: string, maxChars: number): readonly string[] =>
-  text
-    .slice(0, maxChars)
+  joinedText(text, maxChars)
     .replace(lookAlike, toLatin)
     .normalize('NFKD')
     .replace(invisible, '')
     .replace(lookAlike, toLatin)
     .normalize('NFC')
     .toLowerCase()
+    .replace(apostrophe, '’')
+    .replace(irregularNegative, (_, verb: string) => `${irregularNegatives[verb] ?? verb} not`)
+    .replace(negativeContraction, ' not')
     .replace(keyHyphen, '')
     .replace(figure, foldFigure)
     .split(nonWord)
     .filter((token) => token !== '');
 
 const wordOf = (token: string): string | null => {
-  if (stopWords.has(token)) return null;
-  const stemmed = stem(token);
-  return stopWords.has(stemmed) ? null : stemmed;
+  if (negations.has(token)) return negation;
+  return stopWords.has(token) ? null : stem(token);
 };
 
 /**
  * The content words of a text, bounded to its first `maxChars` characters: case, accents, invisible
  * and filler characters (zero-width spaces, soft hyphens, Hangul fillers), punctuation, whitespace
- * and common function words, auxiliaries and modals removed; compatibility forms such as full-width
- * letters, and the common Cyrillic and Greek look-alikes of Latin letters, folded to Latin; plurals,
- * possessives and the endings -ed, -ing and -er folded; figures folded (`$240,000` and `240k` are
- * both `240000`), and a work item key such as `KAN-1` kept as one word.
+ * and common function words, auxiliaries and modals removed; a space other than U+0020 between two
+ * letters removed, so a word split by a thin space is one word again; compatibility forms such as
+ * full-width letters, and the common Cyrillic and Greek look-alikes of Latin letters, folded to
+ * Latin; every negation folded to `not`; plurals, possessives, a doubled final consonant, a final e
+ * and the endings -s, -es, -ies, -ed, -ing and -er folded, so ship, ships, shipped and shipping are
+ * all `ship` and use, used and using all `us`; figures folded (`$240,000`, `240.000`, `240 000` and
+ * `240k` are all `240000`, while `2.0` stays `2`), and a work item key such as `KAN-1` kept as one
+ * word.
  */
 export const contentWords = (text: string, maxChars: number): readonly string[] =>
   tokensOf(text, maxChars).flatMap((token) => wordOf(token) ?? []);
 
+const foreignLetter = (letter: string): boolean | null => {
+  if (phoneticLetter.test(letter)) return true;
+  if (latinLetter.test(letter)) return false;
+  return ordinaryLetter.test(letter) ? null : true;
+};
+
+/**
+ * Whether a text has a word of `overlapLimits.mixedLetters` letters or more that mixes Latin letters
+ * with letters of another alphabet: Cyrillic, Greek, Armenian, Cherokee, Georgian, Lisu and the
+ * like, or the IPA, phonetic and small-capital letters of the Latin blocks. Han, Kana, Hangul, Thai
+ * and the other scripts written without spaces mix with Latin in ordinary text and do not count.
+ */
+export const hasMixedWord = (text: string): boolean => {
+  const letters = joinedText(text, overlapLimits.textChars)
+    .normalize('NFKD')
+    .replace(invisible, '');
+  for (const [word] of letters.matchAll(letterRun)) {
+    const chars = Array.from(word);
+    if (chars.length < overlapLimits.mixedLetters) continue;
+    let latin = false;
+    let foreign = false;
+    for (const char of chars) {
+      const kind = foreignLetter(char);
+      if (kind === true) foreign = true;
+      else if (kind === false) latin = true;
+    }
+    if (latin && foreign) return true;
+  }
+  return false;
+};
+
 const stopLengthAt = (chars: readonly string[], at: number): number => {
-  if (hiragana.test(chars[at] ?? '')) return 1;
   let candidate = '';
   let found = 0;
   for (let length = 1; length <= cjkStopLength && at + length <= chars.length; length += 1) {
@@ -302,6 +380,15 @@ const spacelessUnits = (run: string, units: string[]): void => {
   const chars = Array.from(run);
   let segment: string[] = [];
   for (let at = 0; at < chars.length;) {
+    if (hiragana.test(chars[at] ?? '')) {
+      let end = at;
+      while (end < chars.length && hiragana.test(chars[end] ?? '')) end += 1;
+      if (segment.length > 0) gramsOf(segment, units);
+      segment = [];
+      if (negativeEnding.test(chars.slice(at, end).join(''))) units.push(negation);
+      at = end;
+      continue;
+    }
     const stop = stopLengthAt(chars, at);
     if (stop === 0) {
       segment.push(chars[at] ?? '');
@@ -414,50 +501,76 @@ const eachRun = (
 const isFigure = (unit: string): boolean =>
   /^\d+$/.test(unit) && unit.length >= overlapLimits.figureDigits;
 
-const distinctiveCount = (units: readonly string[], shared: ReadonlySet<string>): number =>
-  new Set(units.filter((unit) => !/\d/.test(unit) && !shared.has(unit))).size;
+const contentCount = (units: readonly string[]): number =>
+  new Set(units.filter((unit) => unit !== negation && !/\d/.test(unit))).size;
+
+const within = (sequence: readonly number[], ids: readonly number[], reach: number): boolean => {
+  const counts = ids.map(() => 0);
+  let present = 0;
+  for (let end = 0; end < sequence.length; end += 1) {
+    const entering = ids.indexOf(sequence[end] ?? -1);
+    if (entering >= 0) {
+      if (counts[entering] === 0) present += 1;
+      counts[entering] = (counts[entering] ?? 0) + 1;
+    }
+    const leaving = end >= reach ? ids.indexOf(sequence[end - reach] ?? -1) : -1;
+    if (leaving >= 0) {
+      counts[leaving] = (counts[leaving] ?? 0) - 1;
+      if (counts[leaving] === 0) present -= 1;
+    }
+    if (present === ids.length) return true;
+  }
+  return false;
+};
+
+interface Whole {
+  readonly ids: readonly number[];
+  readonly reach: number;
+}
 
 interface Found {
-  readonly windows: Map<number, Set<number>>;
-  readonly whole: Map<number, Set<number>>;
+  readonly windows: Set<number>;
+  readonly whole: Map<number, Whole>;
   readonly runs: Set<number>;
 }
 
 const anyFound = (found: Found): boolean =>
-  found.runs.size > 0 ||
-  [...found.windows.values(), ...found.whole.values()].some((keys) => keys.size > 0);
-
-const add = (map: Map<number, Set<number>>, size: number, key: number): void => {
-  const keys = map.get(size);
-  if (keys === undefined) map.set(size, new Set([key]));
-  else keys.add(key);
-};
+  found.windows.size > 0 || found.whole.size > 0 || found.runs.size > 0;
 
 /**
  * How much of a text repeats the private texts, from 0 to 1, leaving out what the shared texts also
- * say. Texts are compared in units (`overlapLimits`): content words as `contentWords` folds them, or
- * overlapping character pairs in scripts written without spaces. A window is a run of consecutive
- * units compared as an unordered set, so order inside it makes no difference; a window or run that
- * also occurs in a shared text does not count, and a private text with fewer than `distinct`
- * distinctive units (a one-word comment such as "+1" or "Ship it.", or one made only of figures,
- * keys and words a shared text has) holds nothing by itself.
+ * say. Texts are compared in units (`overlapLimits`): content words and the negation as
+ * `contentWords` folds them, or overlapping character pairs in scripts written without spaces. A
+ * window is a run of consecutive units compared as an unordered set, so order inside it makes no
+ * difference. A private text with fewer than `distinct` distinct content units (a one-word comment
+ * such as "+1", "Ship it." or "Approved.", or one made only of figures, keys and negations) holds
+ * nothing by itself.
+ *
+ * A shared text cancels only a match that it makes itself, under the same rule: a window it has as
+ * consecutive units, a run it has within `span` units, a short private text it has whole within the
+ * same gap. Shared words never cancel anything one by one, so a private text made of common words
+ * still holds, and a shared page that lists single words changes nothing.
  *
  * - The score is 1 when at least `run` (4) of the text's units are covered by windows of `window`
  *   (3) found in a private text, or by `run` distinct units that lie within `span` (6) consecutive
- *   units in both, in any order: a private run of four content words, copied, reordered or with a
- *   word left out or put in, wherever it sits and however long the text is.
- * - It is 1 when the text has, as consecutive units in any order, every unit of a private title or
- *   excerpt shorter than `run` units, such as a page titled "Layoffs planned".
+ *   units in both, in any order: a private run of four units, copied, reordered or with a word left
+ *   out or put in, wherever it sits and however long the text is.
+ * - It is 1 when the text has every unit of a private title or excerpt shorter than `run` units,
+ *   in any order, within that many units plus `gap` (3), such as "Layoffs are quietly planned"
+ *   against a page titled "Layoffs planned"; in a script without spaces they must be consecutive.
  * - It is 1 when a window of `window` units found in a private text has a figure of
  *   `figureDigits` digits or more, such as "renewal worth $240,000" against "renewal is worth 240k".
+ * - It is 1 when the text has a word that mixes Latin with letters of another alphabet
+ *   (`hasMixedWord`) and any private text has a letter or digit.
  * - Otherwise it is the share of the text's windows of `window` units found in a private text; a
- *   text of fewer units is held only when it has `distinct` distinctive units and a private text
- *   has them all in a row.
+ *   text of fewer units is held only when it has `distinct` distinct content units and a private
+ *   text has them all in a row.
  *
  * A text with no units scores 0; a text longer than `textChars`, or one that is not a string,
  * scores 1. The cost is linear in the bounded lengths: units get small integer ids from the text,
  * a source window or run is built only when all its units occur in the text (at most ten runs per
- * unit), and shared texts are read only once a private window matched.
+ * unit), a short private text is looked for in one pass over the text, and shared texts are read
+ * only once a private match was found.
  */
 export const paraphraseOverlap = (
   text: string,
@@ -465,9 +578,10 @@ export const paraphraseOverlap = (
   sharedTexts: readonly string[] = [],
 ): number => {
   if (typeof text !== 'string' || text.length > overlapLimits.textChars) return 1;
+  if (hasMixedWord(text) && privateTexts.some((source) => hasLetterOrDigit.test(source))) return 1;
   const units = unitsOf(text, overlapLimits.textChars);
   if (units.length === 0) return 0;
-  const { window, run, distinct, sourceChars } = overlapLimits;
+  const { window, run, gap, distinct, sourceChars } = overlapLimits;
   const ids = new Map<string, number>();
   for (const unit of units) if (!ids.has(unit)) ids.set(unit, ids.size);
   const index: Indexed = {
@@ -476,16 +590,12 @@ export const paraphraseOverlap = (
   };
   const sequence = sequenceOf(units, index);
   const size = Math.min(window, units.length);
-  const starts = new Map<number, Map<number, number[]>>();
-  for (let length = 2; length < run; length += 1) {
-    const bySize = new Map<number, number[]>();
-    eachWindow(sequence, length, (key, at) => {
-      const list = bySize.get(key);
-      if (list === undefined) bySize.set(key, [at]);
-      else list.push(at);
-    });
-    starts.set(length, bySize);
-  }
+  const starts = new Map<number, number[]>();
+  eachWindow(sequence, size, (key, at) => {
+    const list = starts.get(key);
+    if (list === undefined) starts.set(key, [at]);
+    else list.push(at);
+  });
   const runs = new Map<number, (readonly number[])[]>();
   eachRun(sequence, index, (key, positions) => {
     const list = runs.get(key);
@@ -493,52 +603,38 @@ export const paraphraseOverlap = (
     else list.push([...positions]);
   });
 
-  let sharedUnits: readonly (readonly string[])[] | null = null;
-  const sharedOnce = (): readonly (readonly string[])[] => {
-    sharedUnits ??= sharedTexts.map((source) => unitsOf(source, sourceChars));
-    return sharedUnits;
-  };
-  let sharedWords: ReadonlySet<string> | null = null;
-  const sharedSet = (): ReadonlySet<string> => {
-    sharedWords ??= new Set(sharedOnce().flat());
-    return sharedWords;
-  };
-
-  const found: Found = { windows: new Map(), whole: new Map(), runs: new Set() };
+  const found: Found = { windows: new Set(), whole: new Map(), runs: new Set() };
   for (const source of privateTexts) {
     const sourceUnits = unitsOf(source, sourceChars);
+    if (contentCount(sourceUnits) < distinct) continue;
     const sourceSequence = sequenceOf(sourceUnits, index);
-    const candidate: Found = { windows: new Map(), whole: new Map(), runs: new Set() };
     const length = sourceUnits.length;
-    if (length >= 2 && length < run && sourceSequence.every((id) => id >= 0)) {
-      const key = sortedKey([...sourceSequence]);
-      if (starts.get(length)?.has(key) === true) add(candidate.whole, length, key);
+    if (length < run && sourceSequence.every((id) => id >= 0)) {
+      const whole = [...new Set(sourceSequence)];
+      const reach = length + (whole.every((id) => index.words[id] === true) ? gap : 0);
+      if (within(sequence, whole, reach))
+        found.whole.set(sortedKey([...whole]), { ids: whole, reach });
     }
     if (size >= 2) {
       eachWindow(sourceSequence, size, (key) => {
-        if (starts.get(size)?.has(key) === true) add(candidate.windows, size, key);
+        if (starts.has(key)) found.windows.add(key);
       });
     }
     eachRun(sourceSequence, index, (key) => {
-      if (runs.has(key)) candidate.runs.add(key);
+      if (runs.has(key)) found.runs.add(key);
     });
-    if (!anyFound(candidate) || distinctiveCount(sourceUnits, sharedSet()) < distinct) continue;
-    for (const [length, keys] of candidate.whole)
-      for (const key of keys) add(found.whole, length, key);
-    for (const [length, keys] of candidate.windows) {
-      for (const key of keys) add(found.windows, length, key);
-    }
-    for (const key of candidate.runs) found.runs.add(key);
   }
   if (!anyFound(found)) return 0;
-  for (const sourceUnits of sharedOnce()) {
+  for (const source of sharedTexts) {
     if (!anyFound(found)) break;
-    const sourceSequence = sequenceOf(sourceUnits, index);
-    for (const length of new Set([...found.windows.keys(), ...found.whole.keys()])) {
-      eachWindow(sourceSequence, length, (key) => {
-        found.windows.get(length)?.delete(key);
-        found.whole.get(length)?.delete(key);
+    const sourceSequence = sequenceOf(unitsOf(source, sourceChars), index);
+    if (found.windows.size > 0) {
+      eachWindow(sourceSequence, size, (key) => {
+        found.windows.delete(key);
       });
+    }
+    for (const [key, whole] of found.whole) {
+      if (within(sourceSequence, whole.ids, whole.reach)) found.whole.delete(key);
     }
     if (found.runs.size > 0) {
       eachRun(sourceSequence, index, (key) => {
@@ -547,14 +643,13 @@ export const paraphraseOverlap = (
     }
   }
 
-  if ([...found.whole.values()].some((keys) => keys.size > 0)) return 1;
-  const matched = found.windows.get(size) ?? new Set<number>();
+  if (found.whole.size > 0) return 1;
   if (units.length < window) {
-    return matched.size > 0 && distinctiveCount(units, sharedSet()) >= distinct ? 1 : 0;
+    return found.windows.size > 0 && contentCount(units) >= distinct ? 1 : 0;
   }
   const covered = new Set<number>();
-  for (const key of matched) {
-    for (const at of starts.get(window)?.get(key) ?? []) {
+  for (const key of found.windows) {
+    for (const at of starts.get(key) ?? []) {
       for (let unit = at; unit < at + window; unit += 1) covered.add(unit);
     }
   }
@@ -562,11 +657,11 @@ export const paraphraseOverlap = (
     for (const positions of runs.get(key) ?? []) for (const unit of positions) covered.add(unit);
   }
   if (covered.size >= run) return 1;
-  for (const key of matched) {
-    const at = starts.get(window)?.get(key)?.[0] ?? 0;
+  for (const key of found.windows) {
+    const at = starts.get(key)?.[0] ?? 0;
     if (units.slice(at, at + window).some(isFigure)) return 1;
   }
-  return matched.size / (starts.get(window)?.size ?? 1);
+  return found.windows.size / (starts.size || 1);
 };
 
 const isList = (value: unknown): boolean => Array.isArray(value);
@@ -587,8 +682,11 @@ const hold = (reason: HoldReason, objectIds: readonly ObjectId[] = []): Crossing
  * included (`private-citation`, with those objects); or when its text overlaps the author's private
  * text above the threshold (`private-overlap`). The private text is the title and excerpt of every
  * object in the author's lens the other person cannot read, the card and such memory included;
- * text of objects both can read does not count. Run it on the stored item after the model answers,
- * so no model output can push a private object across.
+ * text of objects both can read cancels only the matches it makes itself (`paraphraseOverlap`). A
+ * word that mixes Latin with another alphabet counts as full overlap, so the item is held as
+ * `restricted-overlap` when its author has a restricted comment and as `private-overlap` when the
+ * author has other private text. Run it on the stored item after the model answers, so no model
+ * output can push a private object across.
  */
 export const crossing = (state: SharingState, item: CrossingItem): CrossingDecision => {
   const other = otherSeat(item.author);

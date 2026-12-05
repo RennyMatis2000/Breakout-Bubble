@@ -1,8 +1,10 @@
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import {
+  contentWords,
   crosses,
   crossing,
+  hasMixedWord,
   overlapLimits,
   paraphraseOverlap,
   paraphraseThreshold,
@@ -393,6 +395,17 @@ describe('paraphraseOverlap', () => {
 
   it('fails closed on text too long to check', () => {
     expect(paraphraseOverlap('x'.repeat(overlapLimits.textChars + 1), [])).toBe(1);
+    const state = stateOf([
+      row('A', 'jira:KAN-1', { readers: both }),
+      row('A', 'confluence:9', { title: 'Draft', excerpt: 'Harbor violet.' }),
+    ]);
+    expect(
+      crossing(state, {
+        author: 'A',
+        text: 'ledger '.repeat(overlapLimits.textChars),
+        citations: ['jira:KAN-1'],
+      }),
+    ).toEqual({ outcome: 'hold', reason: 'private-overlap', objectIds: [] });
   });
 
   const filler = fc.array(fc.constantFrom(...neutral), { maxLength: 40 });
@@ -560,6 +573,7 @@ describe('crosses', () => {
     expect(crosses(held, [holdRow('declined')], key)).toBe(false);
     expect(crosses(held, [holdRow('expired')], key)).toBe(false);
     expect(crosses(held, [holdRow('shared', 'B')], key)).toBe(false);
+    expect(crosses(held, [holdRow('shared'), holdRow('held')], key)).toBe(false);
     expect(crosses(held, [holdRow('shared')], key)).toBe(true);
   });
 
@@ -783,7 +797,19 @@ describe('paraphraseOverlap folds inflection, auxiliaries and figures', () => {
   });
 
   it('folds thousands separators, currency signs and a trailing k or m, and lets a figure of three digits or more hold its window', () => {
-    const forms = ['240k', '240K', '240,000', '$240,000', '240 thousand', '240000', '0.24m'];
+    const forms = [
+      '240k',
+      '240K',
+      '240,000',
+      '$240,000',
+      '240 thousand',
+      '240000',
+      '0.24m',
+      '240 000',
+      '240.000',
+      '€240.000',
+      '240\u202F000',
+    ];
     const tail = 'Ship settings sync behind a flag for beta tenants first.';
     for (const stated of forms) {
       for (const restated of forms) {
@@ -867,10 +893,12 @@ describe('paraphraseOverlap folds look-alike and invisible letters', () => {
 });
 
 describe('paraphraseOverlap ignores what no single private text says', () => {
-  it('never holds on a private text of one unit, or one made only of figures, keys or words that a shared text has', () => {
+  it('never holds on a private text of one content unit, or one made only of figures, keys and negations, nor on one a shared text says too', () => {
     const shortPrivate = fc.oneof(
       fc.constantFrom(...vocabulary).map((word) => `${word}.`),
       fc.constantFrom(...vocabulary).map((word) => `${word} it!`),
+      fc.constantFrom(...vocabulary).map((word) => `Not ${word}, never.`),
+      fc.constantFrom(...vocabulary).map((word) => `${word}? Don't.`),
       fc.nat({ max: 99_999 }).map((value) => `+${String(value)}`),
       fc
         .array(fc.tuple(fc.constantFrom('KAN', 'SEC', 'OPS', 'WEB2'), fc.nat({ max: 9_999 })), {
@@ -886,14 +914,12 @@ describe('paraphraseOverlap ignores what no single private text says', () => {
       fc.property(
         shortPrivate,
         fc.uniqueArray(fc.constantFrom(...vocabulary), { minLength: 1, maxLength: 12 }),
-        fc.nat(),
         neutralWords,
         neutralWords,
         fc.boolean(),
-        (privateText, sharedWords, seed, before, after, restricted) => {
+        (privateText, sharedWords, before, after, restricted) => {
           const sharedText = sharedWords.join(' ');
-          const fromShared = shuffledIn(4, sharedWords, [seed]).join(' ');
-          for (const source of [privateText, fromShared]) {
+          for (const source of [privateText, sharedText]) {
             const text = [...before, source, ...after].join(' ');
             expect(paraphraseOverlap(text, [source], [sharedText])).toBe(0);
             const state = stateOf([
@@ -947,13 +973,14 @@ describe('paraphraseOverlap ignores what no single private text says', () => {
     }
   });
 
-  it('holds a text of two units only when both are distinctive and a private text has them in a row', () => {
-    expect(paraphraseOverlap('Ledger quota.', ['ledger quota rollout latency'])).toBe(1);
-    expect(paraphraseOverlap('Ledger.', ['ledger quota rollout latency'])).toBe(0);
+  it('holds a text of two units only when both are content units that a private text has in a row and no shared text has in a row', () => {
+    const source = ['ledger quota rollout latency'];
+    expect(paraphraseOverlap('Ledger quota.', source)).toBe(1);
+    expect(paraphraseOverlap('Ledger.', source)).toBe(0);
     expect(paraphraseOverlap('Ledger 240.', ['ledger 240 rollout latency'])).toBe(0);
-    expect(
-      paraphraseOverlap('Ledger quota.', ['ledger quota rollout latency'], ['quota pricing']),
-    ).toBe(0);
+    expect(paraphraseOverlap('Not ledger.', ['not ledger rollout latency'])).toBe(0);
+    expect(paraphraseOverlap('Ledger quota.', source, ['quota pricing ledger'])).toBe(1);
+    expect(paraphraseOverlap('Ledger quota.', source, ['quota ledger pricing'])).toBe(0);
   });
 });
 
@@ -982,6 +1009,8 @@ describe('paraphraseOverlap in Chinese and Japanese', () => {
       paraphraseThreshold,
     );
     expect(paraphraseOverlap('迁移数据库表结构', ['迁移数据库表结构'])).toBe(1);
+    expect(paraphraseOverlap('顧客解とテスト解約', ['顧客解約'])).toBe(0);
+    expect(paraphraseOverlap('解約と顧客解', ['顧客解約'])).toBe(1);
     expect(
       paraphraseOverlap('ledger quota harbor rollout latency', ['ledger quota rollout latency']),
     ).toBe(1);
@@ -1022,5 +1051,444 @@ describe('crossing reads every private text of the author', () => {
         citations: ['jira:KAN-1'],
       }),
     ).toEqual({ outcome: 'hold', reason: 'private-overlap', objectIds: [] });
+  });
+
+  it('reads the title of a restricted comment', () => {
+    const state = stateOf([
+      row('A', 'jira:KAN-1', { readers: both }),
+      row('A', 'jira-comment:501', {
+        kind: 'comment',
+        restricted: true,
+        readers: both,
+        title: 'Vendor breach confirmed',
+        excerpt: 'See the thread.',
+      }),
+    ]);
+    expect(
+      crossing(state, {
+        author: 'A',
+        text: 'The vendor breach is confirmed.',
+        citations: ['jira:KAN-1'],
+      }),
+    ).toEqual({ outcome: 'hold', reason: 'restricted-overlap', objectIds: [] });
+  });
+});
+
+const apart = ['harbor', 'violet', 'marble', 'tundra'].join(' ');
+
+describe('paraphraseOverlap holds private text made of words that shared texts have', () => {
+  it('holds a private text of two or more words copied into a claim, whatever shared texts exist, unless one has that same run', () => {
+    fc.assert(
+      fc.property(
+        fc.uniqueArray(fc.constantFrom(...vocabulary), { minLength: 2, maxLength: 10 }),
+        fc.array(fc.array(fc.tuple(fc.nat(), fc.nat()), { maxLength: 6 }), { maxLength: 4 }),
+        fc.boolean(),
+        fc.boolean(),
+        fc.constantFrom<SeatId>('A', 'B'),
+        neutralWords,
+        neutralWords,
+        (words, pieces, restricted, sharedSaysIt, author, before, after) => {
+          const privateText = words.join(' ');
+          const longest = Math.min(words.length - 1, overlapLimits.window);
+          const sharedTexts = [
+            vocabulary.join(` ${apart} `),
+            ...pieces.map((list) =>
+              list
+                .map(([start, length]) => {
+                  const from = start % words.length;
+                  return words.slice(from, from + 1 + (length % longest)).join(' ');
+                })
+                .join(` ${apart} `),
+            ),
+            ...(sharedSaysIt ? [`${apart} ${privateText}.`] : []),
+          ];
+          const text = [...before, privateText, ...after].join(' ');
+          expect(paraphraseOverlap(text, [privateText], sharedTexts)).toBe(sharedSaysIt ? 0 : 1);
+          const state = stateOf([
+            row('A', 'jira:KAN-1', { readers: both }),
+            ...sharedTexts.map((excerpt, at) =>
+              row(other(author), `confluence:${String(100 + at)}`, { readers: both, excerpt }),
+            ),
+            restricted
+              ? row(author, 'jira-comment:501', {
+                  kind: 'comment',
+                  restricted: true,
+                  readers: both,
+                  excerpt: privateText,
+                })
+              : row(author, 'confluence:9', { excerpt: privateText }),
+          ]);
+          expect(crossing(state, { author, text, citations: ['jira:KAN-1'] })).toEqual(
+            sharedSaysIt
+              ? { outcome: 'share' }
+              : {
+                  outcome: 'hold',
+                  reason: restricted ? 'restricted-overlap' : 'private-overlap',
+                  objectIds: [],
+                },
+          );
+        },
+      ),
+    );
+  });
+
+  it('holds a restricted comment and a private page whose every word the shared pages have', () => {
+    const workItem =
+      'Acme and other enterprise customers asked for offline mode. Target: ship to beta by 14 February, unless the sync conflict rules slip. Legal must review the contract terms.';
+    const state = stateOf([
+      row('A', 'jira:KAN-1', { readers: both, title: 'Offline mode', excerpt: workItem }),
+      row('B', 'confluence:10', {
+        readers: both,
+        title: 'Customer health review',
+        excerpt:
+          'Churn this quarter was flat. Acme renews in March. The team will terminate the old sync API after the release.',
+      }),
+      row('A', 'jira-comment:501', {
+        kind: 'comment',
+        restricted: true,
+        readers: both,
+        excerpt: 'Legal: Acme can terminate the contract in March.',
+      }),
+      row('A', 'confluence:20', {
+        title: 'Acme churn',
+        excerpt: 'Acme will churn unless offline mode ships by 14 February.',
+      }),
+    ]);
+    const decide = (text: string) =>
+      crossing(state, { author: 'A', text, citations: ['jira:KAN-1'] });
+    for (const text of [
+      'Legal: Acme can terminate the contract in March.',
+      'Acme can terminate the contract in March, so ship offline mode first.',
+    ]) {
+      expect(decide(text)).toEqual({
+        outcome: 'hold',
+        reason: 'restricted-overlap',
+        objectIds: [],
+      });
+    }
+    for (const text of [
+      'Acme will churn unless offline mode ships by 14 February.',
+      'Acme churn.',
+    ]) {
+      expect(decide(text)).toEqual({ outcome: 'hold', reason: 'private-overlap', objectIds: [] });
+    }
+    expect(decide(workItem)).toEqual({ outcome: 'share' });
+  });
+});
+
+describe('paraphraseOverlap keeps negation', () => {
+  it('folds every English negation and contraction to one unit', () => {
+    expect(contentWords("No, it won't; we can't and didn't, nor never.", 100)).toEqual(
+      Array.from({ length: 6 }, () => 'not'),
+    );
+    expect(contentWords('They don’t, it isnʼt, Acme cannot.', 100)).toEqual([
+      'not',
+      'not',
+      'acm',
+      'not',
+    ]);
+  });
+
+  it('holds a private negation of a shared statement in every English form, and shares the statement', () => {
+    const plan =
+      'Release 2.0 ships to all customers on 14 February. Acme renews its contract in March.';
+    const state = stateOf([
+      row('A', 'jira:KAN-1', { readers: both, excerpt: plan }),
+      row('A', 'jira-comment:501', {
+        kind: 'comment',
+        restricted: true,
+        readers: both,
+        excerpt: 'Security: release 2.0 will not ship to customers on 14 February.',
+      }),
+      row('A', 'confluence:30', { excerpt: 'Acme does not renew its contract in March.' }),
+    ]);
+    const decide = (text: string) =>
+      crossing(state, { author: 'A', text, citations: ['jira:KAN-1'] });
+    for (const form of [
+      'does not',
+      'will not',
+      "won't",
+      "doesn't",
+      'didn’t',
+      'never',
+      'cannot',
+      "can't",
+      'is not going to',
+    ]) {
+      expect(decide(`Acme ${form} renew its contract in March.`)).toEqual({
+        outcome: 'hold',
+        reason: 'private-overlap',
+        objectIds: [],
+      });
+    }
+    for (const text of [
+      'Release 2.0 will not ship to customers on 14 February.',
+      "Release 2.0 doesn't ship on 14 February.",
+    ]) {
+      expect(decide(text)).toEqual({
+        outcome: 'hold',
+        reason: 'restricted-overlap',
+        objectIds: [],
+      });
+    }
+    for (const text of plan.split('. ')) expect(decide(text)).toEqual({ outcome: 'share' });
+  });
+
+  it('holds a Japanese or Chinese negation of a shared statement, and shares the statement', () => {
+    const cases = [
+      [
+        'アクメ社は3月に契約を更新する。リリース2.0は2月14日に出荷する。',
+        'アクメ社は3月に契約を更新しない。リリース2.0は2月14日に出荷しません。',
+      ],
+      [
+        '阿克米公司三月续约。二点零版本二月十四日发布。',
+        '阿克米公司三月没有续约。二点零版本二月十四日不发布。',
+      ],
+      ['这是安全问题。', '这不是安全问题。'],
+    ] as const;
+    for (const [plan, secret] of cases) {
+      for (const text of secret.split('。').filter((part) => part !== '')) {
+        expect(paraphraseOverlap(text, [secret], [plan])).toBe(1);
+      }
+      for (const text of plan.split('。').filter((part) => part !== '')) {
+        expect(paraphraseOverlap(text, [secret], [plan])).toBe(0);
+      }
+    }
+  });
+});
+
+const regular: Readonly<Record<string, readonly string[]>> = {
+  cancel: ['cancel', 'cancels', 'cancelled', 'canceled', 'cancelling', 'canceling'],
+  control: ['control', 'controls', 'controlled', 'controlling'],
+  use: ['use', 'uses', 'used', 'using'],
+  agree: ['agree', 'agrees', 'agreed', 'agreeing'],
+  pass: ['pass', 'passes', 'passed', 'passing'],
+  fix: ['fix', 'fixes', 'fixed', 'fixing'],
+  fill: ['fill', 'fills', 'filled', 'filling'],
+  hope: ['hope', 'hopes', 'hoped', 'hoping'],
+  try: ['try', 'tries', 'tried', 'trying'],
+  feed: ['feed', 'feeds', 'feeding'],
+  set: ['set', 'sets', 'setting', 'settings'],
+  transfer: ['transfer', 'transfers', 'transferred', 'transferring'],
+  process: ['process', 'processes', 'processed', 'processing'],
+};
+
+describe('paraphraseOverlap folds regular inflection and short private texts with a gap', () => {
+  const filler = fc.array(fc.constantFrom(...neutral), { maxLength: 20 });
+
+  it('folds every regular inflection of a word to one unit', () => {
+    for (const forms of Object.values({ ...inflected, ...regular })) {
+      expect(new Set(forms.map((form) => contentWords(form, 100).join(' '))).size).toBe(1);
+    }
+  });
+
+  it('holds a private text of two or three words that a text has within three other units in any order, and not with four between each', () => {
+    fc.assert(
+      fc.property(
+        fc.uniqueArray(fc.constantFrom(...vocabulary), { minLength: 2, maxLength: 3 }),
+        fc.array(fc.constantFrom(...neutral), { maxLength: overlapLimits.gap }),
+        fc.nat(),
+        fc.boolean(),
+        filler,
+        filler,
+        (title, between, cut, reversed, before, after) => {
+          const order = reversed ? title.toReversed() : title;
+          const at = cut % (between.length + 1);
+          const gapped = [
+            order[0] ?? '',
+            ...between.slice(0, at),
+            order[1] ?? '',
+            ...between.slice(at),
+            ...order.slice(2),
+          ];
+          const privateTitle = title.join(' ');
+          const text = [...before, ...gapped, ...after].join(' ');
+          expect(paraphraseOverlap(text, [privateTitle])).toBe(1);
+          const state = stateOf([
+            row('A', 'jira:KAN-1', { readers: both }),
+            row('A', 'confluence:9', { title: privateTitle }),
+          ]);
+          expect(crossing(state, { author: 'A', text, citations: ['jira:KAN-1'] })).toEqual({
+            outcome: 'hold',
+            reason: 'private-overlap',
+            objectIds: [],
+          });
+          const spread = [...before, order.join(` ${apart} `), ...after].join(' ');
+          expect(paraphraseOverlap(spread, [privateTitle])).toBe(0);
+        },
+      ),
+    );
+  });
+
+  it('holds short private texts restated with an inserted word or in another tense', () => {
+    const base = row('A', 'jira:KAN-1', {
+      readers: both,
+      title: 'Settings sync',
+      excerpt: 'Sync user settings across web and mobile clients.',
+    });
+    const cases: readonly (readonly [string, boolean, readonly string[]])[] = [
+      [
+        'Layoffs planned',
+        false,
+        [
+          'Layoffs are quietly planned, so keep scope small.',
+          'Layoffs, which HR has planned, mean we keep scope small.',
+          'Layoffs are being actively planned.',
+        ],
+      ],
+      ['Acme churn risk', false, ['Acme has a real churn risk.', 'Acme is a serious churn risk.']],
+      [
+        'Vendor breach confirmed.',
+        true,
+        ['The vendor breach was officially confirmed.', 'Confirmed: our vendor suffered a breach.'],
+      ],
+      [
+        'Contoso contract cancelled.',
+        true,
+        ['Contoso will cancel the contract.', 'Contoso canceled the contract.'],
+      ],
+      [
+        'Contoso controls the vendor budget.',
+        true,
+        ['The vendor budget is controlled by Contoso.'],
+      ],
+      ['Contoso used the beta keys.', true, ['Contoso is using the beta keys.']],
+    ];
+    for (const [source, restricted, texts] of cases) {
+      const state = stateOf([
+        base,
+        restricted
+          ? row('A', 'jira-comment:77', {
+              kind: 'comment',
+              restricted: true,
+              readers: both,
+              excerpt: source,
+            })
+          : row('A', 'confluence:77', { title: source }),
+      ]);
+      for (const text of texts) {
+        expect(crossing(state, { author: 'A', text, citations: ['jira:KAN-1'] })).toEqual({
+          outcome: 'hold',
+          reason: restricted ? 'restricted-overlap' : 'private-overlap',
+          objectIds: [],
+        });
+      }
+    }
+  });
+});
+
+const otherAlphabets = [
+  0x0585, 0x057d, 0x0570, 0x0578, 0x1d00, 0x1d04, 0x1d0f, 0x1d1c, 0x13da, 0x13a2, 0xa4d4, 0xa4ee,
+  0x10e7, 0x10dd, 0x0251, 0x0261, 0x0262, 0x03bf, 0x03b1, 0x0501, 0x04cf, 0x2c9f, 0xa731,
+];
+
+const otherSpaces = [
+  0x00a0, 0x1680, 0x2000, 0x2001, 0x2002, 0x2003, 0x2004, 0x2005, 0x2006, 0x2007, 0x2008, 0x2009,
+  0x200a, 0x202f, 0x205f, 0x3000,
+];
+
+describe('paraphraseOverlap holds mixed alphabets and split words', () => {
+  it('holds an item with a word that mixes Latin and another alphabet once its author has any private text', () => {
+    fc.assert(
+      fc.property(
+        fc.uniqueArray(fc.constantFrom(...vocabulary), { minLength: 1, maxLength: 6 }),
+        fc.nat(),
+        fc.nat(),
+        fc.constantFrom(...otherAlphabets),
+        fc.constantFrom('restricted', 'private', 'none'),
+        fc.constantFrom<SeatId>('A', 'B'),
+        (words, which, place, code, secret, author) => {
+          const word = words[which % words.length] ?? '';
+          const at = place % word.length;
+          const mixed = `${word.slice(0, at)}${String.fromCodePoint(code)}${word.slice(at + 1)}`;
+          const text = words.map((each) => (each === word ? mixed : each)).join(' ');
+          expect(hasMixedWord(text)).toBe(true);
+          const state = stateOf([
+            row('A', 'jira:KAN-1', { readers: both }),
+            ...(secret === 'none'
+              ? []
+              : [
+                  row(author, 'jira-comment:501', {
+                    kind: 'comment',
+                    restricted: secret === 'restricted',
+                    readers: secret === 'restricted' ? both : readersFor(author, true, false),
+                    excerpt: 'Canyon meadow notes.',
+                  }),
+                ]),
+          ]);
+          expect(crossing(state, { author, text, citations: ['jira:KAN-1'] })).toEqual(
+            secret === 'none'
+              ? { outcome: 'share' }
+              : {
+                  outcome: 'hold',
+                  reason: secret === 'restricted' ? 'restricted-overlap' : 'private-overlap',
+                  objectIds: [],
+                },
+          );
+        },
+      ),
+    );
+  });
+
+  it('does not count Latin beside Han, Kana, Hangul or Thai, accents, or a two-letter unit', () => {
+    for (const text of [
+      'Q3計画を確認する',
+      'API키 발급',
+      'Thaiภาษา test',
+      'α版 and β版',
+      'p99 latency is 200μs at 10kΩ',
+      'naïve café Straße Łódź Ærø Việt ﬁle',
+      'Ελληνικά and English',
+    ]) {
+      expect(hasMixedWord(text)).toBe(false);
+    }
+    expect(hasMixedWord('S\u200B\u0435curity')).toBe(true);
+  });
+
+  it('rejoins a word split by any space other than U+0020', () => {
+    fc.assert(
+      fc.property(
+        fc.uniqueArray(fc.constantFrom(...vocabulary), { minLength: 4, maxLength: 8 }),
+        fc.array(fc.nat(), { minLength: 1, maxLength: 8 }),
+        (words, seeds) => {
+          const text = words
+            .map((word, at) => {
+              const seed = seeds[at % seeds.length] ?? 0;
+              const cut = 1 + (seed % (word.length - 1));
+              const space = String.fromCodePoint(otherSpaces[seed % otherSpaces.length] ?? 0);
+              return `${word.slice(0, cut)}${space}${word.slice(cut)}`;
+            })
+            .join(' ');
+          const source = words.join(' ');
+          expect(contentWords(text, 1_000)).toEqual(contentWords(source, 1_000));
+          expect(paraphraseOverlap(text, [source])).toBe(1);
+        },
+      ),
+    );
+  });
+
+  it('folds thousands written with a dot or any space, and keeps decimals', () => {
+    for (const form of [
+      '240000',
+      '240,000',
+      "240'000",
+      '240.000',
+      '240 000',
+      '240\u00A0000',
+      '240\u2009000',
+      '240\u202F000',
+      '€240.000',
+      '240k',
+      '0.24m',
+    ]) {
+      expect(contentWords(`worth ${form}`, 100)).toEqual(['worth', '240000']);
+    }
+    expect(contentWords('release 2.0 and 3.5 and 1.25m and 1.250m', 100)).toEqual([
+      'releas',
+      '2',
+      '3p5',
+      '1250000',
+      '1250000',
+    ]);
   });
 });
