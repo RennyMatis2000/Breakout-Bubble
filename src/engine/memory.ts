@@ -122,22 +122,46 @@ const fromHistory = (
 
 const cut = (text: string, chars: number): string => text.slice(0, Math.max(0, chars));
 
-const summary = (entry: Remembered, titled: boolean): string =>
-  [
-    `${titled ? `${entry.title}: ` : ''}Outcome: ${entry.outcome}`,
-    ...(entry.reason === '' || entry.reason === entry.outcome ? [] : [`Reason: ${entry.reason}`]),
-  ].join(' | ');
+const titleChars = Math.floor(evidenceLimits.memoryItemChars / 4);
+const outcomeLabel = 'Outcome: ';
+const reasonLabel = ' | Reason: ';
+const titleSeparator = ': ';
+const joinSeparator = '; ';
+
+const shareOf = (first: number, second: number, chars: number): readonly [number, number] => {
+  if (first + second <= chars) return [first, second];
+  const half = Math.floor(chars / 2);
+  if (first <= half) return [first, chars - first];
+  if (second <= half) return [chars - second, second];
+  return [half, chars - half];
+};
+
+const summary = (entry: Remembered, title: string, titled: boolean, objectId: ObjectId): string => {
+  const reason = entry.reason === entry.outcome ? '' : entry.reason;
+  const prefix = `${titled ? `${title}${titleSeparator}` : ''}${outcomeLabel}`;
+  const fixed =
+    objectId.length +
+    title.length +
+    2 * joinSeparator.length +
+    prefix.length +
+    (reason === '' ? 0 : reasonLabel.length);
+  const [outcomeChars, reasonChars] = shareOf(
+    entry.outcome.length,
+    reason.length,
+    Math.max(0, evidenceLimits.memoryItemChars - fixed),
+  );
+  return `${prefix}${cut(entry.outcome, outcomeChars)}${reason === '' ? '' : `${reasonLabel}${cut(reason, reasonChars)}`}`;
+};
 
 const itemOf = (seat: SeatId, group: readonly Remembered[]): MemoryItem | null => {
   const [first] = group;
   if (first === undefined) return null;
   const otherReads = group.every((entry) => entry.otherReads);
-  const chars = group.length * evidenceLimits.memoryItemChars;
-  const title = cut(group.map((entry) => entry.title).join('; '), Math.floor(chars / 3));
-  const excerpt = cut(
-    group.map((entry) => summary(entry, group.length > 1)).join('; '),
-    chars - first.objectId.length - title.length,
-  );
+  const titles = group.map((entry) => cut(entry.title, titleChars));
+  const title = titles.join(joinSeparator);
+  const excerpt = group
+    .map((entry, at) => summary(entry, titles[at] ?? '', group.length > 1, first.objectId))
+    .join(joinSeparator);
   return {
     object: {
       objectId: first.objectId,

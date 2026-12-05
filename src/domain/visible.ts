@@ -65,7 +65,7 @@ export type VisibleResult =
   | { readonly ok: true; readonly view: VisibleView }
   | { readonly ok: false; readonly reason: VisibleRefusal };
 
-/** The longest title a view carries; excerpts are cut to `evidenceLimits` (the brief and work item to `briefExcerptChars`, the card to `cardChars` and short enough that its id, title and excerpt fit the card's share of `promptBudget`, which `budgetPrompt` never trims, the rest of the lens to `lensExcerptChars`). */
+/** The longest title a view carries; excerpts are cut to `evidenceLimits` (the brief and work item to `briefExcerptChars`, the card to `cardChars` and short enough that its id, title and excerpt fit the card's share of `promptBudget`, which `budgetPrompt` never trims, a memory item's title and excerpt, which hold one to `memoryItems` decisions, only so far that its id, title and excerpt fit memory's share, the rest of the lens to `lensExcerptChars`). */
 export const visibleLimits = { titleChars: 200 } as const;
 
 const keptStatuses: readonly BriefItemStatus[] = ['proposed', 'approved', 'withheld'];
@@ -73,11 +73,15 @@ const ownKinds: readonly EvidenceKind[] = ['card', 'memory', 'work_item', 'comme
 
 const refuse = (reason: VisibleRefusal): VisibleResult => ({ ok: false, reason });
 
-const toVisible = (row: EvidenceObject, excerptChars: number): VisibleObject =>
+const toVisible = (
+  row: EvidenceObject,
+  excerptChars: number,
+  titleChars: number = visibleLimits.titleChars,
+): VisibleObject =>
   Object.freeze({
     objectId: row.objectId,
     kind: row.kind,
-    title: row.title.slice(0, visibleLimits.titleChars),
+    title: row.title.slice(0, titleChars),
     excerpt: row.excerpt.slice(0, excerptChars),
   }) as VisibleObject;
 
@@ -91,6 +95,25 @@ const cardExcerptChars = (row: EvidenceObject): number =>
         Math.min(row.title.length, visibleLimits.titleChars),
     ),
   );
+
+const memoryChars = promptBudget.memory * promptBudget.charsPerToken;
+
+const memoryTitleChars = (row: EvidenceObject): number =>
+  Math.max(0, Math.min(row.title.length, memoryChars - row.objectId.length));
+
+const memoryVisible = (row: EvidenceObject): VisibleObject =>
+  toVisible(
+    row,
+    Math.max(0, memoryChars - row.objectId.length - memoryTitleChars(row)),
+    memoryTitleChars(row),
+  );
+
+const lensVisible = (row: EvidenceObject): VisibleObject =>
+  row.kind === 'card'
+    ? toVisible(row, cardExcerptChars(row))
+    : row.kind === 'memory'
+      ? memoryVisible(row)
+      : toVisible(row, evidenceLimits.lensExcerptChars);
 
 const firstPerObject = (rows: readonly EvidenceObject[]): readonly EvidenceObject[] => {
   const seen = new Set<ObjectId>();
@@ -301,9 +324,7 @@ export const visibleSet = (state: CollabState, step: VisibleStep): VisibleResult
       ownTarget,
       own.filter((row) => isBriefKind(row.kind)),
     ),
-  ].map((row) =>
-    toVisible(row, row.kind === 'card' ? cardExcerptChars(row) : evidenceLimits.lensExcerptChars),
-  );
+  ].map(lensVisible);
 
   const position = state.positions.find((row) => row.collabId === collab.id && row.seat === seat);
   const content: VisibleContent = {

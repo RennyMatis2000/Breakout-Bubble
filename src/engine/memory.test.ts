@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { crossing, scenarioProblems } from '../domain';
+import { budgetPrompt, crossing, scenarioProblems, visibleSet } from '../domain';
 import type {
   Collab,
   CollabState,
@@ -442,6 +442,71 @@ describe('the agent card and decision memory of a demo breakout', () => {
     for (const row of lensOf(h.store, id, 'A').filter((r) => r.kind === 'memory')) {
       expect(row.objectId.length + row.title.length + row.excerpt.length).toBeLessThanOrEqual(400);
     }
+  });
+
+  it("brings every decision of a page item into the seat's view and prompt, each with its title and outcome", async () => {
+    const h = setup();
+    const stance = (word: string) =>
+      `${word}: ship settings sync to the ten pilot tenants behind the flag, keep the rest on the old path until the storage load test passes, and revisit the rollout once support tickets fall below the November baseline for two straight weeks END-${word}`;
+    const words = ['FIRST', 'SECOND', 'THIRD'];
+    await seed(
+      h.store,
+      collabRow('old', { kind: 'demo', scenarioId: 'settings-sync', pageId: '9001' }),
+      demoPair('old', 'ana-1'),
+      words.map((word, at) =>
+        decisionRow('old', word, `2026-12-01T10:0${String(6 - at)}:00.000Z`, {
+          title: `Decision ${word}`,
+          positions: { A: stance(word), B: 'Wait' },
+        }),
+      ),
+    );
+    const id = await openDemo(h);
+    const view = visibleSet(await stateOf(h.store, id), { kind: 'position', seat: 'A' });
+    if (!view.ok) throw new Error(view.reason);
+    const [page] = view.view.lens.filter((object) => object.kind === 'memory');
+    expect(page?.objectId).toBe('confluence:9001');
+    const budgeted = budgetPrompt(view.view, {
+      rules: 'Answer through the tool.',
+      tool: { name: 'submit_position', description: 'Submit.', parameters: {} },
+    });
+    expect(budgeted.dropped).toEqual([]);
+    for (const word of words) {
+      expect(page?.title).toContain(`Decision ${word}`);
+      expect(page?.excerpt).toContain(`Decision ${word}: Outcome: ${stance(word)}`);
+      expect(budgeted.prompt.user).toContain(`END-${word}`);
+    }
+  });
+
+  it("keeps a long own answer of a page item to its decision's share, so the other decision's outcome and reason stay", async () => {
+    const h = setup();
+    await seed(
+      h.store,
+      collabRow('old', { kind: 'demo', scenarioId: 'settings-sync', pageId: '9001' }),
+      demoPair('old', 'ana-1'),
+      [
+        decisionRow('old', 'own', '2026-12-01T10:06:00.000Z', {
+          title: 'Rollout scope',
+          choice: 'own',
+          ownText: `OWN ${'Ship to ten pilot tenants first and watch the error budget. '.repeat(20)}`,
+        }),
+        decisionRow('old', 'quota', '2026-12-01T10:05:00.000Z', {
+          title: 'Storage quota',
+          positions: { A: 'SECOND: two gigabytes per tenant', B: 'Wait' },
+        }),
+      ],
+    );
+    await h.store.insert('position', [positionRow('old', 'A', 'The quota is tight')]);
+    const id = await openDemo(h);
+    const [page] = lensOf(h.store, id, 'A').filter((row) => row.kind === 'memory');
+    expect(page?.objectId).toBe('confluence:9001');
+    expect(page?.title).toBe('Rollout scope; Storage quota');
+    expect(page?.excerpt).toMatch(/^Rollout scope: Outcome: OWN Ship/);
+    expect(page?.excerpt).toContain(
+      'Storage quota: Outcome: SECOND: two gigabytes per tenant | Reason: The quota is tight',
+    );
+    expect(
+      (page?.objectId.length ?? 0) + (page?.title.length ?? 0) + (page?.excerpt.length ?? 0),
+    ).toBeLessThanOrEqual(2 * 400);
   });
 });
 
