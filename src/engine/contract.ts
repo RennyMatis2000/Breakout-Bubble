@@ -122,8 +122,13 @@ export interface CollabStore {
   load(collabId: CollabId): Promise<CollabState | null>;
   findCollabs(filter: CollabFilter): Promise<readonly Collab[]>;
   readUsage(day: UtcDay): Promise<SiteUsage | null>;
-  /** `INSERT IGNORE`: rows whose unique key exists are skipped; returns the rows inserted. */
-  insert<T extends TableName>(table: T, rows: readonly Tables[T][]): Promise<number>;
+  /** `INSERT IGNORE`: rows whose unique key exists are skipped; returns the rows inserted. A position is stored only through `insertPositionWhileLeased`. */
+  insert<T extends Exclude<TableName, 'position'>>(
+    table: T,
+    rows: readonly Tables[T][],
+  ): Promise<number>;
+  /** `INSERT IGNORE` of a position only while its turn (`row.turnId`) is `running` under `leaseToken`, in one statement, so a consumer whose lease expired or was taken stores nothing; returns the rows inserted. */
+  insertPositionWhileLeased(row: Position, leaseToken: string): Promise<number>;
   /** Inserts decisions only while the collab is `reviewing`; returns the rows inserted. Every row must name that collab: a batch with a row of another collab is rejected and inserts nothing. */
   insertDecisionsWhileReviewing(collabId: CollabId, rows: readonly Decision[]): Promise<number>;
   /** One conditional `UPDATE`; returns the rows whose values changed, as MySQL's affected rows. An update that would repeat a unique key changes nothing and fails with Forge SQL's duplicate-key error (`SQL_EXECUTION_ERROR`). */

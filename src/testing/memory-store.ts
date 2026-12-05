@@ -5,6 +5,7 @@ import type {
   Decision,
   LogEntry,
   NewLogEntry,
+  Position,
   Route,
   SiteUsage,
   UtcDay,
@@ -177,6 +178,14 @@ export class InMemoryStore implements CollabStore {
     const collab = this.tables.collab.find((row) => row.id === collabId);
     if (collab?.phase !== 'reviewing') return Promise.resolve(0);
     return this.insert('decision', rows);
+  }
+
+  insertPositionWhileLeased(row: Position, leaseToken: string): Promise<number> {
+    const leased = this.tables.turn.some(
+      (turn) =>
+        turn.id === row.turnId && turn.leaseToken === leaseToken && turn.status === 'running',
+    );
+    return leased ? this.insert('position', [row]) : Promise.resolve(0);
   }
 
   update<T extends UpdatableTable>(

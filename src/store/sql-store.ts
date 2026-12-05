@@ -4,6 +4,7 @@ import type {
   CollabState,
   Decision,
   NewLogEntry,
+  Position,
   Route,
   SiteUsage,
   UtcDay,
@@ -202,24 +203,42 @@ export const insertStatement = (table: TableKey, rows: readonly Fields[]): State
   };
 };
 
-/** Inserts decisions only while the collab is `reviewing`, in one statement. */
-export const decisionsWhileReviewing = (
-  collabId: CollabId,
-  rows: readonly Decision[],
+const insertWhere = (
+  table: 'decision' | 'position',
+  rows: readonly Fields[],
+  exists: string,
+  existsParams: readonly SqlValue[],
 ): Statement => {
-  const cols = tables.decision.columns;
+  const cols = tables[table].columns;
   const params: SqlValue[] = [];
   const selects = rows.map((row) => {
-    const flat = row as unknown as Fields;
-    for (const col of cols) params.push(encode(col, flat[col.field]));
+    for (const col of cols) params.push(encode(col, row[col.field]));
     return `SELECT ${cols.map((col, at) => `${col.kind === 'json' ? 'CAST(? AS JSON)' : '?'} AS c${String(at)}`).join(', ')}`;
   });
-  params.push(collabId);
+  params.push(...existsParams);
   return {
-    query: `INSERT IGNORE INTO ${quote('decision')} (${cols.map((col) => quote(col.column)).join(', ')}) SELECT * FROM (${selects.join(' UNION ALL ')}) AS v WHERE EXISTS (SELECT 1 FROM ${quote('collab')} WHERE ${quote('id')} = ? AND ${quote('phase')} = 'reviewing')`,
+    query: `INSERT IGNORE INTO ${quote(table)} (${cols.map((col) => quote(col.column)).join(', ')}) SELECT * FROM (${selects.join(' UNION ALL ')}) AS v WHERE EXISTS (${exists})`,
     params,
   };
 };
+
+/** Inserts decisions only while the collab is `reviewing`, in one statement. */
+export const decisionsWhileReviewing = (collabId: CollabId, rows: readonly Decision[]): Statement =>
+  insertWhere(
+    'decision',
+    rows as unknown as readonly Fields[],
+    `SELECT 1 FROM ${quote('collab')} WHERE ${quote('id')} = ? AND ${quote('phase')} = 'reviewing'`,
+    [collabId],
+  );
+
+/** Inserts a position only while its turn is `running` under the lease token, in one statement. */
+export const positionWhileLeased = (row: Position, leaseToken: string): Statement =>
+  insertWhere(
+    'position',
+    [row as unknown as Fields],
+    `SELECT 1 FROM ${quote('turn')} WHERE ${quote('id')} = ? AND ${quote('lease_token')} = ? AND ${quote('status')} = 'running'`,
+    [row.turnId, leaseToken],
+  );
 
 /** Adds one call's tokens to the day's totals and its route's entry, in one statement. */
 export const usageStatement = (
@@ -330,7 +349,10 @@ export class SqlCollabStore {
     return row === undefined ? null : (fromRow('site_usage', row) as unknown as SiteUsage);
   }
 
-  insert(table: Exclude<TableKey, 'log_entry'>, rows: readonly object[]): Promise<number> {
+  insert(
+    table: Exclude<TableKey, 'log_entry' | 'position'>,
+    rows: readonly object[],
+  ): Promise<number> {
     if (rows.length === 0) return Promise.resolve(0);
     const statement = insertStatement(table, rows as readonly Fields[]);
     return this.sql.modify(statement.query, statement.params);
@@ -345,6 +367,11 @@ export class SqlCollabStore {
     }
     if (rows.length === 0) return Promise.resolve(0);
     const statement = decisionsWhileReviewing(collabId, rows);
+    return this.sql.modify(statement.query, statement.params);
+  }
+
+  insertPositionWhileLeased(row: Position, leaseToken: string): Promise<number> {
+    const statement = positionWhileLeased(row, leaseToken);
     return this.sql.modify(statement.query, statement.params);
   }
 

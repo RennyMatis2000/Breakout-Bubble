@@ -10,6 +10,7 @@ import type {
   OpenLenses,
   LensObject,
   PanelView,
+  Position,
   SeatId,
 } from '../domain';
 import { createLogger } from '../log';
@@ -273,6 +274,20 @@ const isLogOf =
   ({ method, args }: { method: string; args: readonly unknown[] }) =>
     method === 'appendLog' && (args[0] as NewLogEntry).effectKey === effectKey;
 
+const isPositionOf =
+  (seat: SeatId) =>
+  ({ method, args }: { method: string; args: readonly unknown[] }) =>
+    method === 'insertPositionWhileLeased' && (args[0] as Position).seat === seat;
+
+const positionOf = (seat: SeatId, stance: string): Position => ({
+  collabId,
+  seat,
+  stance,
+  claims: [{ id: `${seat}:0`, text: 'Written by another consumer', citations: ['jira:KAN-1'] }],
+  sealedAt: '2026-12-05T09:01:00.000Z',
+  turnId: eventOf(seat).turnId,
+});
+
 const peerSees = async (h: ReturnType<typeof setup>): Promise<readonly string[]> => {
   const view = visibleSet(await h.stateOf(), { kind: 'review', seat: 'B' });
   if (!view.ok) throw new Error(view.reason);
@@ -415,11 +430,7 @@ describe('the sealed round', () => {
   it('completes a turn whose result was saved before its consumer died, never failing it (collab_failedpos)', async () => {
     const h = setup();
     await h.seal();
-    h.store.crashAt({
-      match: ({ method, table, args }) =>
-        method === 'insert' && table === 'position' && JSON.stringify(args).includes('"A"'),
-      when: 'after',
-    });
+    h.store.crashAt({ match: isPositionOf('A'), when: 'after' });
     const report = await h.queue.drain(h.worker);
     expect(report.crashed).toBe(1);
     expect(h.model.callsOf('A')).toBe(1);
@@ -430,11 +441,7 @@ describe('the sealed round', () => {
   it('finishes a stored result after the second attempt’s lease expired without a third call', async () => {
     const h = setup((seat, nth) => (seat === 'A' && nth === 0 ? outsideReply : replies[seat]));
     await h.seal();
-    h.store.crashAt({
-      match: ({ method, table, args }) =>
-        method === 'insert' && table === 'position' && JSON.stringify(args).includes('"A"'),
-      when: 'after',
-    });
+    h.store.crashAt({ match: isPositionOf('A'), when: 'after' });
     const report = await h.queue.drain(h.worker);
     expect(report.crashed).toBe(1);
     expect(h.model.callsOf('A')).toBe(2);
@@ -442,41 +449,44 @@ describe('the sealed round', () => {
     expect((await h.stateOf()).collab.phase).toBe('reviewing');
   });
 
-  it('finishes with the position a consumer that outlived its lease stored when the second attempt’s reply is invalid (collab_failedpos, path A)', async () => {
+  it('takes over a position another writer stored just before an invalid reply would fail the turn (collab_failedpos, path A)', async () => {
     const h = setup((seat) => (seat === 'A' ? outsideReply : replies[seat]));
     await h.seal();
-    const stale = await h.claim('A', 'lease-stale');
-    h.memory.expireLeases();
+    await h.worker(eventOf('A'));
     h.store.beforeUpdate(failsTurn, () =>
-      h.work.finish(stale, { outcome: replies.A, objectIds: [] }),
+      h.memory.insert('position', [positionOf('A', 'Stored elsewhere')]),
     );
     await h.queue.drain(h.worker);
     const state = await h.stateOf();
-    expect(h.model.callsOf('A')).toBe(1);
+    expect(h.model.callsOf('A')).toBe(2);
     expect(h.turn('A')).toMatchObject({
       status: 'done',
       attempts: 2,
       leaseToken: null,
       errorCode: null,
     });
-    expect(h.memory.rows('position', { seat: 'A' })[0]?.stance).toBe('Ship it behind a flag');
+    expect(h.memory.rows('position', { seat: 'A' })[0]?.stance).toBe('Stored elsewhere');
     expect(state.collab.phase).toBe('reviewing');
-    expect(h.memory.rows('site_usage')[0]?.collabsStarted).toBe(1);
     expect(effectKeys(state.log)).toContain('position:A');
     expectLogOnce(state.log);
   });
 
-  it('takes over a position stored between the exhaust check’s load and its update instead of failing the turn (collab_failedpos, path B)', async () => {
+  it('takes over a position the lease holder stored between the exhaust check’s load and its update instead of failing the turn (collab_failedpos, path B)', async () => {
     const h = setup();
     await h.seal();
     const stale = await h.claim('A', 'lease-stale');
     h.memory.expireLeases();
-    await h.claim('A', 'lease-dead');
+    const holder = await h.claim('A', 'lease-holder');
     h.memory.expireLeases();
-    h.store.beforeUpdate(failsTurn, () =>
-      h.work.finish(stale, { outcome: replies.A, objectIds: [] }),
-    );
+    h.store.beforeUpdate(failsTurn, async () => {
+      h.store.crashAt({ match: isPositionOf('A'), when: 'after' });
+      await expect(
+        h.work.finish(holder, { outcome: replies.A, objectIds: [] }),
+      ).rejects.toBeInstanceOf(InjectedCrash);
+    });
     await h.queue.drain(h.worker);
+    await h.work.finish(stale, { outcome: outsideReply, objectIds: [] });
+    await h.work.finish(stale, { outcome: replies.B, objectIds: [] });
     const state = await h.stateOf();
     expect(h.model.callsOf('A')).toBe(0);
     expect(h.turn('A')).toMatchObject({
@@ -490,6 +500,29 @@ describe('the sealed round', () => {
     expect(h.memory.rows('site_usage')[0]?.collabsStarted).toBe(1);
     expect(effectKeys(state.log)).toContain('position:A');
     expectLogOnce(state.log);
+  });
+
+  it('stores nothing from a consumer that outlived its lease after a redelivery failed the turn, so Retry runs it again (NoFailAfterResultStored)', async () => {
+    const h = setup((seat, nth) => (seat === 'A' && nth === 0 ? outsideReply : replies[seat]));
+    await h.seal();
+    await h.worker(eventOf('B'));
+    await h.worker(eventOf('A'));
+    expect(h.turn('A')).toMatchObject({ status: 'queued', attempts: 1 });
+    const slow = await h.claim('A', 'lease-slow');
+    h.memory.expireLeases();
+    await h.worker(eventOf('A'));
+    expect(h.turn('A')).toMatchObject({ status: 'failed', attempts: 2 });
+    await h.work.finish(slow, { outcome: replies.A, objectIds: [] });
+    await h.panel(asA);
+    expect(h.turn('A')).toMatchObject({ status: 'failed', attempts: 2 });
+    expect(h.memory.rows('position', { seat: 'A' })).toEqual([]);
+    expect((await h.stateOf()).collab.phase).toBe('sealing');
+    const input = { collabId, actor: asA, turnId: eventOf('A').turnId };
+    expect(await h.engine.retryTurn(input)).toMatchObject({ ok: true, phase: 'sealing' });
+    await h.queue.drain(h.worker);
+    expect(h.model.callsOf('A')).toBe(2);
+    expect(h.turn('A')).toMatchObject({ status: 'done', attempts: 1 });
+    expect((await h.stateOf()).collab.phase).toBe('reviewing');
   });
 
   it('builds no position prompt from the other seat’s position (NoEarlyPositionInPrompt)', async () => {

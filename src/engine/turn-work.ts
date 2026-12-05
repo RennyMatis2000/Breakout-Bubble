@@ -293,7 +293,7 @@ export const turnWorkOf = (core: Core): TurnWork => {
     patch: TurnPatch,
   ): Promise<DeliveryOutcome> => {
     const { seat } = turn.view;
-    await store.insert('position', [
+    await store.insertPositionWhileLeased(
       {
         collabId: turn.event.collabId,
         seat,
@@ -306,7 +306,8 @@ export const turnWorkOf = (core: Core): TurnWork => {
         sealedAt: core.now(),
         turnId: turn.event.turnId,
       },
-    ]);
+      turn.leaseToken,
+    );
     await markDone(turn.event, turn.leaseToken, seat, patch);
     return done;
   };

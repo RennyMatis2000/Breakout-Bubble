@@ -1,5 +1,34 @@
 import { describe, expect, it } from 'vitest';
-import { updateStatement } from './sql-store';
+import { positionWhileLeased, updateStatement } from './sql-store';
+
+describe('positionWhileLeased', () => {
+  it('inserts a position only while its turn is running under the consumer’s lease token', () => {
+    const { query, params } = positionWhileLeased(
+      {
+        collabId: 'c1',
+        seat: 'A',
+        stance: 'Ship it',
+        claims: [{ id: 'A:0', text: 'A flag guards it', citations: ['jira:KAN-1'] }],
+        sealedAt: '2026-12-05T09:05:00.000Z',
+        turnId: 'c1:position:A',
+      },
+      'lease-1',
+    );
+    expect(query).toBe(
+      "INSERT IGNORE INTO `position` (`collab_id`, `seat`, `stance`, `claims`, `sealed_at`, `turn_id`) SELECT * FROM (SELECT ? AS c0, ? AS c1, ? AS c2, CAST(? AS JSON) AS c3, ? AS c4, ? AS c5) AS v WHERE EXISTS (SELECT 1 FROM `turn` WHERE `id` = ? AND `lease_token` = ? AND `status` = 'running')",
+    );
+    expect(params).toEqual([
+      'c1',
+      'A',
+      'Ship it',
+      JSON.stringify([{ id: 'A:0', text: 'A flag guards it', citations: ['jira:KAN-1'] }]),
+      '2026-12-05T09:05:00.000Z',
+      'c1:position:A',
+      'c1:position:A',
+      'lease-1',
+    ]);
+  });
+});
 
 describe('updateStatement', () => {
   it('guards a turn update on no stored position or review of its collab and seat', () => {
