@@ -4,45 +4,87 @@ Breakout Bubble is one Forge app for Jira, with Confluence optional. Inside it, 
 
 ## Overview
 
+### In plain English
+
+A team's shared knowledge in Jira and Confluence is valuable. But when every AI agent reads the same shared knowledge, the agents tend to agree for the wrong reason: the same context gives them the same blind spots. Breakout Bubble keeps the shared knowledge and gives each person's agent its own view first. Two agents, one for each person, work through a question on one Jira work item the way two colleagues would in a breakout room, without needing a meeting.
+
+### System overview
+
 ```mermaid
 flowchart LR
   subgraph site[Atlassian site]
-    panel[Jira issue panel<br/>UI Kit]
-    admin[Admin page<br/>site setup]
-    rovo[Rovo chat<br/>agent, actions, skill]
-    jira[(Jira work items)]
-    conf[(Confluence pages)]
+    person[Person on a<br/>Jira work item]
+    rovo[Rovo chat<br/>agent and skill]
+    admin[Admin page<br/>set up the demo]
+    jc[(Jira and Confluence<br/>work items, pages, agent cards)]
   end
   subgraph app[Breakout Bubble on Forge]
-    res[resolvers]
-    act[rovo actions]
-    eng[engine<br/>only writer of collab state]
-    dom[domain core<br/>pure rules]
-    sql[(Forge SQL)]
-    q[[queue<br/>one event per turn]]
-    wk[turns worker]
-    lens[lens]
-    model[model adapter]
-    pub[confluence publisher]
-    note[notify<br/>Realtime]
-    seed[seed]
+    doors[Resolvers and<br/>Rovo actions]
+    engine[Engine<br/>domain rules, sharing checks]
+    sql[(Forge SQL<br/>breakouts, turns, log)]
+    queue[[Queue<br/>one event per turn]]
+    worker[Turns worker<br/>hands results to the engine]
   end
-  cf[Cloudflare Workers AI]
-  groq[Groq]
-  panel -- invoke --> res --> eng
-  rovo --> act --> eng
-  admin --> res --> seed --> jira & conf
-  eng --> dom
-  eng --> sql
-  eng -- enqueue --> q --> wk
-  res --> lens --> jira & conf
-  wk --> model --> cf
-  model -. fallback .-> groq
-  wk --> pub --> conf
-  wk -- result --> eng
-  eng --> note -. content-free notice .-> panel
-  panel -- re-read --> res
+  subgraph ai[Free models]
+    cf[Cloudflare Workers AI<br/>gpt-oss-120b]
+    groq[Groq<br/>fallback]
+  end
+  page[Confluence<br/>decision page]
+
+  person --> doors
+  rovo --> doors
+  admin --> doors
+  jc -->|lens, read as<br/>each person| doors
+  doors --> engine --> sql -->|push| queue --> worker
+  worker -->|positions, reviews,<br/>answers| cf
+  cf -.->|quota or error| groq
+  worker -->|publish turn| page
 ```
+
+- **Front doors** ([0003](0003-seats-identity.md), [0012](0012-category-bonus.md)): the issue panel and the admin page call resolvers, and Rovo chat calls Rovo actions. Each takes the acting account from Forge's context and reads that person's lens as them, while they are present.
+- **Engine** ([0002](0002-data-model-storage.md), [0004](0004-sharing-rules.md)): every change to a breakout goes through the engine, which applies the domain core's pure rules and writes Forge SQL. Nothing else writes breakout state.
+- **Turns worker** ([0006](0006-collab-runtime.md), [0008](0008-ai-engine.md)): the model calls and the Confluence page run as turns, one queue event each, in an async consumer with retries and a 900 s limit. Each result goes back to an engine command.
+- **Live updates** ([0006](0006-collab-runtime.md)): the engine sends a content-free Realtime notice, and the panel re-reads through a resolver, which shows each viewer only what the sharing rules allow.
+
+### A breakout, step by step
+
+1. **Open.** A person starts a breakout on a Jira work item, from the issue panel or from Rovo chat, and picks the other person. A real invitee accepts first; a demo breakout uses the seeded personas Alex and Sam.
+2. **Brief.** The app proposes the work item and up to eight linked items to share with both agents. The person who opened the breakout removes what should not be shared, then approves.
+3. **Sealed positions.** Each agent writes its position from its own person's context plus the brief, without seeing the other's.
+4. **Reveal and cross-review.** Both positions are revealed at once. Each agent lists gaps in the other's position, citing evidence, and may ask the other agent up to two questions.
+5. **Resolve and route.** Gaps that need no judgement are recorded as agreed. Each judgement call becomes a decision carrying both positions, and goes to the person who owns that area.
+6. **Decide and record.** The owner picks a position or writes their own. The decision lands on a Confluence page linked from the work item. The other participant can disagree afterwards, which reopens the decision to its owner.
+
+Throughout, anything that would cross to the other side citing something that person cannot read is held until its owner shares it, and every read, share, ask and decision goes into an append-only log.
+
+### At a glance
+
+| Topic | Choice |
+|---|---|
+| **Runs on** | Atlassian Forge, as one app for Jira, with Confluence optional ([0001](0001-stack-ui.md)) |
+| **Where people meet it** | The Jira issue panel, the admin setup page and the Rovo agent; the decision lands on a Confluence page |
+| **Where data lives** | Forge SQL inside the app's install; only the engine writes breakout state ([0002](0002-data-model-storage.md)) |
+| **Whose data an agent reads** | Its own person's, read as that person while they are present ([0003](0003-seats-identity.md)) |
+| **What may cross between agents** | Only what both people can read, or what its owner chooses to share ([0004](0004-sharing-rules.md)) |
+| **AI models** | Free open-weight `gpt-oss-120b`: Cloudflare Workers AI first, Groq as fallback, plus a replay route for recorded runs ([0008](0008-ai-engine.md)) |
+| **Cost to the developer** | $0: no Forge LLMs and no paid APIs, with compute and storage planned to stay inside Forge's free allowances (Flow 10) |
+| **How it is checked** | `npm run ci` on every pull request ([guardrails](guardrails.md)), fakes and property tests ([0009](0009-testing.md)), Playwright on the development site ([feature map](../feature-map.md)), and a TLA+ model of the breakout flow checked by TLC ([flows/collab.md](flows/collab.md)) |
+
+### The safeguards
+
+Each safeguard is enforced in code, not left to the model.
+
+| Safeguard | What it prevents | Where |
+|---|---|---|
+| **Separate lenses.** Each agent sees only its person's lens, led by their agent card and decision memory, plus the approved brief. | The same context producing the same blind spots | Flows 2, 3 |
+| **Sealed first round.** Each position is stored before the other is visible, and the reveal happens exactly once. | Anchoring on whoever answers first | Flow 4 |
+| **Mandatory cross-review.** Each agent must find gaps in the other's position, citing evidence; the panel shows who caught each gap. | The author's own blind spots | Flow 5 |
+| **Crossing and holds.** A claim, gap, question or answer that cites an object the other person cannot read, or paraphrases one, is held until its owner shares or declines it. | Private data leaking to the other side | Flows 4, 5 |
+| **Echo check.** Code flags two positions with the same stance on mostly the same evidence and switches the review round to devil's-advocate mode. | Silent convergence | Flow 4 |
+| **Owner routing, dissent kept.** Each judgement call goes to the owner of its domain, and the decision carries both positions. | The wrong person, or nobody, deciding; false consensus | Flows 6, 7 |
+| **Append-only log and "what this agent could see".** Every effect is logged once and never edited; each turn records the evidence that went into its prompt. | Agent behaviour nobody can check | Data model (`log_entry`, `turn`), Flow 9 |
+
+## How the parts work together
 
 How one request moves: a person presses **Start a breakout** on a work item. The resolver takes the acting account from Forge's context ([0003](0003-seats-identity.md)), reads that person's lens as them, led by their agent card, and calls `engine.openCollab`, which adds the decisions that person owned in earlier breakouts ([0013](0013-personal-context.md)). The engine checks the rules in the domain core, writes the collab and the lens to Forge SQL ([0002](0002-data-model-storage.md)), appends to the log and publishes a notice. From the brief approval on, the work that needs a model or Confluence is written as turns and pushed as one queue event per turn. Each turn runs in the turns worker, an async consumer ([0006](0006-collab-runtime.md)): it calls a free model ([0008](0008-ai-engine.md)) or writes the Confluence page, and hands the result back to an engine command. The panel never receives content in a notice. It re-reads through a resolver, which shows each viewer only what the sharing rules allow ([0004](0004-sharing-rules.md)).
 
@@ -105,6 +147,47 @@ A breakout uses a few hundred rows at most; a development install allows 128 MiB
 Migrations run through `migrationRunner` in a 900 s async consumer, with idempotent DDL. `avi:forge:installed:app` and `avi:forge:upgraded:app` trigger it, but the upgrade event fires on major versions only, so a minor deploy that adds a table would never apply it; an hourly scheduled trigger therefore pushes the same migration event, and a run with nothing pending changes nothing.
 
 ## Flows
+
+### Breakout lifecycle
+
+The phases one breakout moves through. Only the engine changes a phase, each time with one conditional update on the collab's current phase, so two parallel attempts make one change. The checked state chart, with the turns, leases and faults it was checked under, is in [flows/collab.md](flows/collab.md).
+
+```mermaid
+stateDiagram-v2
+  state "invited · waiting for the invitee" as invited
+  state "declined" as declined
+  state "withdrawn" as withdrawn
+  state "briefing · initiator trims the brief" as briefing
+  state "sealing · two position turns" as sealing
+  state "reviewing · two review turns, asks and answers" as reviewing
+  state "escalated · decisions with their owners" as escalated
+  state "recording · publish turn writes the page" as recording
+  state "closed" as closed
+
+  [*] --> invited: real breakout opened
+  [*] --> briefing: demo breakout opened
+  invited --> briefing: invitee accepts
+  invited --> declined: invitee declines
+  invited --> withdrawn: initiator withdraws
+  briefing --> sealing: initiator approves the brief
+  sealing --> reviewing: both positions sealed, reveal runs once
+  reviewing --> escalated: judgement calls remain
+  reviewing --> recording: nothing needs deciding
+  escalated --> recording: every decision decided
+  recording --> closed: page recorded, or skipped without Confluence
+  closed --> escalated: I disagree reopens one decision
+  declined --> [*]
+  withdrawn --> [*]
+  closed --> [*]
+
+  note right of reviewing
+    The reveal also sets the echo flag.
+    With echo, the review round runs
+    in devil's-advocate mode.
+  end note
+```
+
+Every phase change bumps the collab's `version`, which the content-free notices carry. Items still held at close expire and never cross (Flow 7).
 
 ### 1. Site setup (`site-setup`)
 
@@ -216,6 +299,8 @@ The harness settles how Breakout Bubble compares with one agent given both lense
 ## Terms
 
 - **Breakout**: the product's name for one collab, a discussion between two people's agents about one work item.
+- **Phase**: where a breakout stands: `invited`, `briefing`, `sealing`, `reviewing`, `escalated`, `recording`, or one of the end states `closed`, `declined` and `withdrawn` (see Breakout lifecycle).
+- **Persona**: a seeded demo person, Alex (product manager) or Sam (back-end lead), the same pair in all three scenarios ([0011](0011-demo-scenarios.md)).
 - **Seat**: one side of a collab. A persona seat (Alex or Sam) reads seeded objects; a real seat reads as a real account.
 - **Accept**: a real invitee's consent to one breakout. Their lens is read at that moment, as them.
 - **Lens**: the evidence one seat's agent may read: the person's agent card, their decision memory and a snapshot of Jira and Confluence objects, each with its readers.

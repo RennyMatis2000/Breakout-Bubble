@@ -1,6 +1,6 @@
 import { readdirSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { replyParsers, resolveSeedRefs } from '../../domain';
+import { echo, parsePosition, replyParsers, resolveSeedRefs } from '../../domain';
 import { checkSetFiles, parseCheckSet } from './index';
 
 const reply = { kind: 'position', persona: 'alex', index: 0, mode: 'normal', output: {} };
@@ -25,6 +25,24 @@ describe('the check sets', () => {
         false,
       );
     }
+  });
+
+  it('hold in echo two positions that echo and review replies only for devil’s-advocate prompts', () => {
+    const set = parseCheckSet(checkSetFiles['echo']);
+    const seedObjects = { 'sync-1': 'jira:KAN-1', 'sync-cost': 'confluence:200' } as const;
+    const [alex, sam] = (set?.replies ?? [])
+      .filter((row) => row.kind === 'position')
+      .map((row) => parsePosition(resolveSeedRefs(row.output, seedObjects)));
+    if (!alex?.ok || !sam?.ok) throw new Error('the echo set holds no two valid positions');
+    expect(echo(alex.value, sam.value)).toMatchObject({ echo: true, sameStance: true });
+    expect(
+      set?.replies
+        .filter((row) => row.kind === 'review')
+        .map(({ persona, mode }) => [persona, mode]),
+    ).toEqual([
+      ['alex', 'devils-advocate'],
+      ['sam', 'devils-advocate'],
+    ]);
   });
 
   it.each([

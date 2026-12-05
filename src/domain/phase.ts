@@ -1,3 +1,4 @@
+import { echo, stanceKey } from './echo';
 import type { NextStep } from './panel';
 import { routeOwner } from './routing';
 import { replyLimits } from './schemas';
@@ -446,12 +447,6 @@ export interface Resolution {
   readonly agreed: readonly string[];
 }
 
-const stanceKey = (stance: string): string =>
-  stance
-    .toLowerCase()
-    .replace(/[^\p{L}\p{N}]+/gu, ' ')
-    .trim();
-
 const openDecision = (
   state: CollabState,
   subject: string,
@@ -615,6 +610,17 @@ const impliedLog = (
         refId: null,
       }),
     );
+    if (collab.echo) {
+      entries.push(
+        entry('echo', {
+          at: collab.revealedAt,
+          actor: 'app',
+          effect: 'echo',
+          objectIds: [],
+          refId: null,
+        }),
+      );
+    }
   }
   for (const review of state.reviews.filter((row) => row.collabId === collab.id)) {
     entries.push(
@@ -787,10 +793,14 @@ export const plan = (state: CollabState, now: IsoTime): Plan => {
     turns.some(
       (turn) => turn.id === turnIdOf(collab.id, 'position', seat) && turn.status === 'done',
     );
+  const sealedA = positionOf('A');
+  const sealedB = positionOf('B');
   const reveal: RevealStep | null =
     collab.phase === 'sealing' &&
-    seats.every((seat) => positionOf(seat) !== undefined && positionTurnDone(seat))
-      ? { revealedAt: now, echo: false }
+    sealedA !== undefined &&
+    sealedB !== undefined &&
+    seats.every(positionTurnDone)
+      ? { revealedAt: now, echo: echo(sealedA, sealedB).echo }
       : null;
 
   const storedGapIds = new Set(

@@ -29,7 +29,7 @@ const taskRules: Readonly<Record<ModelTurnKind, readonly string[]>> = {
 
 const modeRule = (mode: ReviewMode): string =>
   mode === 'devils-advocate'
-    ? 'The two sealed positions agree too closely: argue the strongest case against your own side.'
+    ? "Devil's advocate: attack the stance both sides share, citing evidence neither side's claims cite."
     : 'Argue from your own evidence.';
 
 /**
