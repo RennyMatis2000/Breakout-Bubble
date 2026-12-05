@@ -1,5 +1,5 @@
 import { briefCandidates, isBriefKind, rankObjects, workItemIdOf, workItemTarget } from './brief';
-import { evidenceLimits } from './budget';
+import { evidenceLimits, promptBudget } from './budget';
 import { crosses, crossing, isShared, otherSeat, sharedReaders } from './sharing';
 import type {
   BriefItemStatus,
@@ -65,7 +65,7 @@ export type VisibleResult =
   | { readonly ok: true; readonly view: VisibleView }
   | { readonly ok: false; readonly reason: VisibleRefusal };
 
-/** The longest title a view carries; excerpts are cut to `evidenceLimits` (the brief and work item to `briefExcerptChars`, the card to `cardChars`, the rest of the lens to `lensExcerptChars`). */
+/** The longest title a view carries; excerpts are cut to `evidenceLimits` (the brief and work item to `briefExcerptChars`, the card to `cardChars` and short enough that its id, title and excerpt fit the card's share of `promptBudget`, which `budgetPrompt` never trims, the rest of the lens to `lensExcerptChars`). */
 export const visibleLimits = { titleChars: 200 } as const;
 
 const keptStatuses: readonly BriefItemStatus[] = ['proposed', 'approved', 'withheld'];
@@ -80,6 +80,17 @@ const toVisible = (row: EvidenceObject, excerptChars: number): VisibleObject =>
     title: row.title.slice(0, visibleLimits.titleChars),
     excerpt: row.excerpt.slice(0, excerptChars),
   }) as VisibleObject;
+
+const cardExcerptChars = (row: EvidenceObject): number =>
+  Math.max(
+    0,
+    Math.min(
+      evidenceLimits.cardChars,
+      promptBudget.card * promptBudget.charsPerToken -
+        row.objectId.length -
+        Math.min(row.title.length, visibleLimits.titleChars),
+    ),
+  );
 
 const firstPerObject = (rows: readonly EvidenceObject[]): readonly EvidenceObject[] => {
   const seen = new Set<ObjectId>();
@@ -217,10 +228,7 @@ export const visibleSet = (state: CollabState, step: VisibleStep): VisibleResult
       own.filter((row) => isBriefKind(row.kind)),
     ),
   ].map((row) =>
-    toVisible(
-      row,
-      row.kind === 'card' ? evidenceLimits.cardChars : evidenceLimits.lensExcerptChars,
-    ),
+    toVisible(row, row.kind === 'card' ? cardExcerptChars(row) : evidenceLimits.lensExcerptChars),
   );
 
   const position = state.positions.find((row) => row.collabId === collab.id && row.seat === seat);
