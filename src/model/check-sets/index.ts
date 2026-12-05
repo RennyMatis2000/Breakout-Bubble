@@ -1,4 +1,5 @@
 import type { ModelTurnKind, PersonaId, RecordedReply, ReviewMode, ScenarioId } from '../../domain';
+import heldAnswer from './held-answer.json';
 import heldGap from './held-gap.json';
 import invalidPosition from './invalid-position.json';
 
@@ -9,6 +10,7 @@ import invalidPosition from './invalid-position.json';
  * does not parse.
  */
 export const checkSetFiles: Readonly<Record<string, unknown>> = {
+  'held-answer': heldAnswer,
   'held-gap': heldGap,
   'invalid-position': invalidPosition,
 };

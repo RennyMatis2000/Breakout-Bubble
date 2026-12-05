@@ -154,6 +154,7 @@ export const makeCore = (ports: Ports, options: EngineOptions = {}): Core => {
         continue;
       }
       if (step.gaps.length > 0) await store.insert('gap', step.gaps);
+      if (step.asks.length > 0) await store.insert('ask', step.asks);
       if (step.holds.length > 0) await store.insert('hold', step.holds);
       for (const entry of step.log) await store.appendLog(entry);
       let repaired = 0;
@@ -169,6 +170,7 @@ export const makeCore = (ports: Ports, options: EngineOptions = {}): Core => {
         step.insertTurns.length > 0 ||
         step.resumeTurns.length > 0 ||
         step.gaps.length > 0 ||
+        step.asks.length > 0 ||
         step.holds.length > 0 ||
         step.repairTurns.length > 0
       ) {

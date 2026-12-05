@@ -1,3 +1,4 @@
+import { answerTurnIdOf } from '../domain';
 import type {
   Collab,
   CollabId,
@@ -256,6 +257,14 @@ export class InMemoryStore implements CollabStore {
   }
 
   private resultStored(turn: Row): boolean {
+    if (turn['kind'] === 'answer') {
+      return this.tables.ask.some(
+        (ask) =>
+          ask.collabId === turn['collabId'] &&
+          answerTurnIdOf(ask.id) === turn['id'] &&
+          ask.status !== 'open',
+      );
+    }
     const results: readonly { collabId: string; seat: string }[] =
       turn['kind'] === 'position'
         ? this.tables.position

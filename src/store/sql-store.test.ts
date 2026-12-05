@@ -31,26 +31,26 @@ describe('positionWhileLeased', () => {
 });
 
 describe('updateStatement', () => {
-  it('guards a turn update on no stored position or review of its collab and seat', () => {
+  it('guards a turn update on no stored position or review of its collab and seat, and for an answer turn on its ask still open', () => {
     const { query, params } = updateStatement(
       'turn',
       { id: 'c1:position:A', status: 'running', noStoredResult: true },
       { status: 'failed' },
     );
     expect(query).toBe(
-      "UPDATE `turn` SET `status` = ? WHERE `id` <=> ? AND `status` <=> ? AND NOT EXISTS (SELECT 1 FROM `position` WHERE `turn`.`kind` = 'position' AND `position`.`collab_id` = `turn`.`collab_id` AND `position`.`seat` = `turn`.`seat`) AND NOT EXISTS (SELECT 1 FROM `review` WHERE `turn`.`kind` = 'review' AND `review`.`collab_id` = `turn`.`collab_id` AND `review`.`seat` = `turn`.`seat`)",
+      "UPDATE `turn` SET `status` = ? WHERE `id` <=> ? AND `status` <=> ? AND NOT EXISTS (SELECT 1 FROM `position` WHERE `turn`.`kind` = 'position' AND `position`.`collab_id` = `turn`.`collab_id` AND `position`.`seat` = `turn`.`seat`) AND NOT EXISTS (SELECT 1 FROM `review` WHERE `turn`.`kind` = 'review' AND `review`.`collab_id` = `turn`.`collab_id` AND `review`.`seat` = `turn`.`seat`) AND NOT EXISTS (SELECT 1 FROM `ask` WHERE `turn`.`kind` = 'answer' AND `ask`.`collab_id` = `turn`.`collab_id` AND CONCAT(`ask`.`id`, ':answer') = `turn`.`id` AND `ask`.`status` <> 'open')",
     );
     expect(params).toEqual(['failed', 'c1:position:A', 'running']);
   });
 
-  it('guards the repair of a failed turn on its stored position or review', () => {
+  it('guards the repair of a failed turn on its stored position or review, or its ask no longer open', () => {
     const { query, params } = updateStatement(
       'turn',
       { id: 'c1:position:A', status: 'failed', hasStoredResult: true },
       { status: 'done' },
     );
     expect(query).toBe(
-      "UPDATE `turn` SET `status` = ? WHERE `id` <=> ? AND `status` <=> ? AND (EXISTS (SELECT 1 FROM `position` WHERE `turn`.`kind` = 'position' AND `position`.`collab_id` = `turn`.`collab_id` AND `position`.`seat` = `turn`.`seat`) OR EXISTS (SELECT 1 FROM `review` WHERE `turn`.`kind` = 'review' AND `review`.`collab_id` = `turn`.`collab_id` AND `review`.`seat` = `turn`.`seat`))",
+      "UPDATE `turn` SET `status` = ? WHERE `id` <=> ? AND `status` <=> ? AND (EXISTS (SELECT 1 FROM `position` WHERE `turn`.`kind` = 'position' AND `position`.`collab_id` = `turn`.`collab_id` AND `position`.`seat` = `turn`.`seat`) OR EXISTS (SELECT 1 FROM `review` WHERE `turn`.`kind` = 'review' AND `review`.`collab_id` = `turn`.`collab_id` AND `review`.`seat` = `turn`.`seat`) OR EXISTS (SELECT 1 FROM `ask` WHERE `turn`.`kind` = 'answer' AND `ask`.`collab_id` = `turn`.`collab_id` AND CONCAT(`ask`.`id`, ':answer') = `turn`.`id` AND `ask`.`status` <> 'open'))",
     );
     expect(params).toEqual(['done', 'c1:position:A', 'failed']);
   });
