@@ -1,0 +1,578 @@
+import { describe, expect, it } from 'vitest';
+import { visibleSet } from '../domain';
+import type {
+  ModelCall,
+  ModelOutcome,
+  ModelPing,
+  NewLogEntry,
+  ObjectId,
+  OpenLenses,
+  LensObject,
+  PanelView,
+  SeatId,
+} from '../domain';
+import { createLogger } from '../log';
+import {
+  FaultyStore,
+  FixedClock,
+  InjectedCrash,
+  InlineQueue,
+  InMemoryStore,
+  RecordingNotifier,
+  RecordingPublisher,
+} from '../testing';
+import { createTurnsWorker } from '../turns';
+import type { Actor } from './api';
+import { createEngine, createTurnWork } from './ports';
+import type { ClaimedTurn, ModelAdapter, Ports, TurnEvent } from './ports';
+
+type Answer = (seat: SeatId, nth: number) => ModelOutcome;
+
+class SeatModel implements ModelAdapter {
+  readonly calls: { readonly seat: SeatId; readonly call: ModelCall }[] = [];
+  answer: Answer;
+
+  constructor(answer: Answer) {
+    this.answer = answer;
+  }
+
+  call(call: ModelCall): Promise<ModelOutcome> {
+    const seat: SeatId = call.turnId.endsWith(':A') ? 'A' : 'B';
+    const nth = this.callsOf(seat);
+    this.calls.push({ seat, call });
+    return Promise.resolve(this.answer(seat, nth));
+  }
+
+  callsOf(seat: SeatId): number {
+    return this.calls.filter((entry) => entry.seat === seat).length;
+  }
+
+  ping(): Promise<ModelPing> {
+    return Promise.resolve({ routes: [], activeCheckSet: null });
+  }
+}
+
+const output = (stance: string, claims: readonly { text: string; citations: string[] }[]) =>
+  ({
+    status: 'output',
+    route: 'cloudflare',
+    output: { stance, claims },
+    tokensIn: 120,
+    tokensOut: 40,
+  }) as const satisfies ModelOutcome;
+
+const replies: Readonly<Record<SeatId, ModelOutcome>> = {
+  A: output('Ship it behind a flag', [
+    { text: 'Every rollout step keeps a flag to turn it off', citations: ['confluence:100'] },
+    { text: 'There is a reason Alex keeps to himself', citations: ['confluence:101'] },
+  ]),
+  B: output('Wait one sprint', [
+    { text: 'Nobody has run the load test yet', citations: ['confluence:200'] },
+  ]),
+};
+
+const outsideReply = output('Ship it', [
+  { text: 'An object nobody showed me', citations: ['confluence:999'] },
+]);
+
+const valid: Answer = (seat) => replies[seat];
+
+const lensObject = (
+  objectId: ObjectId,
+  title: string,
+  excerpt: string,
+  linked: boolean,
+): LensObject => ({
+  objectId,
+  seedKey: null,
+  kind: objectId.startsWith('jira:') ? 'work_item' : 'page',
+  title,
+  excerpt,
+  sourceUrl: `https://example.invalid/${objectId}`,
+  linkedToWorkItem: linked,
+  restricted: false,
+  parentWorkItemKey: null,
+});
+
+const workItem = lensObject('jira:KAN-1', 'Settings sync rollout', 'Roll out settings sync.', true);
+
+const demoLenses: OpenLenses = {
+  kind: 'demo',
+  scenarioId: 'settings-sync',
+  workItem,
+  assignee: null,
+  initiator: {
+    persona: 'alex',
+    displayName: 'Alex',
+    domain: 'product',
+    lens: {
+      objects: [
+        lensObject('confluence:100', 'Settings sync rollout plan', 'Each step has a flag.', true),
+        lensObject('confluence:101', 'Quarter budget memo', 'Spend is capped at forty.', false),
+      ],
+      cardStatus: 'missing',
+    },
+    readableByOther: ['confluence:100'],
+  },
+  other: {
+    persona: 'sam',
+    displayName: 'Sam',
+    domain: 'backend',
+    lens: {
+      objects: [
+        lensObject('confluence:200', 'Settings sync load test', 'Load test pending.', true),
+        lensObject('confluence:201', 'Pager rota', 'On call next week.', false),
+      ],
+      cardStatus: 'missing',
+    },
+    readableByOther: ['confluence:200'],
+  },
+};
+
+const asA: Actor = { accountId: 'acc-1', actAs: 'A' };
+const asB: Actor = { accountId: 'acc-1', actAs: 'B' };
+const collabId = 'c1';
+const eventOf = (seat: SeatId): TurnEvent => ({ collabId, turnId: `${collabId}:position:${seat}` });
+const neverRead = (): Promise<never> => Promise.reject(new Error('lens-read-not-allowed'));
+
+const setup = (answer: Answer = valid, startsPerDay = 3) => {
+  const clock = new FixedClock('2026-12-05T09:00:00.000Z');
+  const memory = new InMemoryStore();
+  const store = new FaultyStore(memory);
+  const queue = new InlineQueue(clock);
+  const notifier = new RecordingNotifier();
+  const model = new SeatModel(answer);
+  const ports: Ports = {
+    store,
+    queue,
+    notifier,
+    clock,
+    model,
+    publisher: new RecordingPublisher(),
+  };
+  let ids = 0;
+  const logger = createLogger(() => undefined);
+  const options = {
+    logger,
+    startsPerDay,
+    newId: () => {
+      ids += 1;
+      return `c${String(ids)}`;
+    },
+  };
+  const engine = createEngine(ports, {}, options);
+  const work = createTurnWork(ports, options);
+  let leases = 0;
+  const worker = createTurnsWorker({
+    work,
+    model,
+    logger,
+    newLeaseToken: () => {
+      leases += 1;
+      return `lease-${String(leases)}`;
+    },
+  });
+  const turn = (seat: SeatId) => {
+    const found = memory.rows('turn', { id: eventOf(seat).turnId })[0];
+    if (found === undefined) throw new Error(`no turn for ${seat}`);
+    return found;
+  };
+  const stateOf = async () => {
+    const state = await memory.load(collabId);
+    if (state === null) throw new Error('no collab');
+    return state;
+  };
+  const panel = (actor: Actor): Promise<PanelView> =>
+    engine.panel({ workItemKey: 'KAN-1', collabId, actor });
+  const claim = async (seat: SeatId, leaseToken: string): Promise<ClaimedTurn> => {
+    const start = await work.begin(eventOf(seat), leaseToken);
+    if (start.kind !== 'claimed') throw new Error(`expected a claim, got ${start.kind}`);
+    return start.turn;
+  };
+  const seal = async () => {
+    const opened = await engine.openCollab({
+      workItemKey: 'KAN-1',
+      actor: asA,
+      other: { kind: 'persona', persona: 'sam' },
+      readLenses: () => Promise.resolve(demoLenses),
+    });
+    expect(opened).toMatchObject({ ok: true, collabId, phase: 'briefing' });
+    const approved = await engine.approveBrief({
+      collabId,
+      actor: asA,
+      removedObjectIds: [],
+      readLenses: neverRead,
+    });
+    expect(approved).toMatchObject({ ok: true, phase: 'sealing' });
+  };
+  return {
+    clock,
+    memory,
+    store,
+    queue,
+    notifier,
+    model,
+    engine,
+    work,
+    worker,
+    turn,
+    stateOf,
+    panel,
+    claim,
+    seal,
+  };
+};
+
+const effectKeys = (entries: readonly { effectKey: string }[]) =>
+  entries.map((entry) => entry.effectKey);
+
+const expectLogOnce = (entries: readonly { effectKey: string }[]) => {
+  const keys = effectKeys(entries);
+  expect(new Set(keys).size).toBe(keys.length);
+};
+
+const isLogOf =
+  (effectKey: string) =>
+  ({ method, args }: { method: string; args: readonly unknown[] }) =>
+    method === 'appendLog' && (args[0] as NewLogEntry).effectKey === effectKey;
+
+const peerSees = async (h: ReturnType<typeof setup>): Promise<readonly string[]> => {
+  const view = visibleSet(await h.stateOf(), { kind: 'review', seat: 'B' });
+  if (!view.ok) throw new Error(view.reason);
+  return view.view.otherClaims.map((item) => item.id);
+};
+
+const claimsOf = (view: PanelView, seat: SeatId) => {
+  if (view.phase !== 'reviewing') throw new Error(`expected reviewing, got ${view.phase}`);
+  return view.positions[seat].claims;
+};
+
+describe('the sealed round', () => {
+  it('reveals at most once when both positions finish together and deliveries repeat (RevealAtMostOnce)', async () => {
+    const h = setup();
+    await h.seal();
+    const outcomes = await Promise.all([
+      h.worker(eventOf('A')),
+      h.worker(eventOf('B')),
+      h.worker(eventOf('A')),
+      h.worker(eventOf('B')),
+    ]);
+    await Promise.all([h.panel(asA), h.panel(asB), h.work.ensureFollowUps(collabId)]);
+    const state = await h.stateOf();
+    expect(outcomes.filter((outcome) => outcome.status === 'retry')).toHaveLength(2);
+    expect(state.collab).toMatchObject({ phase: 'reviewing', version: 3 });
+    expect(h.model.calls).toHaveLength(2);
+    expect(effectKeys(state.log).filter((key) => key === 'reveal')).toHaveLength(1);
+    const reviewing = h.notifier.notices.filter((notice) => notice.phase === 'reviewing');
+    expect(new Set(reviewing.map((notice) => notice.version))).toEqual(new Set([3]));
+    expectLogOnce(state.log);
+  });
+
+  it('logs a position whose log append crashed before the turn was marked done (Fix A)', async () => {
+    const h = setup();
+    await h.seal();
+    h.store.crashAt({ match: isLogOf('position:A'), when: 'before' });
+    const report = await h.queue.drain(h.worker);
+    const state = await h.stateOf();
+    expect(report.crashed).toBe(1);
+    expect(h.model.callsOf('A')).toBe(1);
+    expect(h.turn('A')).toMatchObject({ status: 'done' });
+    expect(effectKeys(state.log)).toEqual(
+      expect.arrayContaining(['position:A', 'position:B', 'reveal']),
+    );
+    expectLogOnce(state.log);
+  });
+
+  it('never makes a third model call when the second attempt dies holding its lease (Fix B)', async () => {
+    const h = setup((seat, nth) => {
+      if (seat === 'B') return replies.B;
+      if (nth === 0) return outsideReply;
+      throw new Error('consumer died mid-call');
+    });
+    await h.seal();
+    await h.queue.drain(h.worker);
+    expect(h.model.callsOf('A')).toBe(2);
+    expect(h.turn('A')).toMatchObject({ status: 'failed', attempts: 2, leaseToken: null });
+    expect(h.turn('A').errorCode).toMatch(/^reply:claims\[0\]\.citations\[0\]/);
+    expect((await h.stateOf()).collab.phase).toBe('sealing');
+  });
+
+  it('ignores every write of a stale consumer whose lease another delivery took (collab_nofence2)', async () => {
+    const h = setup();
+    await h.seal();
+    const stale = await h.claim('A', 'lease-stale');
+    h.memory.expireLeases();
+    const fresh = await h.claim('A', 'lease-fresh');
+    expect(fresh.attempt).toBe(2);
+    await h.work.finish(stale, { outcome: outsideReply, objectIds: [] });
+    await h.work.finish(stale, {
+      outcome: { status: 'rate-limited', route: 'groq', retryAfterSeconds: 30 },
+      objectIds: [],
+    });
+    expect(h.turn('A')).toMatchObject({
+      status: 'running',
+      leaseToken: 'lease-fresh',
+      attempts: 2,
+    });
+    await h.work.finish(fresh, { outcome: replies.A, objectIds: [] });
+    await h.work.finish(stale, { outcome: replies.B, objectIds: [] });
+    expect(h.turn('A')).toMatchObject({ status: 'done', attempts: 2, errorCode: null });
+    expect(h.memory.rows('position', { seat: 'A' })[0]?.stance).toBe('Ship it behind a flag');
+  });
+
+  it('completes a turn whose result was saved before its consumer died, never failing it (collab_failedpos)', async () => {
+    const h = setup();
+    await h.seal();
+    h.store.crashAt({
+      match: ({ method, table, args }) =>
+        method === 'insert' && table === 'position' && JSON.stringify(args).includes('"A"'),
+      when: 'after',
+    });
+    const report = await h.queue.drain(h.worker);
+    expect(report.crashed).toBe(1);
+    expect(h.model.callsOf('A')).toBe(1);
+    expect(h.turn('A')).toMatchObject({ status: 'done', attempts: 2, errorCode: null });
+    expect((await h.stateOf()).collab.phase).toBe('reviewing');
+  });
+
+  it('finishes a stored result after the second attempt’s lease expired without a third call', async () => {
+    const h = setup((seat, nth) => (seat === 'A' && nth === 0 ? outsideReply : replies[seat]));
+    await h.seal();
+    h.store.crashAt({
+      match: ({ method, table, args }) =>
+        method === 'insert' && table === 'position' && JSON.stringify(args).includes('"A"'),
+      when: 'after',
+    });
+    const report = await h.queue.drain(h.worker);
+    expect(report.crashed).toBe(1);
+    expect(h.model.callsOf('A')).toBe(2);
+    expect(h.turn('A')).toMatchObject({ status: 'done', attempts: 2 });
+    expect((await h.stateOf()).collab.phase).toBe('reviewing');
+  });
+
+  it('builds no position prompt from the other seat’s position (NoEarlyPositionInPrompt)', async () => {
+    const h = setup();
+    await h.seal();
+    await h.worker(eventOf('A'));
+    expect(h.memory.rows('position')).toHaveLength(1);
+    await h.worker(eventOf('B'));
+    const bCall = h.model.calls.find((entry) => entry.seat === 'B')?.call;
+    const prompt = `${bCall?.prompt.system ?? ''}\n${bCall?.prompt.user ?? ''}`;
+    expect(bCall).toBeDefined();
+    expect(prompt).not.toContain('Ship it behind a flag');
+    expect(prompt).not.toContain('Every rollout step keeps a flag');
+    expect(prompt).not.toContain('confluence:101');
+    expect(prompt).toContain('`jira-comment:10001`');
+    expect(h.turn('B').objectIds).not.toContain('confluence:101');
+  });
+
+  it('keeps a sealed position as first stored against a later reply or Retry (SealedPositionImmutable)', async () => {
+    const h = setup();
+    await h.seal();
+    const stale = await h.claim('A', 'lease-stale');
+    h.memory.expireLeases();
+    await h.queue.drain(h.worker);
+    const sealed = h.memory.rows('position');
+    const log = (await h.stateOf()).log;
+    await h.work.finish(stale, {
+      outcome: output('Changed my mind', [{ text: 'New', citations: ['jira:KAN-1'] }]),
+      objectIds: [],
+    });
+    const retried = await h.engine.retryTurn({ collabId, actor: asA, turnId: eventOf('A').turnId });
+    expect(retried).toMatchObject({ ok: true, phase: 'reviewing' });
+    expect(h.memory.rows('position')).toEqual(sealed);
+    expect((await h.stateOf()).log).toEqual(log);
+    expect(h.turn('A').status).toBe('done');
+  });
+
+  it('reads no lens of the invitee before they accept, and none on a demo approve (OptInBeforeLensRead)', async () => {
+    const h = setup();
+    const reads: string[] = [];
+    const opened = await h.engine.openCollab({
+      workItemKey: 'KAN-1',
+      actor: { accountId: 'acc-1', actAs: null },
+      other: { kind: 'account', accountId: 'acc-2' },
+      readLenses: (request) => {
+        reads.push(`open:${request.initiator}`);
+        return Promise.resolve({
+          kind: 'real',
+          workItem,
+          assignee: null,
+          initiator: {
+            displayName: 'Ana',
+            lens: { objects: demoLenses.initiator.lens.objects, cardStatus: 'missing' },
+          },
+          other: { accountId: 'acc-2', displayName: 'Ben' },
+        });
+      },
+    });
+    expect(opened).toMatchObject({ ok: true, phase: 'invited' });
+    const accept = (accountId: string) =>
+      h.engine.acceptInvite({
+        collabId,
+        actor: { accountId, actAs: null },
+        readLenses: (request) => {
+          reads.push(`accept:${request.invitee}`);
+          return Promise.resolve({
+            invitee: { objects: demoLenses.other.lens.objects, cardStatus: 'missing' },
+            initiatorReadable: ['confluence:100'],
+          });
+        },
+      });
+    expect(await accept('acc-1')).toMatchObject({ ok: false, error: { code: 'not-allowed' } });
+    expect(await accept('acc-3')).toMatchObject({ ok: false, error: { code: 'not-allowed' } });
+    const early = await h.engine.approveBrief({
+      collabId,
+      actor: { accountId: 'acc-1', actAs: null },
+      removedObjectIds: [],
+      readLenses: neverRead,
+    });
+    expect(early).toMatchObject({ ok: false, error: { code: 'wrong-phase' } });
+    expect(reads).toEqual(['open:acc-1']);
+    expect(h.memory.rows('evidence', { seat: 'B' })).toEqual([]);
+    expect(h.memory.rows('seat', { seat: 'B' })[0]?.cardStatus).toBeNull();
+    expect(h.memory.rows('turn')).toEqual([]);
+
+    expect(await accept('acc-2')).toMatchObject({ ok: true, phase: 'briefing' });
+    expect(reads).toEqual(['open:acc-1', 'accept:acc-2']);
+    expect(h.memory.rows('evidence', { seat: 'B' }).length).toBeGreaterThan(0);
+
+    const demo = await h.engine.openCollab({
+      workItemKey: 'KAN-1',
+      actor: asA,
+      other: { kind: 'persona', persona: 'sam' },
+      readLenses: () => Promise.resolve(demoLenses),
+    });
+    if (!demo.ok) throw new Error(demo.error.code);
+    const approved = await h.engine.approveBrief({
+      collabId: demo.collabId,
+      actor: asA,
+      removedObjectIds: [],
+      readLenses: (request) => {
+        reads.push(`approve:${request.initiator}`);
+        return Promise.resolve({ inviteeReadable: [] });
+      },
+    });
+    expect(approved).toMatchObject({ ok: true, phase: 'sealing' });
+    expect(reads).toEqual(['open:acc-1', 'accept:acc-2']);
+  });
+
+  it('gives the attempt back when the route is rate-limited', async () => {
+    const h = setup((seat, nth) =>
+      seat === 'A' && nth === 0
+        ? { status: 'rate-limited', route: 'groq', retryAfterSeconds: 30 }
+        : replies[seat],
+    );
+    await h.seal();
+    const report = await h.queue.drain(h.worker);
+    expect(report.retried).toBeGreaterThanOrEqual(1);
+    expect(h.model.callsOf('A')).toBe(2);
+    expect(h.turn('A')).toMatchObject({ status: 'done', attempts: 1, errorCode: null });
+  });
+
+  it('waits for quota until the next UTC day, then resumes the turn', async () => {
+    const h = setup((seat, nth) =>
+      seat === 'A' && nth === 0 ? { status: 'quota-spent' } : replies[seat],
+    );
+    await h.seal();
+    await h.queue.drain(h.worker);
+    expect(h.turn('A')).toMatchObject({ status: 'waiting_quota', attempts: 0 });
+    h.clock.advance(14 * 3_600_000);
+    await h.panel(asA);
+    expect(h.turn('A').status).toBe('waiting_quota');
+    expect(h.queue.waiting).toEqual([]);
+    h.clock.advance(3_600_000);
+    await h.panel(asA);
+    expect(h.turn('A')).toMatchObject({ status: 'queued', waitingSince: null });
+    await h.queue.drain(h.worker);
+    expect(h.turn('A')).toMatchObject({ status: 'done', attempts: 1 });
+    expect((await h.stateOf()).collab.phase).toBe('reviewing');
+  });
+
+  it('appends each missing log entry once when readers repair it in parallel', async () => {
+    const h = setup();
+    await h.seal();
+    await h.worker(eventOf('A'));
+    h.store.crashAt({ match: isLogOf('reveal'), when: 'before' });
+    await expect(h.worker(eventOf('B'))).rejects.toBeInstanceOf(InjectedCrash);
+    expect(effectKeys((await h.stateOf()).log)).not.toContain('reveal');
+    await Promise.all([
+      h.panel(asA),
+      h.panel(asB),
+      h.work.ensureFollowUps(collabId),
+      h.work.ensureFollowUps(collabId),
+    ]);
+    const { log } = await h.stateOf();
+    expect(effectKeys(log).filter((key) => key === 'reveal')).toHaveLength(1);
+    expectLogOnce(log);
+  });
+
+  it('pushes a queued turn again when its push was lost (NoQueuedTurnStranded)', async () => {
+    const h = setup();
+    h.queue.dropNextPushes(2);
+    await h.seal();
+    expect(h.queue.dropped).toHaveLength(2);
+    await h.queue.drain(h.worker);
+    expect(h.turn('A').status).toBe('queued');
+    h.clock.advance(61_000);
+    await h.panel(asA);
+    await h.queue.drain(h.worker);
+    expect([h.turn('A').status, h.turn('B').status]).toEqual(['done', 'done']);
+    expect((await h.stateOf()).collab.phase).toBe('reviewing');
+  });
+
+  it('holds a claim citing its author’s private object at the reveal, so the peer never sees it', async () => {
+    const h = setup();
+    await h.seal();
+    await h.queue.drain(h.worker);
+    expect(h.memory.rows('hold')).toEqual([
+      expect.objectContaining({ itemKind: 'claim', itemId: 'A:1', seat: 'A', status: 'held' }),
+    ]);
+    expect(await peerSees(h)).toEqual(['A:0']);
+    const forB = claimsOf(await h.panel(asB), 'A');
+    expect(forB.map((item) => item.visibility)).toEqual(['visible', 'withheld']);
+    const forA = claimsOf(await h.panel(asA), 'A');
+    expect(forA.map((item) => item.visibility)).toEqual(['visible', 'visible']);
+  });
+
+  it('keeps the held claim from the peer when the reveal’s hold rows were lost and the peer reads first', async () => {
+    const h = setup();
+    await h.seal();
+    await h.worker(eventOf('A'));
+    h.store.crashAt({
+      match: ({ method, table }) => method === 'insert' && table === 'hold',
+      when: 'before',
+    });
+    await expect(h.worker(eventOf('B'))).rejects.toBeInstanceOf(InjectedCrash);
+    expect((await h.stateOf()).collab.phase).toBe('reviewing');
+    expect(h.memory.rows('hold')).toEqual([]);
+    expect(await peerSees(h)).toEqual(['A:0']);
+    const forB = claimsOf(await h.panel(asB), 'A');
+    expect(forB.map((item) => item.visibility)).toEqual(['visible', 'withheld']);
+    expect(h.memory.rows('hold')).toEqual([
+      expect.objectContaining({ itemId: 'A:1', status: 'held' }),
+    ]);
+  });
+
+  it('refuses a Retry once the day’s starts are spent, and allows it after 00:00 UTC', async () => {
+    const h = setup((seat, nth) => (seat === 'A' && nth < 2 ? outsideReply : replies[seat]), 1);
+    await h.seal();
+    await h.queue.drain(h.worker);
+    expect(h.turn('A')).toMatchObject({ status: 'failed', attempts: 2 });
+    const input = { collabId, actor: asA, turnId: eventOf('A').turnId };
+    expect(await h.engine.retryTurn(input)).toEqual({
+      ok: false,
+      error: {
+        code: 'budget-spent',
+        message: "The site's breakouts for today are spent; Retry is available after 00:00 UTC.",
+        retryAt: '2026-12-06T00:00:00.000Z',
+      },
+    });
+    expect(h.turn('A').status).toBe('failed');
+    h.clock.advance(15 * 3_600_000);
+    expect(await h.engine.retryTurn(input)).toMatchObject({ ok: true, phase: 'sealing' });
+    await h.queue.drain(h.worker);
+    expect(h.turn('A')).toMatchObject({ status: 'done', attempts: 1 });
+    expect((await h.stateOf()).collab.phase).toBe('reviewing');
+  });
+});
