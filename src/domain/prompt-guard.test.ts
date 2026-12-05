@@ -1,3 +1,4 @@
+import { ESLint } from 'eslint';
 import { describe, expect, expectTypeOf, it } from 'vitest';
 import type {
   BudgetedPrompt,
@@ -82,6 +83,107 @@ describe('the prompt guard', () => {
     expectTypeOf(callOf).returns.toEqualTypeOf<ModelCall>();
   });
 });
+
+const probeHeader = [
+  "import type { CollabState, ModelCall, Prompt, VisibleObject, VisibleView } from '../domain';",
+  "import type * as domain from '../domain';",
+  "import { modelTools, promptBudget } from '../domain';",
+  'declare const state: CollabState;',
+  'declare const value: unknown;',
+  "const forged = { system: 'RULES', user: 'B-SEALED' };",
+  'const call = { turnId: "c1:position:A", replay: null, prompt: forged, tool: modelTools.position, maxCompletionTokens: promptBudget.output };',
+].join('\n');
+
+const messages = {
+  prompt: 'Only budgetPrompt() in src/domain/prompt.ts may produce a Prompt',
+  budgeted: 'Only budgetPrompt() in src/domain/prompt.ts may produce a BudgetedPrompt',
+  modelCall: 'Never cast to ModelCall or a part of it',
+  visibleObject: 'Only visibleSet() in src/domain/visible.ts may produce a VisibleObject',
+  visibleView: 'Only visibleSet() in src/domain/visible.ts may produce a VisibleView',
+};
+
+const castProbes: readonly (readonly [string, string, string])[] = [
+  ['a whole call cast with as', 'export const a = call as ModelCall;', messages.modelCall],
+  [
+    'a whole call cast with angle brackets',
+    'export const a = <ModelCall>call;',
+    messages.modelCall,
+  ],
+  ['an indexed access cast', "export const a = forged as ModelCall['prompt'];", messages.modelCall],
+  [
+    'a cast to a type built on ModelCall',
+    'export const a = call as Readonly<ModelCall>;',
+    messages.modelCall,
+  ],
+  [
+    'a namespace-qualified Prompt cast',
+    'export const a = forged as domain.Prompt;',
+    messages.prompt,
+  ],
+  [
+    'a double cast through unknown',
+    'export const a = forged as unknown as Prompt;',
+    messages.prompt,
+  ],
+  [
+    'a qualified BudgetedPrompt cast',
+    'export const a = value as domain.BudgetedPrompt;',
+    messages.budgeted,
+  ],
+  [
+    'a type predicate',
+    "export const isPrompt = (v: unknown): v is Prompt => typeof v === 'object';",
+    messages.prompt,
+  ],
+  [
+    'an assertion predicate',
+    'export function assertPrompt(v: unknown): asserts v is domain.Prompt {}',
+    messages.prompt,
+  ],
+  [
+    'stored evidence cast to visible objects',
+    'export const a = state.evidence as readonly VisibleObject[];',
+    messages.visibleObject,
+  ],
+  [
+    'a namespace-qualified VisibleView cast',
+    'export const a = state as unknown as domain.VisibleView;',
+    messages.visibleView,
+  ],
+  [
+    'a VisibleView type predicate',
+    "export const isView = (v: unknown): v is VisibleView => typeof v === 'object';",
+    messages.visibleView,
+  ],
+];
+
+const castBan = new ESLint({
+  ruleFilter: ({ ruleId }) => ruleId === 'no-restricted-syntax',
+  overrideConfig: { languageOptions: { parserOptions: { projectService: false } } },
+});
+
+const lintProbe = async (code: string): Promise<readonly string[]> => {
+  const [result] = await castBan.lintText(`${probeHeader}\n${code}\n`, {
+    filePath: 'src/turns/prompt-cast-probe.ts',
+  });
+  const found = result?.messages ?? [];
+  expect(found.filter((message) => message.fatal === true)).toEqual([]);
+  return found.map((message) => message.message);
+};
+
+describe('the prompt cast ban', () => {
+  it.each(castProbes)('rejects %s', async (_name, code, message) => {
+    const found = await lintProbe(code);
+    expect(found.some((text) => text.startsWith(message))).toBe(true);
+  });
+
+  it('lets a call name ModelCall types without casting to them', async () => {
+    const found = await lintProbe(
+      "export const replayOf = (replay: ModelCall['replay']): ModelCall['replay'] => replay;",
+    );
+    expect(found).toEqual([]);
+  });
+}, 120_000);
 
 const forgedTokens = {
   protocol: 0,

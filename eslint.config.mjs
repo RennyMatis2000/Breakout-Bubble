@@ -19,22 +19,38 @@ const publishGlobalNeedsToken = [
       'publishGlobal takes (channel, payload, { token }): pass a signed Realtime token as `token` in an options object written in the call.',
   }));
 
-const visibleViewIsBuiltOnlyByDomain = [
-  {
-    selector: "TSAsExpression[typeAnnotation.typeName.name='VisibleView']",
-    message: 'Only visibleSet() in src/domain/visible.ts may produce a VisibleView.',
-  },
-  {
-    selector: "TSTypeAssertion[typeAnnotation.typeName.name='VisibleView']",
-    message: 'Only visibleSet() in src/domain/visible.ts may produce a VisibleView.',
-  },
-];
+const typeNamed = (name) =>
+  `TSTypeReference:matches([typeName.name='${name}'], [typeName.right.name='${name}'])`;
 
-const promptsAreBuiltOnlyByBudgetPrompt = ['Prompt', 'BudgetedPrompt'].flatMap((name) =>
-  ['TSAsExpression', 'TSTypeAssertion'].map((node) => ({
-    selector: `${node}[typeAnnotation.typeName.name='${name}']`,
-    message: `Only budgetPrompt() in src/domain/prompt.ts may produce a ${name}: build it from a VisibleView.`,
-  })),
+const noCastTo = (names, message) =>
+  names.flatMap((name) =>
+    ['TSAsExpression', 'TSTypeAssertion', 'TSTypePredicate'].flatMap((node) => [
+      { selector: `${node} > ${typeNamed(name)}.typeAnnotation`, message: message(name) },
+      { selector: `${node} > .typeAnnotation ${typeNamed(name)}`, message: message(name) },
+    ]),
+  );
+
+const visibleViewIsBuiltOnlyByDomain = noCastTo(
+  ['VisibleView'],
+  () => 'Only visibleSet() in src/domain/visible.ts may produce a VisibleView.',
+);
+
+const visibleObjectsAreBuiltOnlyByDomain = noCastTo(
+  ['VisibleObject'],
+  () =>
+    'Only visibleSet() in src/domain/visible.ts may produce a VisibleObject: take it from a VisibleView, never cast stored evidence or a literal.',
+);
+
+const promptsAreBuiltOnlyByBudgetPrompt = noCastTo(
+  ['Prompt', 'BudgetedPrompt'],
+  (name) =>
+    `Only budgetPrompt() in src/domain/prompt.ts may produce a ${name}: build it from a VisibleView.`,
+);
+
+const modelCallsCarryOnlyABudgetedPrompt = noCastTo(
+  ['ModelCall'],
+  () =>
+    'Never cast to ModelCall or a part of it: write the call so tsc checks that its prompt is budgetPrompt(view, protocol).prompt.',
 );
 
 const specsWaitForWhatThePageShows = [
@@ -167,7 +183,9 @@ export default defineConfig([
         'error',
         ...publishGlobalNeedsToken,
         ...visibleViewIsBuiltOnlyByDomain,
+        ...visibleObjectsAreBuiltOnlyByDomain,
         ...promptsAreBuiltOnlyByBudgetPrompt,
+        ...modelCallsCarryOnlyABudgetedPrompt,
       ],
     },
   },
@@ -219,7 +237,9 @@ export default defineConfig([
         'error',
         ...publishGlobalNeedsToken,
         ...visibleViewIsBuiltOnlyByDomain,
+        ...visibleObjectsAreBuiltOnlyByDomain,
         ...promptsAreBuiltOnlyByBudgetPrompt,
+        ...modelCallsCarryOnlyABudgetedPrompt,
         ...specsWaitForWhatThePageShows,
       ],
     },
@@ -250,7 +270,9 @@ export default defineConfig([
         'error',
         ...publishGlobalNeedsToken,
         ...visibleViewIsBuiltOnlyByDomain,
+        ...visibleObjectsAreBuiltOnlyByDomain,
         ...promptsAreBuiltOnlyByBudgetPrompt,
+        ...modelCallsCarryOnlyABudgetedPrompt,
         ...domainStaysPure,
       ],
     },
@@ -262,6 +284,7 @@ export default defineConfig([
         'error',
         ...publishGlobalNeedsToken,
         ...promptsAreBuiltOnlyByBudgetPrompt,
+        ...modelCallsCarryOnlyABudgetedPrompt,
         ...domainStaysPure,
       ],
     },
@@ -273,6 +296,8 @@ export default defineConfig([
         'error',
         ...publishGlobalNeedsToken,
         ...visibleViewIsBuiltOnlyByDomain,
+        ...visibleObjectsAreBuiltOnlyByDomain,
+        ...modelCallsCarryOnlyABudgetedPrompt,
         ...domainStaysPure,
       ],
     },
