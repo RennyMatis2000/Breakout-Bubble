@@ -209,6 +209,8 @@ permissions:
     - write:space:confluence
     - read:label:confluence
     - write:label:confluence
+    - read:graph:issue:jira
+    - read:graph:page:confluence
   external:
     fetch:
       backend:

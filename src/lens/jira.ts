@@ -29,6 +29,8 @@ export const jiraLimits = {
 /** The collab's work item as one read returned it. */
 export interface WorkItemRead {
   readonly key: string;
+  /** Its numeric id, or null when the response left it out. */
+  readonly id: string | null;
   readonly summary: string;
   readonly excerpt: string;
   readonly assignee: Assignee | null;
@@ -142,8 +144,10 @@ export const readWorkItem = async (
   });
   if (keyOf(body) !== key) throw new LensError('work-item-moved');
   const fields = field(body, 'fields');
+  const id = text(field(body, 'id'));
   return {
     key,
+    id: isNumericId(id) ? id : null,
     summary: text(field(fields, 'summary')) ?? key,
     excerpt: adfText(field(fields, 'description')),
     assignee: assigneeOf(fields),

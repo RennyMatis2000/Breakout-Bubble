@@ -19,6 +19,8 @@ import { PersonaLensSource, readScenario } from './persona';
 import type { LensRequest, Rest } from './rest';
 import { isWorkItemKey, LensError } from './rest';
 import { isPersona, parseSeedTag } from './tags';
+import type { TeamworkGraphDeps } from './teamwork-graph';
+import { TeamworkGraphLensSource } from './teamwork-graph';
 
 /** What the persona lens needs of a scenario: each persona's name, routing domain and card seed key. */
 export interface LensScenario {
@@ -33,12 +35,21 @@ export interface LensScenario {
   >;
 }
 
-/** What the lens reads need: the REST port, the seeded scenarios and the logger. */
+/** What the lens reads need: the REST port, the seeded scenarios, the logger and, for a real account's lens, Teamwork Graph when it is set up. */
 export interface LensDeps {
   readonly request: LensRequest;
   readonly scenarios: readonly LensScenario[];
   readonly logger: Logger;
+  readonly teamworkGraph?: TeamworkGraphDeps;
 }
+
+const presentUserLens = (
+  rest: Rest,
+  deps: LensDeps,
+): AccountLensSource | TeamworkGraphLensSource => {
+  const account = new AccountLensSource(rest);
+  return TeamworkGraphLensSource.over(rest, account, deps.teamworkGraph) ?? account;
+};
 
 const run = async <T>(
   deps: LensDeps,
@@ -131,6 +142,7 @@ const openDemo = async (
 
 const openReal = async (
   rest: Rest,
+  deps: LensDeps,
   request: OpenLensRequest,
   other: string,
 ): Promise<OpenLenses> => {
@@ -140,7 +152,7 @@ const openReal = async (
   ]);
   const [otherName, lens] = await Promise.all([
     readDisplayName(rest, other),
-    new AccountLensSource(rest).readOn(workItem),
+    presentUserLens(rest, deps).readOn(workItem),
   ]);
   return {
     kind: 'real',
@@ -158,19 +170,20 @@ const openReal = async (
  * as the app with readers from the tags, keeping only the objects the initiator can read now, each
  * persona's tagged card page first as its card. A real read runs every lens read and reader check
  * as the present user, and each lens it reads, the initiator's at open and the invitee's at accept,
- * starts with that person's agent card from one CQL search as them. The approve read reads no lens,
- * so it searches for no card: the initiator's was stored at open.
+ * starts with that person's agent card from one CQL search as them, and with `teamworkGraph` set
+ * ends with the Teamwork Graph objects the REST lens lacks, read as them too. The approve read
+ * reads no lens, so it searches for no card: the initiator's was stored at open.
  */
 export const createLensReads = (deps: LensDeps): LensReads => ({
   readForOpen: (request: OpenLensRequest): Promise<OpenLenses> =>
     run(deps, 'open', request.workItemKey, (rest) =>
       request.other.kind === 'persona'
         ? openDemo(rest, deps.scenarios, request, request.other.persona)
-        : openReal(rest, request, request.other.accountId),
+        : openReal(rest, deps, request, request.other.accountId),
     ),
   readForAccept: (request: AcceptLensRequest): Promise<AcceptLenses> =>
     run(deps, 'accept', request.workItemKey, async (rest) => {
-      const source = new AccountLensSource(rest);
+      const source = presentUserLens(rest, deps);
       const [, workItem] = await Promise.all([
         presentUser(rest, request.invitee),
         readWorkItem(rest, 'user', request.workItemKey),

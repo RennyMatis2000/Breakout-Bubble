@@ -1,5 +1,6 @@
-import api from '@forge/api';
+import api, { getAppContext } from '@forge/api';
 import type { LensRequest } from './rest';
+import type { TeamworkGraphRequest } from './teamwork-graph';
 
 const parsed = (body: string): unknown => {
   if (body === '') return null;
@@ -31,3 +32,14 @@ export const forgeLensRequest: LensRequest = async ({ product, as, method, route
       : await client.requestConfluence(route, init);
   return { status: response.status, body: parsed(await response.text()) };
 };
+
+/** The Teamwork Graph port in a Forge function: `requestTeamworkGraph` as the person whose call this is, never as the app. */
+export const forgeTeamworkGraphRequest: TeamworkGraphRequest = async (query, variables) => {
+  const response = await api.asUser().requestTeamworkGraph(query, variables);
+  return { status: response.status, body: parsed(await response.text()) };
+};
+
+/** This site's cloud id from the installation's contexts, or null when the runtime names none. */
+export const forgeCloudId = (): string | null =>
+  getAppContext().installation?.contexts.find((context) => context.cloudId !== undefined)
+    ?.cloudId ?? null;
