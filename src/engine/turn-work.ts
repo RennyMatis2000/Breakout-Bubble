@@ -1,6 +1,7 @@
 import {
   addSeconds,
   checkCitations,
+  checkTargets,
   claimIdOf,
   parsePosition,
   parseReview,
@@ -359,6 +360,11 @@ export const turnWorkOf = (core: Core): TurnWork => {
     if (turn.kind === 'review') {
       const parsed = parseReview(output);
       if (!parsed.ok) return failAttempt(turn, parsed.reason, patch);
+      const targeted = checkTargets(
+        turn.view,
+        parsed.value.gaps.map((gap) => gap.targetClaim),
+      );
+      if (!targeted.ok) return failAttempt(turn, targeted.reason, patch);
       const cited = checkCitations(
         turn.view,
         parsed.value.gaps.map((gap, at) => ({

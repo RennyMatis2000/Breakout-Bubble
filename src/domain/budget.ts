@@ -1,4 +1,4 @@
-import type { EvidenceKind } from './types';
+import type { Claim, EvidenceKind } from './types';
 
 /**
  * The token caps of one model call (architecture.md, Flow 10). `budgetPrompt` estimates tokens as
@@ -26,6 +26,19 @@ export const evidenceLimits = {
   briefItems: 8,
   briefExcerptChars: 300,
 } as const;
+
+/** The characters a rendered claim line adds to its id and text: its dash, colon, spaces and line break. */
+export const claimLineChars = 5;
+
+/** The characters a rendered claim line adds to each citation: its separator and its share of the brackets. */
+export const citationChars = 3;
+
+/** The characters one claim counts toward the revealed material's share of `promptBudget`: its line as a prompt renders it, `- <id>: <text> [<citations>]`, counted at `claimLineChars` for the line and `citationChars` more than each citation, so the count is never below the rendered line. */
+export const claimChars = (claim: Claim): number =>
+  claimLineChars +
+  claim.id.length +
+  claim.text.length +
+  claim.citations.reduce((total, objectId) => total + objectId.length + citationChars, 0);
 
 /** A part of the own lens that `budgetPrompt` may drop. */
 export type TrimmedPart = 'ranked' | 'memory';

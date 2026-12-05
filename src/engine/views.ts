@@ -199,9 +199,18 @@ const gapsOf = (
       itemId: gap.id,
       owner: gap.raisedBy,
     } as const;
+    const targetsPeerClaim = state.positions.some(
+      (position) =>
+        position.collabId === state.collab.id &&
+        position.seat === otherSeat(gap.raisedBy) &&
+        position.claims.some((claim) => claim.id === gap.targetClaim),
+    );
     const seen =
       acting === gap.raisedBy ||
-      (acting !== null && state.collab.revealedAt !== null && crosses(decision, state.holds, key));
+      (acting !== null &&
+        state.collab.revealedAt !== null &&
+        targetsPeerClaim &&
+        crosses(decision, state.holds, key));
     return seen
       ? {
           ...common,

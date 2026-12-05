@@ -16,9 +16,29 @@ export type CitationCheck =
       readonly outside: readonly ObjectId[];
     };
 
-/** Every object a view shows its agent: the work item, the approved brief and the seat's own lens. */
+/** Every object a view shows its agent: the work item, the approved brief, the seat's own lens and the objects the other side's claims cite, which reach a review turn only with claims that cross. */
 export const visibleObjectIds = (view: VisibleView): ReadonlySet<ObjectId> =>
-  new Set([view.workItem, ...view.brief, ...view.lens].map((object) => object.objectId));
+  new Set([
+    ...[view.workItem, ...view.brief, ...view.lens].map((object) => object.objectId),
+    ...view.otherClaims.flatMap((claim) => claim.citations),
+  ]);
+
+/** Whether every gap of a review targets a claim of the other side that the review's view shows; the reason names each failing path, never the reply's text. */
+export const checkTargets = (
+  view: VisibleView,
+  targets: readonly string[],
+): { readonly ok: true } | { readonly ok: false; readonly reason: string } => {
+  const shown = new Set(view.otherClaims.map((claim) => claim.id));
+  const paths = targets.flatMap((target, at) =>
+    shown.has(target) ? [] : [`gaps[${String(at)}].targetClaim`],
+  );
+  return paths.length === 0
+    ? { ok: true }
+    : {
+        ok: false,
+        reason: `${paths.join(', ')} ${paths.length === 1 ? 'is not the id' : 'are not ids'} of a claim of the other side shown in this prompt`,
+      };
+};
 
 /**
  * Checks a reply's citations against the seat's `VisibleView` (architecture.md, Flow 4, step 3): a

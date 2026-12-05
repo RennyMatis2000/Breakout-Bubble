@@ -1,12 +1,13 @@
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
-import { evidenceLimits, promptBudget } from './budget';
+import { claimChars, evidenceLimits, promptBudget } from './budget';
 import { budgetPrompt } from './prompt';
 import { crosses, crossing } from './sharing';
 import type {
   Ask,
   BriefItem,
   BriefItemStatus,
+  Claim,
   Collab,
   CollabState,
   EvidenceKind,
@@ -17,7 +18,7 @@ import type {
   Position,
   SeatId,
 } from './types';
-import { visibleLimits, visibleSet } from './visible';
+import { fitRevealed, visibleLimits, visibleSet } from './visible';
 import type { VisibleStep, VisibleView } from './visible';
 
 const collab: Collab = {
@@ -594,5 +595,84 @@ describe('visibleSet', () => {
     expect(viewOf(state, { kind: 'review', seat: 'A' }).mode).toBe('devils-advocate');
     expect(viewOf(state, { kind: 'position', seat: 'A' }).mode).toBe('normal');
     expect(Object.isFrozen(viewOf(state, { kind: 'position', seat: 'A' }).lens)).toBe(true);
+  });
+});
+
+describe('fitRevealed', () => {
+  const claimArb = () =>
+    fc
+      .tuple(
+        fc.string({ maxLength: 900 }),
+        fc.array(fc.integer({ min: 1, max: 99_999 }), { maxLength: 6 }),
+      )
+      .map(([text, ids]) => ({
+        text,
+        citations: ids.map((n): ObjectId => `confluence:${String(n)}`),
+      }));
+  const claimsArb = (seat: SeatId) =>
+    fc
+      .array(claimArb(), { maxLength: 30 })
+      .map((claims) =>
+        claims.map((claim, index) => ({ ...claim, id: `${seat}:${String(index)}` })),
+      );
+
+  const isCutOf = (kept: Claim, whole: Claim | undefined): boolean =>
+    whole !== undefined &&
+    kept.id === whole.id &&
+    whole.text.startsWith(kept.text) &&
+    kept.citations.every((objectId, at) => whole.citations[at] === objectId);
+
+  it('keeps the revealed material within its cap, whole claims in order and only the last one cut', () => {
+    fc.assert(
+      fc.property(
+        fc.option(fc.record({ stance: fc.string({ maxLength: 4_000 }), claims: claimsArb('A') })),
+        claimsArb('B'),
+        fc.option(
+          fc.record({ askId: fc.constant('c1:ask:B:0'), text: fc.string({ maxLength: 4_000 }) }),
+        ),
+        (own, other, question) => {
+          const fitted = fitRevealed(own, other, question);
+          const chars =
+            (fitted.question === null
+              ? 0
+              : fitted.question.askId.length + fitted.question.text.length) +
+            (fitted.ownPosition === null
+              ? 0
+              : fitted.ownPosition.stance.length +
+                fitted.ownPosition.claims.reduce((sum, claim) => sum + claimChars(claim), 0)) +
+            fitted.otherClaims.reduce((sum, claim) => sum + claimChars(claim), 0);
+          expect(chars).toBeLessThanOrEqual(promptBudget.revealed * promptBudget.charsPerToken);
+          const pairs: [readonly Claim[], readonly Claim[]][] = [
+            [fitted.otherClaims, other],
+            [fitted.ownPosition?.claims ?? [], own?.claims ?? []],
+          ];
+          for (const [kept, whole] of pairs) {
+            kept.forEach((claim, at) => {
+              expect(isCutOf(claim, whole[at])).toBe(true);
+              if (at < kept.length - 1) expect(claim).toEqual(whole[at]);
+            });
+          }
+          if (own !== null)
+            expect(own.stance.startsWith(fitted.ownPosition?.stance ?? '')).toBe(true);
+          if (question !== null)
+            expect(question.text.startsWith(fitted.question?.text ?? '')).toBe(true);
+        },
+      ),
+    );
+  });
+
+  it('leaves revealed material that fits whole', () => {
+    const own: { stance: string; claims: readonly Claim[] } = {
+      stance: 'Ship it behind a flag',
+      claims: [{ id: 'A:0', text: 'Each step has a flag', citations: ['confluence:100'] }],
+    };
+    const other: readonly Claim[] = [
+      { id: 'B:0', text: 'Nobody ran the load test', citations: ['confluence:200'] },
+    ];
+    expect(fitRevealed(own, other, null)).toEqual({
+      ownPosition: own,
+      otherClaims: other,
+      question: null,
+    });
   });
 });

@@ -18,8 +18,8 @@ const citationForm =
 const taskRules: Readonly<Record<ModelTurnKind, readonly string[]>> = {
   position: [],
   review: [
-    "Review the other side's claims: return each gap you find in them, naming the id of the claim it targets.",
-    'Each gap cites your evidence that shows it and says whether it needs a person’s judgement.',
+    "Review the other side's claims: return each gap you find in them, naming as its target the id of one of the other side's claims exactly as this prompt shows it; any other target is rejected.",
+    "Each gap cites the objects that show it, from your evidence or from the brackets after the other side's claims, and says whether it needs a person’s judgement.",
   ],
   answer: [],
 };

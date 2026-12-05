@@ -9,6 +9,7 @@ import type {
   OpenLenses,
   PanelView,
   ReviewBody,
+  ReviewGap,
   SeatId,
 } from '../domain';
 import { createLogger } from '../log';
@@ -22,7 +23,8 @@ import {
   RecordingPublisher,
 } from '../testing';
 import type { StatementInfo } from '../testing';
-import { createTurnsWorker } from '../turns';
+import { promptBudget } from '../domain';
+import { callTokens, createTurnsWorker } from '../turns';
 import type { Actor } from './api';
 import { createEngine, createTurnWork } from './ports';
 import type { ModelAdapter, Ports, TurnEvent } from './ports';
@@ -42,7 +44,7 @@ const outputOf = (output: unknown): ModelOutcome => ({
 const invalid = outputOf(null);
 
 class TurnModel implements ModelAdapter {
-  readonly calls: string[] = [];
+  readonly calls: ModelCall[] = [];
   private readonly script: Map<string, ModelOutcome[]>;
 
   constructor(script: Readonly<Record<string, readonly ModelOutcome[]>>) {
@@ -52,12 +54,12 @@ class TurnModel implements ModelAdapter {
   }
 
   call(call: ModelCall): Promise<ModelOutcome> {
-    this.calls.push(call.turnId);
+    this.calls.push(call);
     return Promise.resolve(this.script.get(call.turnId)?.shift() ?? invalid);
   }
 
   callsOf(turnId: string): number {
-    return this.calls.filter((id) => id === turnId).length;
+    return this.calls.filter((call) => call.turnId === turnId).length;
   }
 
   ping(): Promise<ModelPing> {
@@ -159,6 +161,15 @@ const lateReviewA: ReviewBody = {
   asks: [],
 };
 
+const loadTestGap: ReviewGap = {
+  targetClaim: 'A:0',
+  text: 'The load test is still pending',
+  citations: ['confluence:200'],
+  severity: 'medium',
+  needsJudgement: false,
+  domain: null,
+};
+
 const reviewB: ReviewBody = {
   gaps: [
     {
@@ -169,14 +180,7 @@ const reviewB: ReviewBody = {
       needsJudgement: true,
       domain: 'backend',
     },
-    {
-      targetClaim: 'A:0',
-      text: 'The load test is still pending',
-      citations: ['confluence:200'],
-      severity: 'medium',
-      needsJudgement: false,
-      domain: null,
-    },
+    loadTestGap,
   ],
   asks: [],
 };
@@ -208,7 +212,10 @@ const fullScript = {
   [turnIdOf('review', 'B')]: [outputOf(reviewB)],
 };
 
-const setup = (script: Readonly<Record<string, readonly ModelOutcome[]>> = fullScript) => {
+const setup = (
+  script: Readonly<Record<string, readonly ModelOutcome[]>> = fullScript,
+  lenses: OpenLenses = demoLenses,
+) => {
   const clock = new FixedClock('2026-12-05T09:00:00.000Z');
   const memory = new InMemoryStore();
   const store = new FaultyStore(memory);
@@ -248,7 +255,7 @@ const setup = (script: Readonly<Record<string, readonly ModelOutcome[]>> = fullS
       workItemKey: 'KAN-1',
       actor: asA,
       other: { kind: 'persona', persona: 'sam' },
-      readLenses: () => Promise.resolve(demoLenses),
+      readLenses: () => Promise.resolve(lenses),
     });
     const approved = await engine.approveBrief({
       collabId,
@@ -411,5 +418,174 @@ describe('the cross-review', () => {
     });
     expect(state.gaps).toEqual(gapsOf('A', reviewA));
     expect(state.collab.phase).toBe('reviewing');
+  });
+
+  it('rejects a gap whose target is not a claim id the review prompt showed from the other side, so no model text reaches the other seat through it', async () => {
+    const leakyTarget: ReviewBody = {
+      gaps: [{ ...loadTestGap, targetClaim: 'A:0 (see confluence:201: on call next week)' }],
+      asks: [],
+    };
+    const ownTarget: ReviewBody = {
+      gaps: [{ ...loadTestGap, targetClaim: 'B:0' }],
+      asks: [],
+    };
+    const h = setup({
+      [turnIdOf('position', 'A')]: [positions.A],
+      [turnIdOf('position', 'B')]: [positions.B],
+      [turnIdOf('review', 'A')]: [outputOf(reviewA)],
+      [turnIdOf('review', 'B')]: [outputOf(leakyTarget), outputOf(ownTarget)],
+    });
+    await h.seal();
+    await h.queue.drain(h.worker);
+    const state = await h.stateOf();
+    expect(state.turns.find((turn) => turn.id === turnIdOf('review', 'B'))).toMatchObject({
+      status: 'failed',
+      attempts: 2,
+      errorCode:
+        'reply:gaps[0].targetClaim is not the id of a claim of the other side shown in this prompt',
+    });
+    const retried = h.model.calls.filter((call) => call.turnId === turnIdOf('review', 'B'))[1];
+    expect(retried?.prompt.system).toContain(
+      'gaps[0].targetClaim is not the id of a claim of the other side shown in this prompt',
+    );
+    expect(state.reviews.map((row) => row.seat)).toEqual(['A']);
+    expect(state.gaps).toEqual(gapsOf('A', reviewA));
+    const view = await h.panel(asA);
+    expect(JSON.stringify(view)).not.toContain('on call next week');
+  });
+
+  it('withholds from the other seat a stored gap whose target is not one of that seat’s claims', async () => {
+    const h = setup();
+    await h.seal();
+    await h.queue.drain(h.worker);
+    const stray = gapsOf('B', {
+      gaps: [{ ...loadTestGap, targetClaim: 'A:0 on call next week' }],
+      asks: [],
+    }).map((gap) => ({ ...gap, id: `${collabId}:gap:B:9` }));
+    await h.memory.insert('gap', stray);
+    const view = await h.panel(asA);
+    if (view.phase !== 'escalated') throw new Error(view.phase);
+    expect(view.gaps.find((gap) => gap.id === `${collabId}:gap:B:9`)).toMatchObject({
+      visibility: 'withheld',
+    });
+    expect(JSON.stringify(view.gaps)).not.toContain('on call next week');
+  });
+
+  it('accepts a gap citing an object the other side’s claim cites, and still holds a gap that also cites its raiser’s private object', async () => {
+    const citesPeerClaim: ReviewBody = {
+      gaps: [
+        {
+          targetClaim: 'B:0',
+          text: 'The load test page says only that it is pending, not that it is blocked',
+          citations: ['confluence:200'],
+          severity: 'medium',
+          needsJudgement: true,
+          domain: 'product',
+        },
+        {
+          targetClaim: 'B:0',
+          text: 'Spend on the rollout is capped at forty',
+          citations: ['confluence:200', 'confluence:101'],
+          severity: 'high',
+          needsJudgement: true,
+          domain: 'product',
+        },
+      ],
+      asks: [],
+    };
+    const h = setup({
+      [turnIdOf('position', 'A')]: [positions.A],
+      [turnIdOf('position', 'B')]: [positions.B],
+      [turnIdOf('review', 'A')]: [outputOf(citesPeerClaim)],
+      [turnIdOf('review', 'B')]: [outputOf({ gaps: [], asks: [] })],
+    });
+    await h.seal();
+    await h.queue.drain(h.worker);
+    const [call] = h.model.calls.filter((row) => row.turnId === turnIdOf('review', 'A'));
+    expect(call?.prompt.user).toContain('- B:0: Nobody has run the load test yet [confluence:200]');
+    const state = await h.stateOf();
+    expect(h.model.callsOf(turnIdOf('review', 'A'))).toBe(1);
+    expect(state.gaps).toEqual(gapsOf('A', citesPeerClaim));
+    expect(state.holds).toEqual([
+      expect.objectContaining({ itemKind: 'gap', itemId: `${collabId}:gap:A:1`, status: 'held' }),
+    ]);
+    expect(state.collab.phase).toBe('escalated');
+    const view = await h.panel(asB);
+    if (view.phase !== 'escalated') throw new Error(view.phase);
+    expect(view.gaps.map(({ id, visibility }) => ({ id, visibility }))).toEqual([
+      { id: `${collabId}:gap:A:0`, visibility: 'visible' },
+      { id: `${collabId}:gap:A:1`, visibility: 'withheld' },
+    ]);
+    expect(JSON.stringify(view.gaps)).not.toContain('confluence:101');
+  });
+
+  it('runs both review turns on long positions and a full lens, cutting the revealed material to its cap', async () => {
+    const page = (seat: string, n: number): LensObject =>
+      lensObject(
+        `confluence:${seat}${String(n).padStart(2, '0')}`,
+        `Page ${String(n)} ${'lorem ipsum dolor sit amet '.repeat(8)}`.slice(0, 200),
+        `Page ${String(n)} body ${'consectetur adipiscing elit sed do '.repeat(20)}`.slice(0, 600),
+      );
+    const pages = (seat: string) => Array.from({ length: 12 }, (_, n) => page(seat, n));
+    const lenses: OpenLenses = {
+      ...demoLenses,
+      initiator: {
+        ...demoLenses.initiator,
+        lens: { objects: pages('1'), cardStatus: 'missing' },
+        readableByOther: pages('1')
+          .slice(0, 6)
+          .map((row) => row.objectId),
+      },
+      other: {
+        ...demoLenses.other,
+        lens: { objects: pages('2'), cardStatus: 'missing' },
+        readableByOther: pages('2')
+          .slice(0, 6)
+          .map((row) => row.objectId),
+      },
+    };
+    const longPosition = (seat: string) =>
+      outputOf({
+        stance: `Hold the launch ${'until every safeguard is ready '.repeat(100)}`,
+        claims: Array.from({ length: 8 }, (_, n) => ({
+          text: `Claim ${String(n)}: ${'the rollout needs this specific safeguard in place before launch, '.repeat(6)}`.slice(
+            0,
+            300,
+          ),
+          citations: [`confluence:${seat}0${String(n % 6)}`],
+        })),
+      });
+    const none = outputOf({ gaps: [], asks: [] });
+    const h = setup(
+      {
+        [turnIdOf('position', 'A')]: [longPosition('1')],
+        [turnIdOf('position', 'B')]: [longPosition('2')],
+        [turnIdOf('review', 'A')]: [none],
+        [turnIdOf('review', 'B')]: [none],
+      },
+      lenses,
+    );
+    await h.seal();
+    await h.queue.drain(h.worker);
+    const state = await h.stateOf();
+    expect(state.positions.map((row) => row.claims.length)).toEqual([8, 8]);
+    expect(state.turns.filter((turn) => turn.kind === 'review').map((turn) => turn.status)).toEqual(
+      ['done', 'done'],
+    );
+    expect(state.collab.phase).toBe('escalated');
+    for (const seat of ['A', 'B'] as const) {
+      const calls = h.model.calls.filter((call) => call.turnId === turnIdOf('review', seat));
+      expect(calls).toHaveLength(1);
+      const [call] = calls;
+      if (call === undefined) throw new Error('no review call');
+      expect(callTokens(call.prompt, call.tool)).toBeLessThanOrEqual(promptBudget.perCall);
+      const other = seat === 'A' ? 'B' : 'A';
+      const shown = [...call.prompt.user.matchAll(new RegExp(`^- (${other}:\\d+): `, 'gm'))].map(
+        (match) => match[1],
+      );
+      expect(shown.length).toBeGreaterThan(0);
+      expect(shown.length).toBeLessThan(8);
+      expect(shown).toEqual(shown.map((_, n) => `${other}:${String(n)}`));
+    }
   });
 });
