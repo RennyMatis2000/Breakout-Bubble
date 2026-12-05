@@ -43,6 +43,8 @@ export interface Core {
   now(): IsoTime;
   /** Brings a collab to what `plan(state)` says should exist next, a failed turn whose result is stored repaired to done after its log entry, and returns the state it left. */
   ensureFollowUps(collabId: CollabId): Promise<CollabState | null>;
+  /** Appends the log entry with this effect key that `plan(state)` implies and the log lacks, as fix A requires before a result's turn is marked done. */
+  appendResultLog(collabId: CollabId, resultKey: string): Promise<void>;
   /** Publishes a content-free notice; a failed notice is logged, since the panel re-reads anyway. */
   notify(collab: Collab): Promise<void>;
   /** Takes one of the day's starts, or returns false when they are spent. */
@@ -238,6 +240,14 @@ export const makeCore = (ports: Ports, options: EngineOptions = {}): Core => {
     return state;
   };
 
+  const appendResultLog = async (collabId: CollabId, resultKey: string): Promise<void> => {
+    const state = await store.load(collabId);
+    if (state === null) return;
+    for (const entry of plan(state, now()).log) {
+      if (entry.effectKey === resultKey) await store.appendLog(entry);
+    }
+  };
+
   const today = (): string => utcDayOf(now());
 
   const takeStart = async (): Promise<boolean> => {
@@ -277,6 +287,7 @@ export const makeCore = (ports: Ports, options: EngineOptions = {}): Core => {
     newId: options.newId ?? randomUUID,
     now,
     ensureFollowUps,
+    appendResultLog,
     notify,
     takeStart,
     refundStart,

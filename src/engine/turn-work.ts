@@ -92,21 +92,13 @@ export const turnWorkOf = (core: Core): TurnWork => {
       { status: 'running', leaseUntil: addSeconds(core.now(), leaseSeconds), errorCode: null },
     );
 
-  const appendResultLog = async (collabId: string, resultKey: string): Promise<void> => {
-    const state = await store.load(collabId);
-    if (state === null) return;
-    for (const entry of plan(state, core.now()).log) {
-      if (entry.effectKey === resultKey) await store.appendLog(entry);
-    }
-  };
-
   const markDone = async (
     event: TurnEvent,
     leaseToken: string,
     resultKey: string,
     patch: TurnPatch,
   ): Promise<void> => {
-    await appendResultLog(event.collabId, resultKey);
+    await core.appendResultLog(event.collabId, resultKey);
     const marked = await store.update(
       'turn',
       { id: event.turnId, status: 'running', leaseToken },
