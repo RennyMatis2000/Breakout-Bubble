@@ -4,6 +4,7 @@ import type {
   CollabState,
   Decision,
   NewLogEntry,
+  Phase,
   Position,
   Review,
   Route,
@@ -331,26 +332,34 @@ export class SqlCollabStore {
       | { readonly workItemKey: string }
       | { readonly activeKey: string }
       | { readonly participant: string }
-      | { readonly decisionOwner: string },
+      | { readonly decisionOwner: string }
+      | { readonly phases: readonly Phase[] },
   ): Promise<readonly Collab[]> {
     const c = quote('collab');
-    const [where, value] =
+    const [where, values]: readonly [string, readonly SqlValue[]] =
       'workItemKey' in filter
-        ? [`${c}.${quote('work_item_key')} = ?`, filter.workItemKey]
+        ? [`${c}.${quote('work_item_key')} = ?`, [filter.workItemKey]]
         : 'activeKey' in filter
-          ? [`${c}.${quote('active_key')} = ?`, filter.activeKey]
+          ? [`${c}.${quote('active_key')} = ?`, [filter.activeKey]]
           : 'participant' in filter
             ? [
                 `EXISTS (SELECT 1 FROM ${quote('seat')} WHERE ${quote('seat')}.${quote('collab_id')} = ${c}.${quote('id')} AND ${quote('seat')}.${quote('account_id')} = ?)`,
-                filter.participant,
+                [filter.participant],
               ]
-            : [
-                `EXISTS (SELECT 1 FROM ${quote('decision')} WHERE ${quote('decision')}.${quote('collab_id')} = ${c}.${quote('id')} AND JSON_UNQUOTE(JSON_EXTRACT(${quote('decision')}.${quote('owner')}, '$.accountId')) = ?)`,
-                filter.decisionOwner,
-              ];
+            : 'decisionOwner' in filter
+              ? [
+                  `EXISTS (SELECT 1 FROM ${quote('decision')} WHERE ${quote('decision')}.${quote('collab_id')} = ${c}.${quote('id')} AND JSON_UNQUOTE(JSON_EXTRACT(${quote('decision')}.${quote('owner')}, '$.accountId')) = ?)`,
+                  [filter.decisionOwner],
+                ]
+              : filter.phases.length === 0
+                ? ['FALSE', []]
+                : [
+                    `${c}.${quote('phase')} IN (${filter.phases.map(() => '?').join(', ')})`,
+                    filter.phases,
+                  ];
     const rows = await this.sql.select(
       `SELECT * FROM ${c} WHERE ${where} ORDER BY ${quote('created_at')}`,
-      [value],
+      values,
     );
     return rows.map((row) => fromRow('collab', row) as unknown as Collab);
   }

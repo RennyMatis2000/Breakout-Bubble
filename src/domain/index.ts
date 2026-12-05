@@ -20,22 +20,30 @@ export { checkCitations, checkTargets, visibleObjectIds } from './citations';
 export {
   addSeconds,
   claimIdOf,
+  decisionIdOf,
   gapIdOf,
   nextUtcMidnight,
   phaseTable,
   plan,
   planIsEmpty,
+  publishTurnIdOf,
+  publishTurnOf,
   pushLapseSeconds,
   queuedTurn,
+  resolution,
+  resolvableGaps,
   revealedClaims,
   revealedGaps,
   revealedStances,
   reviewGaps,
+  stanceDecisionTitle,
   stanceIdOf,
+  stanceSubject,
   storedResult,
   turnIdOf,
   utcDayOf,
 } from './phase';
+export { routeOwner } from './routing';
 export { briefKinds, evidenceLimits, neverTrimmed, promptBudget, trimOrder } from './budget';
 export { budgetPrompt } from './prompt';
 export { resolveSeedRefs, seedObjectsOf, seedRefPrefix } from './replay';

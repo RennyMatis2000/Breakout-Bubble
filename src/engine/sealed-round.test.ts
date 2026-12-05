@@ -247,6 +247,7 @@ const setup = (answer: Answer = valid, startsPerDay = 3) => {
   const worker = createTurnsWorker({
     work,
     model,
+    publisher: ports.publisher,
     logger,
     newLeaseToken: () => {
       leases += 1;

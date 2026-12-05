@@ -1,4 +1,4 @@
-import type { CollabState, SeatId } from '../domain';
+import type { CollabState, DecisionOwner, SeatId } from '../domain';
 import type { Actor } from './api';
 
 /** Whether the account holds a seat of the collab; on a demo collab the opener holds both. */
@@ -18,6 +18,19 @@ export const actingSeat = (state: CollabState, actor: Actor): SeatId | null => {
   }
   return own.length === 1 ? (own[0]?.seat ?? null) : null;
 };
+
+/** Whether the actor is a decision's owner: acting as its seat, or signed in as its account when it is owned by an account that holds no seat. */
+export const isOwner = (state: CollabState, actor: Actor, owner: DecisionOwner): boolean =>
+  'seat' in owner ? actingSeat(state, actor) === owner.seat : owner.accountId === actor.accountId;
+
+/** Whether the account owns a decision of the collab as an account, as the assignee does when `routeOwner` falls back to them. */
+export const ownsDecisionAsAccount = (state: CollabState, actor: Actor): boolean =>
+  state.decisions.some(
+    (row) =>
+      row.collabId === state.collab.id &&
+      'accountId' in row.owner &&
+      row.owner.accountId === actor.accountId,
+  );
 
 /** The seat the initiator invited. */
 export const inviteeOf = (state: CollabState): SeatId =>

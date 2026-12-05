@@ -47,7 +47,15 @@ import type {
 } from '../domain';
 import type { Actor, CollabInput } from './api';
 import type { Core, DayBudget } from './core';
-import { actingSeat, inviteeOf, isParticipant, lensesComplete } from './seats';
+import { decisionOfGap, deciderName, ownerName } from './decision';
+import {
+  actingSeat,
+  inviteeOf,
+  isOwner,
+  isParticipant,
+  lensesComplete,
+  ownsDecisionAsAccount,
+} from './seats';
 
 const personas: readonly { readonly persona: PersonaId; readonly displayName: string }[] = [
   { persona: 'alex', displayName: 'Alex' },
@@ -180,16 +188,23 @@ const holdViewOf = (
 
 const gapsOf = (
   state: CollabState,
+  actor: Actor,
   acting: SeatId | null,
   ref: (objectId: ObjectId) => ObjectRefView,
 ): readonly GapView[] =>
   revealedGaps(state).map(({ gap, decision }): GapView => {
+    const waitsOn = decisionOfGap(state, gap.id);
     const common = {
       id: gap.id,
       raisedBy: gap.raisedBy,
       status: gap.status,
       dismissedReason: gap.dismissedReason,
-      canDismiss: false,
+      canDismiss:
+        state.collab.phase === 'escalated' &&
+        gap.status === 'open' &&
+        waitsOn !== undefined &&
+        waitsOn.status !== 'decided' &&
+        isOwner(state, actor, waitsOn.owner),
       hold: holdViewOf(state, gap.id, 'gap'),
       answers: [],
     };
@@ -295,27 +310,23 @@ const decisionsOf = (state: CollabState, actor: Actor): readonly DecisionView[] 
     .filter((row) => row.collabId === state.collab.id)
     .map((row) => {
       const seat = 'seat' in row.owner ? row.owner.seat : null;
-      const ownerSeat = state.seats.find((candidate) => candidate.seat === seat);
-      const ownerAccount = 'accountId' in row.owner ? row.owner.accountId : ownerSeat?.accountId;
+      const owns = isOwner(state, actor, row.owner);
+      const pending = state.collab.phase === 'escalated' && row.status !== 'decided' && owns;
       return {
         id: row.id,
         title: row.title,
-        owner: {
-          seat,
-          displayName: ownerSeat?.displayName ?? '',
-          isViewer: ownerAccount === actor.accountId,
-        },
+        owner: { seat, displayName: ownerName(state, row.owner), isViewer: owns },
         positions: row.positions,
         gapIds: row.gapIds,
         status: row.status,
         choice: row.choice,
         ownText: row.ownText,
-        decidedBy: row.decidedBy,
+        decidedBy: deciderName(state, row),
         decidedAt: row.decidedAt,
-        reassignedFrom: row.reassignedFrom === null ? null : JSON.stringify(row.reassignedFrom),
+        reassignedFrom: row.reassignedFrom === null ? null : ownerName(state, row.reassignedFrom),
         reopenReason: row.reopenReason,
-        canDecide: false,
-        canReassign: false,
+        canDecide: pending,
+        canReassign: pending && row.reassignedFrom === null,
         canReopen: false,
       };
     });
@@ -328,6 +339,19 @@ export const createQueries = (core: Core): Queries => {
     const collabs = await store.findCollabs({ participant: accountId });
     const states = await Promise.all(collabs.map((collab) => store.load(collab.id)));
     return states.filter((state): state is CollabState => state !== null);
+  };
+
+  const viewerStates = async (accountId: AccountId): Promise<readonly CollabState[]> => {
+    const owned = await store.findCollabs({ decisionOwner: accountId });
+    const participating = await participantStates(accountId);
+    const known = new Set(participating.map((state) => state.collab.id));
+    const extra = await Promise.all(
+      owned.filter((collab) => !known.has(collab.id)).map((collab) => store.load(collab.id)),
+    );
+    return [
+      ...participating,
+      ...extra.filter((state): state is CollabState => state !== null),
+    ].toSorted((left, right) => left.collab.createdAt.localeCompare(right.collab.createdAt));
   };
 
   const collabView = (
@@ -412,7 +436,7 @@ export const createQueries = (core: Core): Queries => {
       revealedAt: collab.revealedAt ?? collab.createdAt,
       echo: { detected: collab.echo, mode: collab.echo ? 'devils-advocate' : 'normal' },
       positions: positionsOf(state, acting, ref),
-      gaps: gapsOf(state, acting, ref),
+      gaps: gapsOf(state, actor, acting, ref),
       asks: [],
     };
     if (collab.phase === 'reviewing') return { ...revealed, phase: 'reviewing' };
@@ -440,7 +464,7 @@ export const createQueries = (core: Core): Queries => {
 
   const panel: Queries['panel'] = async ({ workItemKey, collabId, actor }) => {
     const budget = await core.budget();
-    const states = (await participantStates(actor.accountId)).filter(
+    const states = (await viewerStates(actor.accountId)).filter(
       (state) => state.collab.workItemKey === workItemKey,
     );
     const base: PanelBase = {
@@ -467,7 +491,7 @@ export const createQueries = (core: Core): Queries => {
     if (
       state === null ||
       state.collab.workItemKey !== workItemKey ||
-      !isParticipant(state, actor)
+      (!isParticipant(state, actor) && !ownsDecisionAsAccount(state, actor))
     ) {
       return none;
     }

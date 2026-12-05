@@ -53,6 +53,9 @@ modules:
     - key: migration-hourly
       function: enqueue-migration-fn
       interval: hour
+    - key: turns-sweep-hourly
+      function: sweep-turns-fn
+      interval: hour
 
   sql:
     - key: main
@@ -175,6 +178,8 @@ modules:
       timeoutSeconds: 900
     - key: enqueue-migration-fn
       handler: index.enqueueMigration
+    - key: sweep-turns-fn
+      handler: index.sweepTurns
     - key: start-breakout-fn
       handler: index.startBreakout
     - key: get-breakout-phase-fn
