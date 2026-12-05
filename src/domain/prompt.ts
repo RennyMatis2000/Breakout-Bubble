@@ -10,11 +10,8 @@ export interface ModelTool {
   readonly parameters: Readonly<Record<string, unknown>>;
 }
 
-/** A prompt rendered from one `VisibleView`. Only `budgetPrompt` makes one: no other module can construct it, and a copy such as `{ ...prompt }` lacks its private member `#brand`, so it is not a `Prompt`. */
 class Prompt {
-  /** The protocol rules. */
   readonly system: string;
-  /** The view, rendered with the own lens the budget kept. */
   readonly user: string;
 
   constructor(system: string, user: string) {
@@ -200,6 +197,10 @@ const render = (view: VisibleView, lens: readonly VisibleObject[]): string =>
  * sections (the work item, the brief, the own lens, the own sealed position, the other side's
  * claims, the question), each object on one line as `<id> (<kind>) <title>: <excerpt>` and each
  * claim as `- <id>: <text> [<citations>]`, so every id appears exactly as a reply must cite it.
+ *
+ * `Prompt` is a frozen instance of a class this file exports as a type only, so no other module
+ * can construct one, and a copy such as `{ ...prompt, user }` lacks the private member `#brand` and
+ * is not a `Prompt`.
  */
 export const budgetPrompt = (view: VisibleView, protocol: PromptProtocol): BudgetedPrompt => {
   const budget = budgetParts({ ...view, protocol });
