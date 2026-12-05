@@ -32,7 +32,7 @@ export interface Core {
   readonly startsPerDay: number;
   readonly newId: () => string;
   now(): IsoTime;
-  /** Brings a collab to what `plan(state)` says should exist next, and returns the state it left. */
+  /** Brings a collab to what `plan(state)` says should exist next, a failed turn whose result is stored repaired to done after its log entry, and returns the state it left. */
   ensureFollowUps(collabId: CollabId): Promise<CollabState | null>;
   /** Publishes a content-free notice; a failed notice is logged, since the panel re-reads anyway. */
   notify(collab: Collab): Promise<void>;
@@ -118,7 +118,21 @@ export const makeCore = (ports: Ports, options: EngineOptions = {}): Core => {
       }
       if (step.holds.length > 0) await store.insert('hold', step.holds);
       for (const entry of step.log) await store.appendLog(entry);
-      if (step.insertTurns.length > 0 || step.resumeTurns.length > 0 || step.holds.length > 0) {
+      let repaired = 0;
+      for (const turn of step.repairTurns) {
+        repaired += await store.update(
+          'turn',
+          { id: turn.id, status: 'failed', hasStoredResult: true },
+          { status: 'done', leaseUntil: null, leaseToken: null, errorCode: null },
+        );
+      }
+      if (repaired > 0) await notify(state.collab);
+      if (
+        step.insertTurns.length > 0 ||
+        step.resumeTurns.length > 0 ||
+        step.holds.length > 0 ||
+        step.repairTurns.length > 0
+      ) {
         continue;
       }
       await pushDue(state, at);

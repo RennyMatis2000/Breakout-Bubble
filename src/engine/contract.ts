@@ -93,8 +93,11 @@ export type Guard<R> = Where<R> & { readonly or?: readonly Where<R>[] };
 /** A collab guard may also require that no decision of the collab is open. */
 export type CollabGuard = Guard<Collab> & { readonly noOpenDecision?: true };
 
-/** A turn guard may also require that the turn's result is not stored: no `position` row of a position turn's collab and seat, no `review` row of a review turn's. */
-export type TurnGuard = Guard<Turn> & { readonly noStoredResult?: true };
+/** A turn guard may also require that the turn's result is not stored (`noStoredResult`: no `position` row of a position turn's collab and seat, no `review` row of a review turn's) or that it is (`hasStoredResult`). Either reads another table, which READ COMMITTED does not lock: the row may change before the update commits. */
+export type TurnGuard = Guard<Turn> & {
+  readonly noStoredResult?: true;
+  readonly hasStoredResult?: true;
+};
 
 /** The guard for one table. */
 export type GuardFor<T extends UpdatableTable> = T extends 'collab'

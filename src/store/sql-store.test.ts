@@ -43,6 +43,18 @@ describe('updateStatement', () => {
     expect(params).toEqual(['failed', 'c1:position:A', 'running']);
   });
 
+  it('guards the repair of a failed turn on its stored position or review', () => {
+    const { query, params } = updateStatement(
+      'turn',
+      { id: 'c1:position:A', status: 'failed', hasStoredResult: true },
+      { status: 'done' },
+    );
+    expect(query).toBe(
+      "UPDATE `turn` SET `status` = ? WHERE `id` <=> ? AND `status` <=> ? AND (EXISTS (SELECT 1 FROM `position` WHERE `turn`.`kind` = 'position' AND `position`.`collab_id` = `turn`.`collab_id` AND `position`.`seat` = `turn`.`seat`) OR EXISTS (SELECT 1 FROM `review` WHERE `turn`.`kind` = 'review' AND `review`.`collab_id` = `turn`.`collab_id` AND `review`.`seat` = `turn`.`seat`))",
+    );
+    expect(params).toEqual(['done', 'c1:position:A', 'failed']);
+  });
+
   it('refuses a no-stored-result guard on any table but the turn', () => {
     expect(() =>
       updateStatement('collab', { id: 'c1', noStoredResult: true }, { phase: 'closed' }),

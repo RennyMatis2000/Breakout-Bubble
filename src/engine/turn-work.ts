@@ -5,6 +5,7 @@ import {
   parsePosition,
   plan,
   seedObjectsOf,
+  storedResult,
   utcDayOf,
   visibleSet,
 } from '../domain';
@@ -34,10 +35,6 @@ const secondsUntil = (from: string, to: string): number =>
 
 const turnOf = (state: CollabState, turnId: string): Turn | undefined =>
   state.turns.find((row) => row.collabId === state.collab.id && row.id === turnId);
-
-const storedResult = (state: CollabState, turn: Turn): boolean =>
-  turn.kind === 'position' &&
-  state.positions.some((row) => row.collabId === state.collab.id && row.seat === turn.seat);
 
 type TurnPatch = Patch<Tables['turn']>;
 
@@ -81,10 +78,9 @@ export const turnWorkOf = (core: Core): TurnWork => {
     );
     if (marked === 0) {
       logger.warn('turn.lease-lost', { collabId: event.collabId, turnId: event.turnId });
-      return;
     }
     const state = await core.ensureFollowUps(event.collabId);
-    if (state !== null) await core.notify(state.collab);
+    if (marked > 0 && state !== null) await core.notify(state.collab);
   };
 
   const storedNow = async (event: TurnEvent): Promise<Turn | null> => {

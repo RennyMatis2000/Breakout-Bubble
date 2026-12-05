@@ -63,6 +63,23 @@ class InterleavingStore extends FaultyStore {
   }
 }
 
+class SkewedMemory extends InMemoryStore {
+  private during: (() => Promise<unknown>) | null = null;
+
+  skewNextPositionInsert(during: () => Promise<unknown>): void {
+    this.during = during;
+  }
+
+  override async insertPositionWhileLeased(row: Position, leaseToken: string): Promise<number> {
+    const { during } = this;
+    if (during === null) return super.insertPositionWhileLeased(row, leaseToken);
+    this.during = null;
+    const leased = this.rows('turn', { id: row.turnId, leaseToken, status: 'running' }).length > 0;
+    await during();
+    return leased ? this.insert('position', [row]) : 0;
+  }
+}
+
 const failsTurn: UpdatePick = (table, patch) =>
   table === 'turn' && 'status' in patch && patch.status === 'failed';
 
@@ -175,7 +192,7 @@ const neverRead = (): Promise<never> => Promise.reject(new Error('lens-read-not-
 
 const setup = (answer: Answer = valid, startsPerDay = 3) => {
   const clock = new FixedClock('2026-12-05T09:00:00.000Z');
-  const memory = new InMemoryStore();
+  const memory = new SkewedMemory();
   const store = new InterleavingStore(memory);
   const queue = new InlineQueue(clock);
   const notifier = new RecordingNotifier();
@@ -549,6 +566,108 @@ describe('the sealed round', () => {
     expect(h.model.callsOf('A')).toBe(1);
     expect(h.turn('A')).toMatchObject({ status: 'done', attempts: 1 });
     expect((await h.stateOf()).collab.phase).toBe('reviewing');
+  });
+
+  const skewedExhaust = async () => {
+    const h = setup((seat, nth) => (seat === 'A' && nth === 0 ? outsideReply : replies[seat]));
+    await h.seal();
+    await h.worker(eventOf('B'));
+    await h.worker(eventOf('A'));
+    const slow = await h.claim('A', 'lease-slow');
+    h.memory.expireLeases();
+    h.memory.skewNextPositionInsert(async () => {
+      await h.worker(eventOf('A'));
+      expect(h.turn('A')).toMatchObject({ status: 'failed', attempts: 2 });
+    });
+    return { h, slow };
+  };
+
+  const expectRepaired = async (h: ReturnType<typeof setup>) => {
+    const state = await h.stateOf();
+    expect(h.model.callsOf('A')).toBe(1);
+    expect(h.turn('A')).toMatchObject({
+      status: 'done',
+      attempts: 2,
+      leaseToken: null,
+      errorCode: null,
+    });
+    expect(h.memory.rows('position', { seat: 'A' })[0]?.stance).toBe('Ship it behind a flag');
+    expect(state.collab.phase).toBe('reviewing');
+    expect(h.memory.rows('site_usage')[0]?.collabsStarted).toBe(1);
+    expect(effectKeys(state.log)).toContain('position:A');
+    expectLogOnce(state.log);
+  };
+
+  it('completes a turn whose position insert read it running while the exhaust failed it, as READ COMMITTED lets both commit', async () => {
+    const { h, slow } = await skewedExhaust();
+    await h.work.finish(slow, { outcome: replies.A, objectIds: [] });
+    await expectRepaired(h);
+  });
+
+  it.each([
+    ['the skewed insert', isPositionOf('A')],
+    ['the position’s log entry', isLogOf('position:A')],
+  ])(
+    'completes that turn on the next read when its consumer died right after %s',
+    async (_, match) => {
+      const { h, slow } = await skewedExhaust();
+      h.store.crashAt({ match, when: 'after' });
+      await expect(
+        h.work.finish(slow, { outcome: replies.A, objectIds: [] }),
+      ).rejects.toBeInstanceOf(InjectedCrash);
+      expect(h.turn('A')).toMatchObject({ status: 'failed' });
+      expect(h.memory.rows('position', { seat: 'A' })).toHaveLength(1);
+      expect(await h.panel(asB)).toMatchObject({ phase: 'reviewing' });
+      await expectRepaired(h);
+    },
+  );
+
+  it('logs the position before the repair marks its turn done (DoneAfterLogged)', async () => {
+    const { h, slow } = await skewedExhaust();
+    h.store.crashAt({ match: isPositionOf('A'), when: 'after' });
+    await expect(h.work.finish(slow, { outcome: replies.A, objectIds: [] })).rejects.toBeInstanceOf(
+      InjectedCrash,
+    );
+    h.store.crashAt({
+      match: ({ method, table, args }) =>
+        method === 'update' &&
+        table === 'turn' &&
+        (args[0] as { hasStoredResult?: true }).hasStoredResult === true,
+      when: 'before',
+    });
+    await expect(h.panel(asB)).rejects.toBeInstanceOf(InjectedCrash);
+    expect(h.turn('A')).toMatchObject({ status: 'failed' });
+    expect(effectKeys((await h.stateOf()).log)).toContain('position:A');
+    await h.panel(asB);
+    await expectRepaired(h);
+  });
+
+  it('spends no start on a Retry of a failed turn whose position is stored, and completes it instead', async () => {
+    const h = setup((seat, nth) => (seat === 'A' && nth < 2 ? outsideReply : replies[seat]));
+    await h.seal();
+    await h.queue.drain(h.worker);
+    expect(h.turn('A')).toMatchObject({ status: 'failed', attempts: 2 });
+    await h.memory.insert('position', [positionOf('A', 'Stored by a skewed insert')]);
+    const input = { collabId, actor: asA, turnId: eventOf('A').turnId };
+    expect(await h.engine.retryTurn(input)).toMatchObject({ ok: true, phase: 'reviewing' });
+    expect(h.turn('A')).toMatchObject({ status: 'done', attempts: 2 });
+    expect(h.memory.rows('site_usage')[0]?.collabsStarted).toBe(1);
+    expect(h.model.callsOf('A')).toBe(2);
+  });
+
+  it('gives a Retry’s start back when the position lands between its read and its reset', async () => {
+    const h = setup((seat, nth) => (seat === 'A' && nth < 2 ? outsideReply : replies[seat]));
+    await h.seal();
+    await h.queue.drain(h.worker);
+    expect(h.turn('A')).toMatchObject({ status: 'failed', attempts: 2 });
+    h.store.beforeUpdate(
+      (table, patch) => table === 'turn' && (patch as { attempts?: unknown }).attempts === 0,
+      () => h.memory.insert('position', [positionOf('A', 'Stored by a skewed insert')]),
+    );
+    const input = { collabId, actor: asA, turnId: eventOf('A').turnId };
+    expect(await h.engine.retryTurn(input)).toMatchObject({ ok: true, phase: 'reviewing' });
+    expect(h.turn('A')).toMatchObject({ status: 'done', attempts: 2 });
+    expect(h.memory.rows('site_usage')[0]?.collabsStarted).toBe(1);
   });
 
   it('builds no position prompt from the other seat’s position (NoEarlyPositionInPrompt)', async () => {

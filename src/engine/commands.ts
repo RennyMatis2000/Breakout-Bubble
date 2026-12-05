@@ -1,4 +1,4 @@
-import { buildBrief, phaseTable } from '../domain';
+import { buildBrief, phaseTable, storedResult } from '../domain';
 import type {
   AcceptLenses,
   ApproveLenses,
@@ -457,7 +457,9 @@ export const createCommands = (core: Core): Commands => {
     if (phaseTable[state.collab.phase].terminal) {
       return refused('wrong-phase', 'This breakout has ended.');
     }
-    if (turn.status !== 'failed') return settle(state.collab.id, state.collab);
+    if (turn.status !== 'failed' || storedResult(state, turn)) {
+      return settle(state.collab.id, state.collab);
+    }
     if (!(await core.takeStart())) {
       const budget = await core.budget();
       return refused(
@@ -468,7 +470,7 @@ export const createCommands = (core: Core): Commands => {
     }
     const reset = await store.update(
       'turn',
-      { id: turn.id, status: 'failed' },
+      { id: turn.id, status: 'failed', noStoredResult: true },
       {
         status: 'queued',
         attempts: 0,

@@ -29,6 +29,7 @@ export {
   revealedClaims,
   revealedStances,
   stanceIdOf,
+  storedResult,
   turnIdOf,
   utcDayOf,
 } from './phase';

@@ -194,13 +194,19 @@ export class InMemoryStore implements CollabStore {
     patch: Patch<Tables[T]>,
   ): Promise<number> {
     const target = asRows(this.tables[table]);
-    const { or, noOpenDecision, noStoredResult, ...columns } = asRow(guard) as Row & {
+    const { or, noOpenDecision, noStoredResult, hasStoredResult, ...columns } = asRow(
+      guard,
+    ) as Row & {
       or?: readonly Row[];
       noOpenDecision?: true;
       noStoredResult?: true;
+      hasStoredResult?: true;
     };
     if (noStoredResult === true && table !== 'turn') {
       return Promise.reject(new Error('noStoredResult guards only a turn'));
+    }
+    if (hasStoredResult === true && table !== 'turn') {
+      return Promise.reject(new Error('hasStoredResult guards only a turn'));
     }
     const after = target.map((row) => {
       if (!matchesWhere(row, columns)) return row;
@@ -214,6 +220,7 @@ export class InMemoryStore implements CollabStore {
         return row;
       }
       if (noStoredResult === true && this.resultStored(row)) return row;
+      if (hasStoredResult === true && !this.resultStored(row)) return row;
       const next: Row = { ...row };
       for (const [column, value] of Object.entries(asRow(patch))) {
         const current = next[column];

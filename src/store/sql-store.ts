@@ -130,13 +130,13 @@ const condition = (spec: TableSpec, field: string, value: unknown, params: SqlVa
 const whereOf = (spec: TableSpec, where: Fields, params: SqlValue[]): string[] =>
   Object.entries(where).map(([field, value]) => condition(spec, field, value, params));
 
-const noResultIn = (result: 'position' | 'review'): string => {
+const resultIn = (result: 'position' | 'review'): string => {
   const t = quote('turn');
   const r = quote(result);
-  return `NOT EXISTS (SELECT 1 FROM ${r} WHERE ${t}.${quote('kind')} = '${result}' AND ${r}.${quote('collab_id')} = ${t}.${quote('collab_id')} AND ${r}.${quote('seat')} = ${t}.${quote('seat')})`;
+  return `EXISTS (SELECT 1 FROM ${r} WHERE ${t}.${quote('kind')} = '${result}' AND ${r}.${quote('collab_id')} = ${t}.${quote('collab_id')} AND ${r}.${quote('seat')} = ${t}.${quote('seat')})`;
 };
 
-/** The `UPDATE` of one conditional statement: every column condition, one of `or` when given, for a collab `noOpenDecision` and for a turn `noStoredResult`. */
+/** The `UPDATE` of one conditional statement: every column condition, one of `or` when given, for a collab `noOpenDecision` and for a turn `noStoredResult` or `hasStoredResult`. */
 export const updateStatement = (table: TableKey, guard: Fields, patch: Fields): Statement => {
   const spec = tables[table];
   const params: SqlValue[] = [];
@@ -151,10 +151,11 @@ export const updateStatement = (table: TableKey, guard: Fields, patch: Fields): 
     return col.kind === 'json' ? `${name} = CAST(? AS JSON)` : `${name} = ?`;
   });
   if (sets.length === 0) throw new Error(`an update of ${table} sets nothing`);
-  const { or, noOpenDecision, noStoredResult, ...columns } = guard as Fields & {
+  const { or, noOpenDecision, noStoredResult, hasStoredResult, ...columns } = guard as Fields & {
     or?: readonly Fields[];
     noOpenDecision?: true;
     noStoredResult?: true;
+    hasStoredResult?: true;
   };
   const conditions = whereOf(spec, columns, params);
   if (or !== undefined) {
@@ -170,7 +171,11 @@ export const updateStatement = (table: TableKey, guard: Fields, patch: Fields): 
   }
   if (noStoredResult === true) {
     if (table !== 'turn') throw new Error('noStoredResult guards only a turn');
-    conditions.push(noResultIn('position'), noResultIn('review'));
+    conditions.push(`NOT ${resultIn('position')}`, `NOT ${resultIn('review')}`);
+  }
+  if (hasStoredResult === true) {
+    if (table !== 'turn') throw new Error('hasStoredResult guards only a turn');
+    conditions.push(`(${resultIn('position')} OR ${resultIn('review')})`);
   }
   return {
     query: `UPDATE ${quote(table)} SET ${sets.join(', ')} WHERE ${conditions.join(' AND ') || 'TRUE'}`,

@@ -87,6 +87,13 @@ export const queuedTurn = (
   waitingSince: null,
 });
 
+/** Whether a turn's result is stored: the `position` row of a position turn's collab and seat, or the `review` row of a review turn's. */
+export const storedResult = (state: CollabState, turn: Turn): boolean => {
+  const rows: readonly { readonly collabId: CollabId; readonly seat: SeatId }[] =
+    turn.kind === 'position' ? state.positions : turn.kind === 'review' ? state.reviews : [];
+  return rows.some((row) => row.collabId === turn.collabId && row.seat === turn.seat);
+};
+
 /** The reveal statement's values: the time and the echo flag it writes with the phase change. */
 export interface RevealStep {
   readonly revealedAt: IsoTime;
@@ -99,6 +106,8 @@ export interface Plan {
   readonly insertTurns: readonly Turn[];
   /** Turns waiting for quota since a UTC day that has ended: back to `queued`. */
   readonly resumeTurns: readonly Turn[];
+  /** Failed turns whose result is stored: to `done`, after their log entry. Under READ COMMITTED a write that fails a turn can commit beside the insert of its result, since each guard reads a row the other writes without locking it. */
+  readonly repairTurns: readonly Turn[];
   /** The conditional move from `sealing` to `reviewing`, once both positions are sealed and both position turns are done. */
   readonly reveal: RevealStep | null;
   /** Missing `hold` rows of revealed claims and stances that crossing holds, written only after the reveal. */
@@ -263,6 +272,7 @@ const impliedLog = (
  *   until it is written, views fail closed on `crossing` itself.
  * - Each log entry the state implies and the log lacks (fix A).
  * - Turns waiting for quota since an ended UTC day, back to `queued`.
+ * - Failed turns whose result is stored, to `done`.
  * - A push for each queued turn whose push has lapsed and each running turn whose lease expired.
  */
 export const plan = (state: CollabState, now: IsoTime): Plan => {
@@ -280,6 +290,8 @@ export const plan = (state: CollabState, now: IsoTime): Plan => {
       turn.status === 'waiting_quota' &&
       (turn.waitingSince === null || utcDayOf(turn.waitingSince) < today),
   );
+
+  const repairTurns = turns.filter((turn) => turn.status === 'failed' && storedResult(state, turn));
 
   const positionOf = (seat: SeatId) =>
     state.positions.find((row) => row.collabId === collab.id && row.seat === seat);
@@ -328,6 +340,7 @@ export const plan = (state: CollabState, now: IsoTime): Plan => {
   return {
     insertTurns,
     resumeTurns,
+    repairTurns,
     reveal,
     holds,
     log: impliedLog(state, claims, now),
@@ -339,6 +352,7 @@ export const plan = (state: CollabState, now: IsoTime): Plan => {
 export const planIsEmpty = (step: Plan): boolean =>
   step.insertTurns.length === 0 &&
   step.resumeTurns.length === 0 &&
+  step.repairTurns.length === 0 &&
   step.reveal === null &&
   step.holds.length === 0 &&
   step.log.length === 0 &&

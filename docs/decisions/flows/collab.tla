@@ -9,14 +9,24 @@
 \* deliveries only. At most MaxFaults injected faults (a crash, a lost push, a rate limit,
 \* a lease expiring under a live consumer, a follow-up run dying) happen in one behaviour, so
 \* every step is weakly fair.
+\* Forge SQL is TiDB at READ COMMITTED (0002): a statement whose WHERE clause reads another
+\* table's row (an EXISTS or NOT EXISTS subquery) reads it as of the statement's start and
+\* takes no lock on it, so another statement may change that row before this one writes; a
+\* guard on the written row's own columns is read at the write, as TiDB's pessimistic mode
+\* locks that row. Such a statement starts any time after its runner's previous step, so its
+\* guard may read the other row as it was at any point since then: each such guard here (the
+\* insert's Fenced, the others' "no position stored") changes at most once in that window, and
+\* one way, so it reads either its value at the window's start (cSaw, recorded by the previous
+\* step) or its value now (Seen). Each statement is still one step, and every interleaving of a
+\* separate guard read and write is one of its choices.
 EXTENDS Naturals, FiniteSets, TLC
 
 CONSTANTS Fixed, FaultyTurns, MaxFaults
 
 VARIABLES
   phase, optIn, lensRead, acc, faults,
-  tStatus, tLease, tAttempts, tCalls, tOwner, tGen, tMarked, ev,
-  cPc, cTurn, cGen,
+  tStatus, tLease, tAttempts, tCalls, tOwner, tGen, tMarked, ev, rPc, startOnStored, failOnStored,
+  cPc, cTurn, cGen, cSaw,
   pos, posLog, posChanged, earlyPrompt, staleWrite,
   rv, reveals, revealWriter, revealLog,
   claimIn, stanceIn, hold1, holdS, claimShared, stanceShared, promptClaim1,
@@ -25,8 +35,8 @@ VARIABLES
   reopenPrevDecider, pubTurn, page
 
 gOpen   == <<phase, optIn, lensRead, acc, faults>>
-gTurn   == <<tStatus, tLease, tAttempts, tCalls, tOwner, tGen, tMarked, ev>>
-gCons   == <<cPc, cTurn, cGen>>
+gTurn   == <<tStatus, tLease, tAttempts, tCalls, tOwner, tGen, tMarked, ev, rPc, startOnStored, failOnStored>>
+gCons   == <<cPc, cTurn, cGen, cSaw>>
 gPos    == <<pos, posLog, posChanged, earlyPrompt, staleWrite>>
 gCross  == <<claimIn, stanceIn, hold1, holdS, claimShared, stanceShared, promptClaim1>>
 gReveal == <<rv, reveals, revealWriter, revealLog, gCross>>
@@ -106,9 +116,13 @@ Init ==
   /\ tGen = <<0, 0>>
   /\ tMarked = <<FALSE, FALSE>>
   /\ ev = <<0, 0>>
+  /\ rPc = <<"none", "none">>
+  /\ startOnStored = FALSE
+  /\ failOnStored = FALSE
   /\ cPc = <<"idle", "idle">>
   /\ cTurn = <<0, 0>>
   /\ cGen = <<0, 0>>
+  /\ cSaw = <<FALSE, FALSE>>
   /\ pos = <<0, 0>>
   /\ posLog = <<0, 0>>
   /\ posChanged = FALSE
@@ -220,13 +234,22 @@ ToIdle(i) ==
   /\ cPc' = [cPc EXCEPT ![i] = "idle"]
   /\ cTurn' = [cTurn EXCEPT ![i] = 0]
   /\ cGen' = [cGen EXCEPT ![i] = 0]
+  /\ cSaw' = [cSaw EXCEPT ![i] = FALSE]
+
+\* A Retry in progress, which no consumer or queue step changes, and the records of a write
+\* made against what its own guard read (NoStartOnStoredResult, NoFailOnSeenResult).
+gRetry == <<rPc, startOnStored, failOnStored>>
+
+\* What a guard that reads another table's row may see: that row as it was when the window
+\* opened (start) or as it is now; it changed at most once, one way, in between.
+Seen(start, now) == {start, now}
 
 \* plan(state).insertTurns in 'sealing' (src/domain/phase.ts), one INSERT IGNORE of both rows.
 InsertPositionTurns ==
   /\ phase = "sealing"
   /\ tStatus = <<"absent", "absent">>
   /\ tStatus' = <<"queued", "queued">>
-  /\ UNCHANGED <<gOpen, tLease, tAttempts, tCalls, tOwner, tGen, tMarked, ev, gCons, gPos, gReveal, gRev, gDec>>
+  /\ UNCHANGED <<gOpen, tLease, tAttempts, tCalls, tOwner, tGen, tMarked, ev, gRetry, gCons, gPos, gReveal, gRev, gDec>>
 
 \* plan(state).push and core.pushDue: a queued turn with no push standing (lease_until NULL or
 \* lapsed), or a running turn whose lease expired. Pushing a queued turn first marks it
@@ -240,7 +263,7 @@ Push(t) ==
   /\ Pushable(t)
   /\ ev' = [ev EXCEPT ![t] = 1]
   /\ tMarked' = [tMarked EXCEPT ![t] = (tStatus[t] = "queued")]
-  /\ UNCHANGED <<gOpen, tStatus, tLease, tAttempts, tCalls, tOwner, tGen, gCons, gPos, gReveal, gRev, gDec>>
+  /\ UNCHANGED <<gOpen, tStatus, tLease, tAttempts, tCalls, tOwner, tGen, gRetry, gCons, gPos, gReveal, gRev, gDec>>
 
 LosePush(t) ==
   /\ t \in FaultyTurns
@@ -249,14 +272,14 @@ LosePush(t) ==
   /\ ~tMarked[t]
   /\ Fault
   /\ tMarked' = [tMarked EXCEPT ![t] = TRUE]
-  /\ UNCHANGED <<phase, optIn, lensRead, acc, tStatus, tLease, tAttempts, tCalls, tOwner, tGen, ev, gCons, gPos, gReveal, gRev, gDec>>
+  /\ UNCHANGED <<phase, optIn, lensRead, acc, tStatus, tLease, tAttempts, tCalls, tOwner, tGen, ev, gRetry, gCons, gPos, gReveal, gRev, gDec>>
 
 \* pushLapseSeconds (60 s) pass; the panel's re-read (views.ts, plan not empty) pushes again.
 LapseMark(t) ==
   /\ tStatus[t] = "queued"
   /\ tMarked[t]
   /\ tMarked' = [tMarked EXCEPT ![t] = FALSE]
-  /\ UNCHANGED <<gOpen, tStatus, tLease, tAttempts, tCalls, tOwner, tGen, ev, gCons, gPos, gReveal, gRev, gDec>>
+  /\ UNCHANGED <<gOpen, tStatus, tLease, tAttempts, tCalls, tOwner, tGen, ev, gRetry, gCons, gPos, gReveal, gRev, gDec>>
 
 \* A delivery of a claimable turn (worker.ts -> begin loads it). The event may stay in the queue
 \* as a duplicate, so the same turn is delivered again or to both consumers at once. A delivery
@@ -269,14 +292,14 @@ Deliver(i, t) ==
   /\ \E keep \in {0, 1} : ev' = [ev EXCEPT ![t] = keep]
   /\ cPc' = [cPc EXCEPT ![i] = "loaded"]
   /\ cTurn' = [cTurn EXCEPT ![i] = t]
-  /\ UNCHANGED <<gOpen, tStatus, tLease, tAttempts, tCalls, tOwner, tGen, tMarked, cGen, gPos, gReveal, gRev, gDec>>
+  /\ UNCHANGED <<gOpen, tStatus, tLease, tAttempts, tCalls, tOwner, tGen, tMarked, gRetry, cGen, cSaw, gPos, gReveal, gRev, gDec>>
 
 \* begin on a done or failed turn: ensureFollowUps, then the event is acknowledged.
 Settle(t) ==
   /\ ev[t] = 1
   /\ tStatus[t] \in {"done", "failed"}
   /\ ev' = [ev EXCEPT ![t] = 0]
-  /\ UNCHANGED <<gOpen, tStatus, tLease, tAttempts, tCalls, tOwner, tGen, tMarked, gCons, gPos, gReveal, gRev, gDec>>
+  /\ UNCHANGED <<gOpen, tStatus, tLease, tAttempts, tCalls, tOwner, tGen, tMarked, gRetry, gCons, gPos, gReveal, gRev, gDec>>
 
 \* begin's claim: UPDATE turn SET status = 'running', lease_until, lease_token = <fresh>,
 \* attempts = attempts + 1 WHERE id AND attempts < 2 AND (status = 'queued' OR (status =
@@ -298,52 +321,63 @@ Claim(i) ==
           /\ earlyPrompt' = (earlyPrompt \/ (pos[t] = 0 /\ PromptShowsPeer("position", t) /\ ~BothSealed))
      ELSE /\ cPc' = [cPc EXCEPT ![i] = "reload"]
           /\ UNCHANGED <<tStatus, tLease, tAttempts, tOwner, tMarked, cGen, earlyPrompt>>
-  /\ UNCHANGED <<gOpen, tCalls, tGen, ev, cTurn, pos, posLog, posChanged, staleWrite, gReveal, gRev, gDec>>
+  /\ UNCHANGED <<gOpen, tCalls, tGen, ev, gRetry, cTurn, cSaw, pos, posLog, posChanged, staleWrite, gReveal, gRev, gDec>>
 
 \* worker.ts model.call: output (valid or not) uses the attempt; a rate limit or provider error
 \* returns no output.
 CallCounted(i) ==
   tCalls' = [tCalls EXCEPT ![cTurn[i]] = IF cGen[i] = tGen[cTurn[i]] THEN Inc3(@) ELSE @]
 
+\* The call returning opens the window of the next statement's guard read: cSaw keeps the
+\* value its guard would read now (Seen).
 CallValid(i) ==
   /\ cPc[i] = "claimed"
   /\ cPc' = [cPc EXCEPT ![i] = "valid"]
+  /\ cSaw' = [cSaw EXCEPT ![i] = Fenced(i)]
   /\ CallCounted(i)
-  /\ UNCHANGED <<gOpen, tStatus, tLease, tAttempts, tOwner, tGen, tMarked, ev, cTurn, cGen, gPos, gReveal, gRev, gDec>>
+  /\ UNCHANGED <<gOpen, tStatus, tLease, tAttempts, tOwner, tGen, tMarked, ev, gRetry, cTurn, cGen, gPos, gReveal, gRev, gDec>>
 
 CallInvalid(i) ==
   /\ cTurn[i] \in FaultyTurns
   /\ cPc[i] = "claimed"
   /\ cPc' = [cPc EXCEPT ![i] = "invalid"]
+  /\ cSaw' = [cSaw EXCEPT ![i] = (pos[cTurn[i]] = 0)]
   /\ CallCounted(i)
-  /\ UNCHANGED <<gOpen, tStatus, tLease, tAttempts, tOwner, tGen, tMarked, ev, cTurn, cGen, gPos, gReveal, gRev, gDec>>
+  /\ UNCHANGED <<gOpen, tStatus, tLease, tAttempts, tOwner, tGen, tMarked, ev, gRetry, cTurn, cGen, gPos, gReveal, gRev, gDec>>
 
 CallLimited(i) ==
   /\ cTurn[i] \in FaultyTurns
   /\ cPc[i] = "claimed"
   /\ Fault
   /\ cPc' = [cPc EXCEPT ![i] = "limited"]
-  /\ UNCHANGED <<phase, optIn, lensRead, acc, gTurn, cTurn, cGen, gPos, gReveal, gRev, gDec>>
+  /\ UNCHANGED <<phase, optIn, lensRead, acc, gTurn, cTurn, cGen, cSaw, gPos, gReveal, gRev, gDec>>
 
 \* submitPosition: insertPositionWhileLeased, INSERT IGNORE INTO `position` (collab_id, seat)
-\* ... WHERE EXISTS the turn 'running' under this consumer's lease_token (Fenced), in one
-\* statement: consumer i's reply is payload i, a second insert of another payload is ignored, and
-\* a consumer whose lease another claim took, or whose turn the exhaust failed, stores nothing.
-\* When the first insert stored nothing the consumer tries Revive, and after a revive it inserts
-\* once more, fenced. markDone follows either way; its fenced update then changes nothing.
+\* ... WHERE EXISTS the turn 'running' under this consumer's lease_token (Fenced). The EXISTS
+\* reads the turn row without a lock as of the statement's start, any time since the call
+\* returned (or since Revive): Fenced(i) was cSaw then and only another runner's write (a
+\* claim, the exhaust, a failAttempt, a Repair) can end it, so it reads either. A consumer whose
+\* turn another runner failed after that read inserts beside the failed turn. Consumer i's reply
+\* is payload i; the unique key is checked at the write, so a second insert of another payload
+\* is ignored. When the first insert stored nothing the consumer tries Revive, and after a
+\* revive it inserts once more, fenced. markDone follows either way.
 SavePosition(i) ==
   LET t == cTurn[i] IN
   /\ cPc[i] \in {"valid", "revived"}
-  /\ pos' = [pos EXCEPT ![t] = IF @ = 0 /\ Fenced(i) THEN i ELSE @]
-  /\ posChanged' = (posChanged \/ (pos[t] # 0 /\ pos'[t] # pos[t]))
-  /\ cPc' = [cPc EXCEPT ![i] = IF cPc[i] = "valid" /\ ~(pos[t] = 0 /\ Fenced(i)) THEN "revive" ELSE "saved"]
-  /\ UNCHANGED <<gOpen, gTurn, cTurn, cGen, posLog, earlyPrompt, staleWrite, gReveal, gRev, gDec>>
+  /\ \E saw \in Seen(cSaw[i], Fenced(i)) :
+       LET stores == pos[t] = 0 /\ saw IN
+       /\ pos' = [pos EXCEPT ![t] = IF stores THEN i ELSE @]
+       /\ posChanged' = (posChanged \/ (pos[t] # 0 /\ pos'[t] # pos[t]))
+       /\ cPc' = [cPc EXCEPT ![i] = IF cPc[i] = "valid" /\ ~stores THEN "revive" ELSE "saved"]
+       /\ staleWrite' = (staleWrite \/ (stores /\ ~cSaw[i]))
+  /\ cSaw' = [cSaw EXCEPT ![i] = FALSE]
+  /\ UNCHANGED <<gOpen, gTurn, cTurn, cGen, posLog, earlyPrompt, gReveal, gRev, gDec>>
 
 \* submitPosition's revive: UPDATE turn SET status = 'running', lease_until = now + 960 s WHERE id
 \* AND status = 'failed' AND lease_token = <its token>. Only the exhaust leaves a failed turn's
 \* lease_token set (failAttempt, the view refusal, abandon and Retry clear it), so this is the
 \* consumer whose own lease the exhaust failed: its late reply completes the turn without another
-\* attempt, and no state holds the turn failed with the position stored.
+\* attempt. The guard reads only the turn row it writes, so it is one step.
 Revive(i) ==
   LET t == cTurn[i] IN
   /\ cPc[i] = "revive"
@@ -351,11 +385,12 @@ Revive(i) ==
      THEN /\ tStatus' = [tStatus EXCEPT ![t] = "running"]
           /\ tLease' = [tLease EXCEPT ![t] = TRUE]
           /\ cPc' = [cPc EXCEPT ![i] = "revived"]
+          /\ cSaw' = [cSaw EXCEPT ![i] = TRUE]
           /\ StaleIf(i)
      ELSE /\ cPc' = [cPc EXCEPT ![i] = "saved"]
-          /\ UNCHANGED <<tStatus, tLease, staleWrite>>
-  /\ UNCHANGED <<gOpen, tAttempts, tCalls, tOwner, tGen, tMarked, ev, cTurn, cGen, pos, posLog, posChanged,
-                 earlyPrompt, gReveal, gRev, gDec>>
+          /\ UNCHANGED <<tStatus, tLease, staleWrite, cSaw>>
+  /\ UNCHANGED <<gOpen, tAttempts, tCalls, tOwner, tGen, tMarked, ev, gRetry, cTurn, cGen, pos, posLog,
+                 posChanged, earlyPrompt, gReveal, gRev, gDec>>
 
 \* markDone, fix A: appendResultLog (unique effect_key position:<seat>) before the done update;
 \* plan(state).log holds that entry only once the position is stored.
@@ -365,9 +400,11 @@ AppendPositionLog(i) ==
   /\ cPc[i] = "saved"
   /\ posLog' = [posLog EXCEPT ![t] = IF @ = 0 /\ pos[t] # 0 THEN 1 ELSE @]
   /\ cPc' = [cPc EXCEPT ![i] = "logged"]
-  /\ UNCHANGED <<gOpen, gTurn, cTurn, cGen, pos, posChanged, earlyPrompt, staleWrite, gReveal, gRev, gDec>>
+  /\ UNCHANGED <<gOpen, gTurn, cTurn, cGen, cSaw, pos, posChanged, earlyPrompt, staleWrite, gReveal, gRev, gDec>>
 
 \* markDone's fenced UPDATE turn SET status = 'done'; with no row changed it logs lease-lost.
+\* Either way it then runs ensureFollowUps, whose Repair completes a turn that a write racing
+\* this consumer's insert failed.
 MarkDone(i) ==
   LET t == cTurn[i] IN
   /\ Fixed
@@ -379,7 +416,8 @@ MarkDone(i) ==
           /\ StaleIf(i)
      ELSE UNCHANGED <<tStatus, tLease, tOwner, staleWrite>>
   /\ ToIdle(i)
-  /\ UNCHANGED <<gOpen, tAttempts, tCalls, tGen, tMarked, ev, pos, posLog, posChanged, earlyPrompt, gReveal, gRev, gDec>>
+  /\ UNCHANGED <<gOpen, tAttempts, tCalls, tGen, tMarked, ev, gRetry, pos, posLog, posChanged, earlyPrompt, gReveal, gRev,
+                 gDec>>
 
 \* The 4 Dec design (no fix A): done first, log after, nothing repairs a lost entry.
 MarkDoneFirst(i) ==
@@ -393,7 +431,8 @@ MarkDoneFirst(i) ==
           /\ StaleIf(i)
      ELSE UNCHANGED <<tStatus, tLease, tOwner, staleWrite>>
   /\ cPc' = [cPc EXCEPT ![i] = "marked"]
-  /\ UNCHANGED <<gOpen, tAttempts, tCalls, tGen, tMarked, ev, cTurn, cGen, pos, posLog, posChanged, earlyPrompt, gReveal, gRev, gDec>>
+  /\ UNCHANGED <<gOpen, tAttempts, tCalls, tGen, tMarked, ev, gRetry, cTurn, cGen, cSaw, pos, posLog, posChanged,
+                 earlyPrompt, gReveal, gRev, gDec>>
 
 AppendLogAfterDone(i) ==
   LET t == cTurn[i] IN
@@ -405,23 +444,32 @@ AppendLogAfterDone(i) ==
 
 \* failAttempt: a rejected reply (parse or checkCitations), through settleOrTakeOver. Fenced
 \* AND NOT EXISTS the seat's position (noStoredResult): back to 'queued' with lease_until NULL
-\* (so plan pushes it), or 'failed' after the second attempt. When no row changed and the
-\* position is stored, the stored result is taken over without another attempt: markDone, log
-\* first, then the fenced done. With SavePosition fenced, only the lease holder stores a result,
-\* so this consumer finds none here; the guard stays as the code keeps it.
+\* (so plan pushes it), or 'failed' after the second attempt. The NOT EXISTS reads the position
+\* table as of the statement's start, any time since the call returned (Seen): a consumer that
+\* read the turn running under its own lease before this claim took it may insert in between,
+\* and the turn fails with that position stored (Repair completes it). When no row changed and
+\* the position is stored, it is taken over without another attempt: markDone, log first, then
+\* the fenced done.
 FailAttempt(i) ==
   LET t == cTurn[i] IN
   /\ cPc[i] = "invalid"
-  /\ CASE pos[t] # 0 -> /\ cPc' = [cPc EXCEPT ![i] = "saved"]
-                        /\ UNCHANGED <<tStatus, tLease, tOwner, staleWrite, cTurn, cGen>>
-       [] Fenced(i)  -> /\ tStatus' = [tStatus EXCEPT ![t] = IF tAttempts[t] >= 2 THEN "failed" ELSE "queued"]
-                        /\ tLease' = [tLease EXCEPT ![t] = FALSE]
-                        /\ tOwner' = [tOwner EXCEPT ![t] = 0]
-                        /\ StaleIf(i)
-                        /\ ToIdle(i)
-       [] OTHER      -> /\ UNCHANGED <<tStatus, tLease, tOwner, staleWrite>>
-                        /\ ToIdle(i)
-  /\ UNCHANGED <<gOpen, tAttempts, tCalls, tGen, tMarked, ev, pos, posLog, posChanged, earlyPrompt, gReveal, gRev, gDec>>
+  /\ \E none \in Seen(cSaw[i], pos[t] = 0) :
+     CASE Fenced(i) /\ none ->
+            /\ tStatus' = [tStatus EXCEPT ![t] = IF tAttempts[t] >= 2 THEN "failed" ELSE "queued"]
+            /\ tLease' = [tLease EXCEPT ![t] = FALSE]
+            /\ tOwner' = [tOwner EXCEPT ![t] = 0]
+            /\ failOnStored' = (failOnStored \/ ~none)
+            /\ StaleIf(i)
+            /\ ToIdle(i)
+       [] pos[t] # 0 ->
+            /\ cPc' = [cPc EXCEPT ![i] = "saved"]
+            /\ cSaw' = [cSaw EXCEPT ![i] = FALSE]
+            /\ UNCHANGED <<tStatus, tLease, tOwner, failOnStored, staleWrite, cTurn, cGen>>
+       [] OTHER ->
+            /\ UNCHANGED <<tStatus, tLease, tOwner, failOnStored, staleWrite>>
+            /\ ToIdle(i)
+  /\ UNCHANGED <<gOpen, tAttempts, tCalls, tGen, tMarked, ev, rPc, startOnStored, pos, posLog, posChanged, earlyPrompt,
+                 gReveal, gRev, gDec>>
 
 \* finish on a rate limit or provider error: fenced, back to 'queued' with attempts - 1 and
 \* lease_until at the reset time; the consumer returns retry, so the event comes back.
@@ -438,7 +486,7 @@ GiveBack(i) ==
           /\ StaleIf(i)
      ELSE UNCHANGED <<tStatus, tAttempts, tLease, tOwner, tMarked, ev, staleWrite>>
   /\ ToIdle(i)
-  /\ UNCHANGED <<gOpen, tCalls, tGen, pos, posLog, posChanged, earlyPrompt, gReveal, gRev, gDec>>
+  /\ UNCHANGED <<gOpen, tCalls, tGen, gRetry, pos, posLog, posChanged, earlyPrompt, gReveal, gRev, gDec>>
 
 \* takeOverOrExhaust after a claim changed no row: it loads the turn again and decides from that
 \* snapshot (settled, busy, take over a stored result, or exhaust).
@@ -447,9 +495,9 @@ Reload(i) ==
   /\ cPc[i] = "reload"
   /\ CASE tStatus[t] # "running" -> ToIdle(i) /\ UNCHANGED ev
        [] tLease[t]              -> ToIdle(i) /\ ev' = [ev EXCEPT ![t] = 1]
-       [] pos[t] # 0             -> cPc' = [cPc EXCEPT ![i] = "takeover"] /\ UNCHANGED <<cTurn, cGen, ev>>
-       [] OTHER                  -> cPc' = [cPc EXCEPT ![i] = "exhaust"] /\ UNCHANGED <<cTurn, cGen, ev>>
-  /\ UNCHANGED <<gOpen, tStatus, tLease, tAttempts, tCalls, tOwner, tGen, tMarked, gPos, gReveal, gRev, gDec>>
+       [] pos[t] # 0             -> cPc' = [cPc EXCEPT ![i] = "takeover"] /\ UNCHANGED <<cTurn, cGen, cSaw, ev>>
+       [] OTHER                  -> cPc' = [cPc EXCEPT ![i] = "exhaust"] /\ UNCHANGED <<cTurn, cGen, cSaw, ev>>
+  /\ UNCHANGED <<gOpen, tStatus, tLease, tAttempts, tCalls, tOwner, tGen, tMarked, gRetry, gPos, gReveal, gRev, gDec>>
 
 \* UPDATE turn SET lease_until, lease_token WHERE id AND status = 'running' AND lease_until < now:
 \* a stored result is taken over without spending an attempt, then markDone.
@@ -461,28 +509,35 @@ TakeOver(i) ==
           /\ tOwner' = [tOwner EXCEPT ![t] = i]
           /\ cGen' = [cGen EXCEPT ![i] = tGen[t]]
           /\ cPc' = [cPc EXCEPT ![i] = "saved"]
-          /\ UNCHANGED cTurn
+          /\ UNCHANGED <<cTurn, cSaw>>
      ELSE /\ ToIdle(i)
           /\ UNCHANGED <<tLease, tOwner>>
-  /\ UNCHANGED <<gOpen, tStatus, tAttempts, tCalls, tGen, tMarked, ev, gPos, gReveal, gRev, gDec>>
+  /\ UNCHANGED <<gOpen, tStatus, tAttempts, tCalls, tGen, tMarked, ev, gRetry, gPos, gReveal, gRev, gDec>>
 
 \* fix B: UPDATE turn SET status = 'failed' WHERE id AND status = 'running' AND
 \* lease_until < now AND attempts >= 2 AND NOT EXISTS the seat's position (noStoredResult).
-\* When no row changed and the position is stored by now, the stored result is taken over. The
-\* update keeps lease_token, so the failed turn still names the expired holder (Revive).
+\* The NOT EXISTS reads the position table as of the statement's start, any time since Reload
+\* found none (Seen), so the expired holder's insert, whose own guard read the turn running, may
+\* land in between: both commit, and the turn fails with the position stored (Repair completes
+\* it). When no row changed and the position is stored by now, the stored result is taken over.
+\* The update keeps lease_token, so the failed turn still names the expired holder (Revive).
 Exhaust(i) ==
   LET t == cTurn[i] IN
   /\ cPc[i] = "exhaust"
-  /\ CASE tStatus[t] = "running" /\ ~tLease[t] /\ tAttempts[t] >= 2 /\ pos[t] = 0 ->
+  /\ \E none \in Seen(TRUE, pos[t] = 0) :
+     CASE tStatus[t] = "running" /\ ~tLease[t] /\ tAttempts[t] >= 2 /\ none ->
             /\ tStatus' = [tStatus EXCEPT ![t] = "failed"]
+            /\ failOnStored' = (failOnStored \/ ~none)
             /\ ToIdle(i)
        [] pos[t] # 0 ->
             /\ cPc' = [cPc EXCEPT ![i] = "takeover"]
-            /\ UNCHANGED <<tStatus, cTurn, cGen>>
+            /\ cSaw' = [cSaw EXCEPT ![i] = FALSE]
+            /\ UNCHANGED <<tStatus, failOnStored, cTurn, cGen>>
        [] OTHER ->
-            /\ UNCHANGED tStatus
+            /\ UNCHANGED <<tStatus, failOnStored>>
             /\ ToIdle(i)
-  /\ UNCHANGED <<gOpen, tLease, tAttempts, tCalls, tOwner, tGen, tMarked, ev, gPos, gReveal, gRev, gDec>>
+  /\ UNCHANGED <<gOpen, tLease, tAttempts, tCalls, tOwner, tGen, tMarked, ev, rPc, startOnStored, gPos, gReveal, gRev,
+                 gDec>>
 
 \* A consumer dies at any step; its lease stays until it expires and Forge redelivers the event.
 Crash(i) ==
@@ -491,7 +546,8 @@ Crash(i) ==
   /\ Fault
   /\ ev' = [ev EXCEPT ![cTurn[i]] = 1]
   /\ ToIdle(i)
-  /\ UNCHANGED <<phase, optIn, lensRead, acc, tStatus, tLease, tAttempts, tCalls, tOwner, tGen, tMarked, gPos, gReveal, gRev, gDec>>
+  /\ UNCHANGED <<phase, optIn, lensRead, acc, tStatus, tLease, tAttempts, tCalls, tOwner, tGen, tMarked, gRetry, gPos,
+                 gReveal, gRev, gDec>>
 
 \* A consumer is working on turn t. When a lease of t expires meanwhile, that consumer is either
 \* the lease holder or one that loaded t before the claim, so it has outlived a whole lease.
@@ -506,23 +562,58 @@ ExpireLease(t) ==
   /\ tLease[t]
   /\ IF ConsumerOn(t) THEN Fault ELSE UNCHANGED faults
   /\ tLease' = [tLease EXCEPT ![t] = FALSE]
-  /\ UNCHANGED <<phase, optIn, lensRead, acc, tStatus, tAttempts, tCalls, tOwner, tGen, tMarked, ev, gCons,
+  /\ UNCHANGED <<phase, optIn, lensRead, acc, tStatus, tAttempts, tCalls, tOwner, tGen, tMarked, ev, gRetry, gCons,
                  pos, posLog, posChanged, earlyPrompt, staleWrite, gReveal, gRev, gDec>>
 
-\* retryTurn: a person presses Retry; UPDATE turn SET status = 'queued', attempts = 0, lease
-\* NULL WHERE id AND status = 'failed'. At most one Retry per turn in this model.
-RetryTurn(t) ==
+\* retryTurn: a person presses Retry on a failed turn. Its load routes a turn whose position is
+\* stored to ensureFollowUps (Repair) and takes no start; otherwise takeStart spends one of the
+\* day's starts. startOnStored records a start spent on a turn whose position was stored when
+\* the Retry read it (NoStartOnStoredResult). At most one reset per turn in this model.
+RetryPress(t) ==
   /\ phase = "sealing"
   /\ tStatus[t] = "failed"
   /\ tGen[t] < 1
-  /\ tStatus' = [tStatus EXCEPT ![t] = "queued"]
-  /\ tAttempts' = [tAttempts EXCEPT ![t] = 0]
-  /\ tCalls' = [tCalls EXCEPT ![t] = 0]
-  /\ tGen' = [tGen EXCEPT ![t] = @ + 1]
-  /\ tLease' = [tLease EXCEPT ![t] = FALSE]
+  /\ rPc[t] = "none"
+  /\ pos[t] = 0
+  /\ rPc' = [rPc EXCEPT ![t] = "charged"]
+  /\ startOnStored' = (startOnStored \/ pos[t] # 0)
+  /\ UNCHANGED <<gOpen, failOnStored, tStatus, tLease, tAttempts, tCalls, tOwner, tGen, tMarked, ev, gCons, gPos, gReveal, gRev,
+                 gDec>>
+
+\* The reset: UPDATE turn SET status = 'queued', attempts = 0, lease NULL WHERE id AND status =
+\* 'failed' AND NOT EXISTS the seat's position (noStoredResult). The NOT EXISTS reads the
+\* position table as of the statement's start, any time since RetryPress found none (Seen);
+\* with no row changed the start is given back (refundStart) and ensureFollowUps runs.
+RetryReset(t) ==
+  /\ rPc[t] = "charged"
+  /\ rPc' = [rPc EXCEPT ![t] = "none"]
+  /\ \E none \in Seen(TRUE, pos[t] = 0) :
+     LET reset == tStatus[t] = "failed" /\ none IN
+     /\ startOnStored' = (startOnStored \/ (reset /\ ~none))
+     /\ IF reset
+        THEN /\ tStatus' = [tStatus EXCEPT ![t] = "queued"]
+             /\ tAttempts' = [tAttempts EXCEPT ![t] = 0]
+             /\ tCalls' = [tCalls EXCEPT ![t] = 0]
+             /\ tGen' = [tGen EXCEPT ![t] = @ + 1]
+             /\ tLease' = [tLease EXCEPT ![t] = FALSE]
+             /\ tOwner' = [tOwner EXCEPT ![t] = 0]
+             /\ tMarked' = [tMarked EXCEPT ![t] = FALSE]
+        ELSE UNCHANGED <<tStatus, tAttempts, tCalls, tGen, tLease, tOwner, tMarked>>
+  /\ UNCHANGED <<gOpen, ev, failOnStored, gCons, gPos, gReveal, gRev, gDec>>
+
+\* plan(state).repairTurns, run by ensureFollowUps (core.ts) on every delivery, command, panel
+\* read and markDone, after the round's log appends (RepairLogs): UPDATE turn SET status =
+\* 'done', lease_until NULL, lease_token NULL WHERE id AND status = 'failed' AND EXISTS the
+\* seat's position (hasStoredResult). A position is never deleted and the run's own load saw it,
+\* so the EXISTS cannot read it absent, and the step is one statement on the turn row alone. It
+\* needs no consumer alive: the turn a racing write failed beside a stored position ends done.
+Repair(t) ==
+  /\ tStatus[t] = "failed"
+  /\ pos[t] # 0
+  /\ posLog[t] = 1
+  /\ tStatus' = [tStatus EXCEPT ![t] = "done"]
   /\ tOwner' = [tOwner EXCEPT ![t] = 0]
-  /\ tMarked' = [tMarked EXCEPT ![t] = FALSE]
-  /\ UNCHANGED <<gOpen, ev, gCons, gPos, gReveal, gRev, gDec>>
+  /\ UNCHANGED <<gOpen, tLease, tAttempts, tCalls, tGen, tMarked, ev, gRetry, gCons, gPos, gReveal, gRev, gDec>>
 
 \* ---- ensureFollowUps (src/engine/core.ts): run by every delivery, command and panel read ----
 
@@ -536,9 +627,10 @@ PlanReveal ==
   /\ UNCHANGED <<gOpen, gTurn, gCons, gPos, reveals, revealWriter, revealLog, gCross, gRev, gDec>>
 
 \* UPDATE collab SET phase = 'reviewing', revealed_at, echo, version = version + 1 WHERE id AND
-\* phase = 'sealing'. Once both turns are done no consumer step changes anything any more, so
-\* the sealed round's bookkeeping is cleared here to keep the later phases small, and the
-\* later phases get their own fault budget.
+\* phase = 'sealing'. Once both turns are done no consumer step changes anything any more, and
+\* a pending Retry's reset finds no failed turn and only gives its start back, so the sealed
+\* round's bookkeeping is cleared here to keep the later phases small, and the later phases get
+\* their own fault budget.
 RevealWrite ==
   /\ rv > 0
   /\ rv' = rv - 1
@@ -556,13 +648,15 @@ RevealWrite ==
           /\ cPc' = <<"idle", "idle">>
           /\ cTurn' = <<0, 0>>
           /\ cGen' = <<0, 0>>
+          /\ cSaw' = <<FALSE, FALSE>>
+          /\ rPc' = <<"none", "none">>
           /\ pos' = [t \in Seat |-> IF pos[t] # 0 THEN 1 ELSE 0]
           /\ faults' = 0
           /\ \E in \in Inputs : claimIn' = in[1] /\ stanceIn' = in[2]
-     ELSE UNCHANGED <<phase, reveals, revealWriter, tLease, tAttempts, tCalls, tOwner, tGen, tMarked, ev, gCons, pos, faults,
-                      claimIn, stanceIn>>
-  /\ UNCHANGED <<optIn, lensRead, acc, tStatus, posLog, posChanged, earlyPrompt, staleWrite, revealLog, hold1, holdS,
-                 claimShared, stanceShared, promptClaim1, gRev, gDec>>
+     ELSE UNCHANGED <<phase, reveals, revealWriter, tLease, tAttempts, tCalls, tOwner, tGen, tMarked, ev, gCons, rPc, pos,
+                      faults, claimIn, stanceIn>>
+  /\ UNCHANGED <<optIn, lensRead, acc, tStatus, startOnStored, failOnStored, posLog, posChanged, earlyPrompt, staleWrite, revealLog,
+                 hold1, holdS, claimShared, stanceShared, promptClaim1, gRev, gDec>>
 
 \* A follow-up run that planned the reveal dies before its UPDATE.
 DropRevealPlan ==
@@ -901,7 +995,8 @@ Idle ==
 Next ==
   \/ AcceptPress \/ AcceptMove \/ AcceptStore \/ AcceptCrash \/ DeclineInvite \/ WithdrawInvite
   \/ ApproveBrief \/ InsertPositionTurns
-  \/ \E t \in Seat : Push(t) \/ LosePush(t) \/ LapseMark(t) \/ Settle(t) \/ ExpireLease(t) \/ RetryTurn(t)
+  \/ \E t \in Seat : Push(t) \/ LosePush(t) \/ LapseMark(t) \/ Settle(t) \/ ExpireLease(t)
+  \/ \E t \in Seat : RetryPress(t) \/ RetryReset(t) \/ Repair(t)
   \/ \E i \in Consumer :
        \/ \E t \in Seat : Deliver(i, t)
        \/ Claim(i) \/ CallValid(i) \/ CallInvalid(i) \/ CallLimited(i) \/ SavePosition(i) \/ Revive(i)
@@ -920,7 +1015,8 @@ Next ==
 
 \* ---- Fairness: people answer, approve and decide; the queue, the consumers, the follow-ups
 \* ---- and the panel keep going; a model call returns. Faults are bounded, so weak fairness
-\* ---- suffices. Invalid output, Retry, shares, declines, reassigns and reopens are free.
+\* ---- suffices. Invalid output, pressing Retry, shares, declines, reassigns and reopens are
+\* ---- free; a Retry once pressed runs to its end.
 
 InviteReply == AcceptPress \/ DeclineInvite \/ WithdrawInvite
 CallAny(i) == CallValid(i) \/ CallInvalid(i) \/ CallLimited(i)
@@ -937,6 +1033,8 @@ Fair ==
        /\ WF_vars(Settle(t))
        /\ WF_vars(ExpireLease(t))
        /\ WF_vars(\E i \in Consumer : Deliver(i, t))
+       /\ WF_vars(RetryReset(t))
+       /\ WF_vars(Repair(t))
   /\ \A i \in Consumer :
        /\ WF_vars(Claim(i))
        /\ WF_vars(CallAny(i))
@@ -1040,7 +1138,9 @@ NoQueuedTurnStranded ==
 RevealEventually ==
   ([]<>NoTurnFailed) => ((phase = "sealing") ~> (phase \in Revealed))
 
-\* A consumer whose lease another claim took changes nothing (lease_token fencing).
+\* A consumer whose lease another claim took changes nothing (lease_token fencing), and one whose
+\* turn another runner claimed or failed before its call returned stores no position until it
+\* revives the turn under its own lease.
 StaleLeaseWritesNothing == ~staleWrite
 
 \* A claim that cites its author's private or restricted object reaches the other seat (panel,
@@ -1056,12 +1156,22 @@ HeldStanceNeverCrosses == PeerSeesStance1 => StanceAllowed
 \* 2. The other seat's log shows no entry of a seat's sealed position before both are sealed.
 NoPositionInPeerLogBeforeBothSealed == PeerLogShowsPosition1 => BothSealed
 
-\* A turn is never left failed with its result stored, whatever the order of statements, a
-\* consumer that outlived its lease included: every update that fails a turn carries NOT EXISTS
-\* the seat's position in its own WHERE clause, and a position is inserted only while its turn is
-\* running under the inserting consumer's lease_token, so none lands after the turn failed; a
-\* consumer whose own lease the exhaust failed revives the turn to running before it inserts.
-NoFailAfterResultStored == [](\A t \in Seat : tStatus[t] = "failed" => pos[t] = 0)
+\* A turn failed with its position stored ends done, whoever is alive: under READ COMMITTED the
+\* insert's guard and the guard of a write that fails the turn each read the row the other
+\* writes without a lock, so both can commit, and Repair then completes the turn.
+RepairedEventually == \A t \in Seat : (tStatus[t] = "failed" /\ pos[t] # 0) ~> (tStatus[t] = "done")
+
+\* No Retry spends a start on a turn whose position was stored when it read the turn, at its
+\* load or at its reset's guard: such a Retry goes to Repair, and its reset gives the start back.
+NoStartOnStoredResult == ~startOnStored
+
+\* No failAttempt or exhaust fails or requeues a turn whose position its own guard read stored:
+\* NoFailAfterResultStored as far as READ COMMITTED lets it hold.
+NoFailOnSeenResult == ~failOnStored
+
+\* A turn is done only with its position stored and logged first (fix A's order), the
+\* repaired turn included.
+DoneAfterLogged == \A t \in Seat : tStatus[t] = "done" => (pos[t] # 0 /\ posLog[t] = 1)
 
 \* No collab records or closes with an open decision (decisions inserted only while reviewing,
 \* recording only when none is undecided).
