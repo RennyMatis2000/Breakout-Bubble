@@ -52,6 +52,13 @@ export const turnWorkOf = (core: Core): TurnWork => {
       patch,
     );
 
+  const revive = (turn: ClaimedTurn): Promise<number> =>
+    store.update(
+      'turn',
+      { id: turn.event.turnId, status: 'failed', leaseToken: turn.leaseToken },
+      { status: 'running', leaseUntil: addSeconds(core.now(), leaseSeconds), errorCode: null },
+    );
+
   const appendResultLog = async (collabId: string, seat: string): Promise<void> => {
     const state = await store.load(collabId);
     if (state === null) return;
@@ -146,7 +153,6 @@ export const turnWorkOf = (core: Core): TurnWork => {
       {
         status: 'failed',
         leaseUntil: null,
-        leaseToken: null,
         errorCode: turn.errorCode ?? 'lease-expired',
       },
     );
@@ -293,21 +299,22 @@ export const turnWorkOf = (core: Core): TurnWork => {
     patch: TurnPatch,
   ): Promise<DeliveryOutcome> => {
     const { seat } = turn.view;
-    await store.insertPositionWhileLeased(
-      {
-        collabId: turn.event.collabId,
-        seat,
-        stance: reply.stance,
-        claims: reply.claims.map((claim, at) => ({
-          id: claimIdOf(seat, at),
-          text: claim.text,
-          citations: claim.citations,
-        })),
-        sealedAt: core.now(),
-        turnId: turn.event.turnId,
-      },
-      turn.leaseToken,
-    );
+    const row = {
+      collabId: turn.event.collabId,
+      seat,
+      stance: reply.stance,
+      claims: reply.claims.map((claim, at) => ({
+        id: claimIdOf(seat, at),
+        text: claim.text,
+        citations: claim.citations,
+      })),
+      sealedAt: core.now(),
+      turnId: turn.event.turnId,
+    };
+    const stored = await store.insertPositionWhileLeased(row, turn.leaseToken);
+    if (stored === 0 && (await revive(turn)) > 0) {
+      await store.insertPositionWhileLeased(row, turn.leaseToken);
+    }
     await markDone(turn.event, turn.leaseToken, seat, patch);
     return done;
   };

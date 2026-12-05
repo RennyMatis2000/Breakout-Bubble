@@ -399,7 +399,8 @@ describe('the sealed round', () => {
     await h.seal();
     await h.queue.drain(h.worker);
     expect(h.model.callsOf('A')).toBe(2);
-    expect(h.turn('A')).toMatchObject({ status: 'failed', attempts: 2, leaseToken: null });
+    expect(h.turn('A')).toMatchObject({ status: 'failed', attempts: 2 });
+    expect(h.turn('A').leaseToken).not.toBeNull();
     expect(h.turn('A').errorCode).toMatch(/^reply:claims\[0\]\.citations\[0\]/);
     expect((await h.stateOf()).collab.phase).toBe('sealing');
   });
@@ -502,7 +503,7 @@ describe('the sealed round', () => {
     expectLogOnce(state.log);
   });
 
-  it('stores nothing from a consumer that outlived its lease after a redelivery failed the turn, so Retry runs it again (NoFailAfterResultStored)', async () => {
+  it('revives a turn the exhaust failed under a consumer that outlived its lease, so its late reply completes the turn and is never stored into a failed turn (NoFailAfterResultStored)', async () => {
     const h = setup((seat, nth) => (seat === 'A' && nth === 0 ? outsideReply : replies[seat]));
     await h.seal();
     await h.worker(eventOf('B'));
@@ -511,16 +512,41 @@ describe('the sealed round', () => {
     const slow = await h.claim('A', 'lease-slow');
     h.memory.expireLeases();
     await h.worker(eventOf('A'));
-    expect(h.turn('A')).toMatchObject({ status: 'failed', attempts: 2 });
+    expect(h.turn('A')).toMatchObject({ status: 'failed', attempts: 2, leaseToken: 'lease-slow' });
+    expect(h.memory.rows('position', { seat: 'A' })).toEqual([]);
     await h.work.finish(slow, { outcome: replies.A, objectIds: [] });
-    await h.panel(asA);
+    const state = await h.stateOf();
+    expect(h.model.callsOf('A')).toBe(1);
+    expect(h.turn('A')).toMatchObject({
+      status: 'done',
+      attempts: 2,
+      leaseToken: null,
+      errorCode: null,
+    });
+    expect(h.memory.rows('position', { seat: 'A' })[0]?.stance).toBe('Ship it behind a flag');
+    expect(state.collab.phase).toBe('reviewing');
+    expectLogOnce(state.log);
+  });
+
+  it('revives a failed turn only for the consumer whose lease the exhaust failed, and never after a Retry', async () => {
+    const h = setup();
+    await h.seal();
+    const first = await h.claim('A', 'lease-first');
+    h.memory.expireLeases();
+    const second = await h.claim('A', 'lease-second');
+    h.memory.expireLeases();
+    await h.worker(eventOf('A'));
+    expect(h.turn('A')).toMatchObject({ status: 'failed', leaseToken: 'lease-second' });
+    await h.work.finish(first, { outcome: replies.A, objectIds: [] });
     expect(h.turn('A')).toMatchObject({ status: 'failed', attempts: 2 });
     expect(h.memory.rows('position', { seat: 'A' })).toEqual([]);
-    expect((await h.stateOf()).collab.phase).toBe('sealing');
     const input = { collabId, actor: asA, turnId: eventOf('A').turnId };
     expect(await h.engine.retryTurn(input)).toMatchObject({ ok: true, phase: 'sealing' });
+    await h.work.finish(second, { outcome: replies.A, objectIds: [] });
+    expect(h.turn('A')).toMatchObject({ status: 'queued', attempts: 0 });
+    expect(h.memory.rows('position', { seat: 'A' })).toEqual([]);
     await h.queue.drain(h.worker);
-    expect(h.model.callsOf('A')).toBe(2);
+    expect(h.model.callsOf('A')).toBe(1);
     expect(h.turn('A')).toMatchObject({ status: 'done', attempts: 1 });
     expect((await h.stateOf()).collab.phase).toBe('reviewing');
   });
