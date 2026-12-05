@@ -127,6 +127,14 @@ module.exports = {
       to: { dependencyTypes: ['npm-dev'] },
     },
     {
+      name: 'composition-root-imports-no-testing',
+      comment:
+        'src/index.ts wires the real engine, store, lenses, model routes and turns worker, never the fakes in src/testing (architecture.md, Modules).',
+      severity: 'error',
+      from: { path: '^src/index\\.ts$' },
+      to: { path: '^src/testing/' },
+    },
+    {
       name: 'no-circular',
       severity: 'error',
       from: {},
