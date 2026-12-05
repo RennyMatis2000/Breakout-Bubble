@@ -3,6 +3,7 @@ import { execFileSync } from 'node:child_process';
 const allowedMarkdown: readonly RegExp[] = [
   /^docs\/decisions\/.+\.md$/,
   /^docs\/feature-map\.md$/,
+  /^docs\/solution-design\.md$/,
   /^README\.md$/,
   /^\.claude\/skills\/[^/]+\/SKILL\.md$/,
   /^skills\/[^/]+\/SKILL\.md$/,
@@ -29,8 +30,9 @@ if (strays.length > 0) {
     [
       `check-docs: ${strays.length} markdown file(s) outside the allowed places:`,
       ...strays.map((path) => `  ${path}`),
-      'Markdown belongs only in docs/decisions/, docs/feature-map.md, README.md, AGENTS.md, CLAUDE.md,',
-      '.claude/skills/*/SKILL.md, skills/*/SKILL.md and skills/*/references/*.md (guardrails.md, docs).',
+      'Markdown belongs only in docs/decisions/, docs/feature-map.md, docs/solution-design.md, README.md,',
+      'AGENTS.md, CLAUDE.md, .claude/skills/*/SKILL.md, skills/*/SKILL.md and skills/*/references/*.md',
+      '(guardrails.md, docs).',
       '',
     ].join('\n'),
   );
