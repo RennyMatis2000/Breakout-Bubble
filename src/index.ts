@@ -4,13 +4,19 @@ import { createDecisionPublisher } from './confluence';
 import type { ScenarioId, SeededHistory } from './domain';
 import { createEngine, createTurnWork } from './engine/ports';
 import type { EngineOptions, Ports } from './engine/ports';
+import { castLensScenarios } from './lens';
 import { createLogger } from './log';
 import { createModelRoutes, forgeIo } from './model';
 import { createNotifier } from './notify';
 import { createAdminResolver, createPanelResolver } from './resolvers';
 import { createRovoActions } from './rovo';
 import { recordedRuns, scenarios } from './seed';
-import { createForgeStore, requestMigration, runMigrations } from './store';
+import {
+  createForgeSeedRegistry,
+  createForgeStore,
+  requestMigration,
+  runMigrations,
+} from './store';
 import {
   createForgeTurnQueue,
   createForgeTurnsConsumer,
@@ -48,13 +54,16 @@ const seededHistory: SeededHistory = Object.fromEntries(
 );
 const engine = createEngine(ports, seededHistory, options);
 const work = createTurnWork(ports, options);
+castLensScenarios(scenarios);
 const actions = createRovoActions(engine);
 
 /** The issue panel's resolver, on the real engine. */
 export const panelResolver = createPanelResolver(engine);
 
 /** The admin page's resolver. */
-export const adminResolver = createAdminResolver(model);
+export const adminResolver = createAdminResolver(model, {
+  registry: createForgeSeedRegistry({ logger }),
+});
 
 /** The turns queue consumer: one turn per event, on the real engine, model routes and decision publisher. */
 export const turnsConsumer = createForgeTurnsConsumer(

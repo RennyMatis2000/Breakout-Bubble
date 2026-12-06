@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { LensObject, ObjectId, OpenLenses, ReaderCheck } from '../domain';
 import { createLogger } from '../log';
 import type { LensScenario } from './reads';
-import { createLensReads } from './reads';
+import { createCastLensReads, createLensReads } from './reads';
 import type { LensCall, LensRequest, LensResponse } from './rest';
 import { LensError } from './rest';
 
@@ -721,6 +721,26 @@ describe('the persona lenses of a demo open on recorded responses', () => {
       tag('sync-budget', 'alex', ['alex', 'sam']),
     ),
   };
+  const searchCall = `app jira POST /rest/api/3/search/jql ${JSON.stringify(jql)}`;
+  const searchIssues = [
+    tagged('DEMO-1', 'Ship settings sync', tag('sync-1', null, ['alex', 'sam']), [
+      '20001',
+      '20002',
+      '20005',
+      '20006',
+    ]),
+    tagged('DEMO-2', 'Sync usage numbers', tag('sync-usage', 'alex', ['alex', 'sam'])),
+    tagged('DEMO-3', 'Sync storage limits', tag('sync-storage', 'sam', ['sam']), [
+      '20003',
+      '20004',
+    ]),
+    tagged('DEMO-4', 'Untagged', { seedKey: 'x' }),
+    tagged('DEMO-5', 'Other scenario', {
+      ...tag('x', 'alex', ['alex']),
+      scenarioId: 'release-go-no-go',
+    }),
+    tagged('HR-9', 'Layoff list', tag('x-1', 'alex', ['alex', 'sam'])),
+  ];
   const userBulkFetch = bulkFetch('user', ['DEMO-2', 'DEMO-3', 'HR-9'], ['summary']);
   const userComments = commentList('user', [20001, 20002, 20003, 20005, 20006]);
   const userPages = cql('user', 'type = page and id in (601,602,603,604,605,9001)', '');
@@ -728,28 +748,7 @@ describe('the persona lenses of a demo open on recorded responses', () => {
     [myself]: ok({ accountId: 'ana-1', displayName: 'Ana' }),
     [getWorkItem('user', 'DEMO-1')]: ok(demo1),
     [getRemoteLinks('app', 'DEMO-1')]: ok([remoteLink('601')]),
-    [`app jira POST /rest/api/3/search/jql ${JSON.stringify(jql)}`]: ok({
-      issues: [
-        tagged('DEMO-1', 'Ship settings sync', tag('sync-1', null, ['alex', 'sam']), [
-          '20001',
-          '20002',
-          '20005',
-          '20006',
-        ]),
-        tagged('DEMO-2', 'Sync usage numbers', tag('sync-usage', 'alex', ['alex', 'sam'])),
-        tagged('DEMO-3', 'Sync storage limits', tag('sync-storage', 'sam', ['sam']), [
-          '20003',
-          '20004',
-        ]),
-        tagged('DEMO-4', 'Untagged', { seedKey: 'x' }),
-        tagged('DEMO-5', 'Other scenario', {
-          ...tag('x', 'alex', ['alex']),
-          scenarioId: 'release-go-no-go',
-        }),
-        tagged('HR-9', 'Layoff list', tag('x-1', 'alex', ['alex', 'sam'])),
-      ],
-      isLast: true,
-    }),
+    [searchCall]: ok({ issues: searchIssues, isLast: true }),
     [commentList('app', [20001, 20002, 20005, 20006, 20003, 20004], { tags: true })]: commentPage(
       Object.values(seededComments),
     ),
@@ -986,5 +985,165 @@ describe('the persona lenses of a demo open on recorded responses', () => {
       }),
     ).rejects.toThrow(new LensError('scenario-not-cast'));
     expect(site.calls).toEqual([myself, getWorkItem('user', 'DEMO-1')]);
+  });
+
+  it('fails a demo open with scenario-not-cast before the cast, and reads both persona lenses after it', async () => {
+    const site = recordedSite(recorded);
+    const { reads, cast } = createCastLensReads({ request: site.request, logger: quietLogger });
+    const { readForOpen } = reads;
+    const request = {
+      workItemKey: 'DEMO-1',
+      initiator: 'ana-1',
+      other: { kind: 'persona', persona: 'sam' },
+    } as const;
+    await expect(readForOpen(request)).rejects.toThrow(new LensError('scenario-not-cast'));
+    cast([scenario]);
+    const lenses = await readForOpen(request);
+    if (lenses.kind !== 'demo') throw new Error('expected a demo open');
+    expect(lenses.scenarioId).toBe('settings-sync');
+    expect(ids(lenses.initiator.lens.objects)).toEqual([
+      'confluence:602',
+      'jira:DEMO-2',
+      'jira-comment:20001',
+      'confluence:601',
+    ]);
+    expect(ids(lenses.other.lens.objects)).toEqual([
+      'confluence:603',
+      'jira:DEMO-3',
+      'jira-comment:20002',
+      'jira-comment:20003',
+      'confluence:604',
+      'confluence:605',
+    ]);
+    expect(site.unrecorded).toEqual([]);
+  });
+
+  describe('comments past the ones the search embedded', () => {
+    const issueComments = (key: string, startAt: number) =>
+      `app jira GET /rest/api/3/issue/${key}/comment?${q({
+        startAt: String(startAt),
+        maxResults: '100',
+        orderBy: 'created',
+      })}`;
+    const issueCommentPage = (commentIds: readonly string[], startAt: number, total: number) =>
+      ok({ startAt, maxResults: 100, total, comments: commentIds.map((id) => ({ id })) });
+    const embedded: Readonly<Record<string, readonly string[]>> = {
+      'DEMO-1': ['20001', '20002', '20005', '20006'],
+      'DEMO-3': ['20003', '20004'],
+    };
+    const withTotals = (totals: Readonly<Record<string, number>>) =>
+      searchIssues.map((found) => {
+        const total = totals[found.key];
+        const comments = (embedded[found.key] ?? []).map((id) => ({ id }));
+        return total === undefined
+          ? found
+          : { ...found, fields: { ...found.fields, comment: { comments, total } } };
+      });
+    const extra = comment(
+      '20007',
+      'DEMO-3',
+      'Storage alerts fire at 80%.',
+      tag('sync-alerts', 'sam', ['alex', 'sam']),
+    );
+    const appListAll = commentList('app', [20001, 20002, 20005, 20006, 20003, 20004, 20007], {
+      tags: true,
+    });
+    const userListAll = commentList('user', [20001, 20002, 20003, 20005, 20006, 20007]);
+    const pastEmbedded: Recorded = {
+      ...recorded,
+      [searchCall]: ok({ issues: withTotals({ 'DEMO-3': 3 }), isLast: true }),
+      [issueComments('DEMO-3', 0)]: issueCommentPage(['20003', '20004', '20007'], 0, 3),
+      [appListAll]: commentPage([...Object.values(seededComments), extra]),
+      [userListAll]: commentPage([
+        seededComments.ask,
+        seededComments.quota,
+        seededComments.limits,
+        { ...seededComments.moved, self: commentSelf(issueIds['DEMO-3'] ?? '0', '20006') },
+        extra,
+      ]),
+    };
+    const pagedCalls = (site: ReturnType<typeof recordedSite>) =>
+      site.calls.filter((call) => call.includes('/comment?startAt='));
+
+    it('puts in its persona lens a seeded comment found only past the embedded ones', async () => {
+      const site = recordedSite(pastEmbedded);
+      const lenses = await openDemo(site);
+      expect(site.unrecorded).toEqual([]);
+      if (lenses.kind !== 'demo') throw new Error('expected a demo open');
+      expect(ids(lenses.other.lens.objects)).toContain('jira-comment:20007');
+      expect(
+        lenses.other.lens.objects.find((o) => o.objectId === 'jira-comment:20007'),
+      ).toMatchObject({ seedKey: 'sync-alerts', parentWorkItemKey: 'DEMO-3' });
+      expect(ids(lenses.initiator.lens.objects)).not.toContain('jira-comment:20007');
+      expect(pagedCalls(site)).toEqual([issueComments('DEMO-3', 0)]);
+    });
+
+    it('follows the comment pages until it reaches the total', async () => {
+      const site = recordedSite({
+        ...pastEmbedded,
+        [issueComments('DEMO-3', 0)]: issueCommentPage(['20003', '20004'], 0, 3),
+        [issueComments('DEMO-3', 2)]: issueCommentPage(['20007'], 2, 3),
+      });
+      const lenses = await openDemo(site);
+      expect(site.unrecorded).toEqual([]);
+      if (lenses.kind !== 'demo') throw new Error('expected a demo open');
+      expect(ids(lenses.other.lens.objects)).toContain('jira-comment:20007');
+      expect(pagedCalls(site)).toEqual([issueComments('DEMO-3', 0), issueComments('DEMO-3', 2)]);
+    });
+
+    it('makes no extra request when the search embedded every comment', async () => {
+      const site = recordedSite({
+        ...recorded,
+        [searchCall]: ok({ issues: withTotals({ 'DEMO-1': 4, 'DEMO-3': 2 }), isLast: true }),
+      });
+      await openDemo(site);
+      expect(site.unrecorded).toEqual([]);
+      expect(pagedCalls(site)).toEqual([]);
+      expect(site.calls).toHaveLength(9);
+    });
+
+    it('asks for at most 1,000 comment ids and pages no further once it has them', async () => {
+      const fillers = Array.from({ length: 1000 }, (_, index) => String(21_000 + index));
+      const demo2Pages = Object.fromEntries(
+        Array.from({ length: 10 }, (_, page) => [
+          issueComments('DEMO-2', page * 100),
+          issueCommentPage(fillers.slice(page * 100, page * 100 + 100), page * 100, 5000),
+        ]),
+      );
+      const asked = [
+        20001,
+        20002,
+        20005,
+        20006,
+        20003,
+        20004,
+        ...fillers.slice(0, 994).map(Number),
+      ];
+      const appList = commentList('app', asked, { tags: true });
+      const site = recordedSite({
+        ...recorded,
+        [searchCall]: ok({
+          issues: withTotals({ 'DEMO-2': 5000, 'DEMO-3': 10 }),
+          isLast: true,
+        }),
+        ...demo2Pages,
+        [appList]: commentPage(Object.values(seededComments)),
+      });
+      await openDemo(site);
+      expect(site.unrecorded).toEqual([]);
+      expect(pagedCalls(site)).toEqual(Object.keys(demo2Pages));
+      expect(site.calls).toContain(appList);
+    });
+
+    it('fails the open when a comment page fails or is malformed', async () => {
+      for (const [answer, code] of [
+        [status(500), 'http-500'],
+        [ok({ startAt: 0, comments: 'none' }), 'comments-malformed-page'],
+        [ok({ startAt: 5, comments: [] }), 'comments-malformed-page'],
+      ] as const)
+        await expect(
+          openDemo(recordedSite({ ...pastEmbedded, [issueComments('DEMO-3', 0)]: answer })),
+        ).rejects.toThrow(new LensError(code));
+    });
   });
 });

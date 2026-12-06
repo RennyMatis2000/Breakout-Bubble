@@ -202,3 +202,26 @@ export const createLensReads = (deps: LensDeps): LensReads => ({
       };
     }),
 });
+
+/** Lens reads built before the scenarios are known, and the call that casts them. */
+export interface CastLensReads {
+  /** Reads that delegate to the reads of the scenarios last cast; before a cast, a demo open fails with `scenario-not-cast`. */
+  readonly reads: LensReads;
+  /** Replaces the scenarios every later read uses. */
+  readonly cast: (scenarios: readonly LensScenario[]) => void;
+}
+
+/** Lens reads whose scenarios a composition root casts after this module has built them, since `src/lens` may not import `src/seed`. */
+export const createCastLensReads = (deps: Omit<LensDeps, 'scenarios'>): CastLensReads => {
+  let current = createLensReads({ ...deps, scenarios: [] });
+  return {
+    reads: {
+      readForOpen: (request) => current.readForOpen(request),
+      readForAccept: (request) => current.readForAccept(request),
+      readForApprove: (request) => current.readForApprove(request),
+    },
+    cast: (scenarios) => {
+      current = createLensReads({ ...deps, scenarios });
+    },
+  };
+};
