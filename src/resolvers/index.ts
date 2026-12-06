@@ -1,10 +1,30 @@
 import { makeResolver } from '@forge/resolver';
-import type { AdminCalls, PanelCalls, SeatId } from '../domain';
+import type { PanelCalls, SeatId } from '../domain';
 import type { Actor, EngineApi } from '../engine';
-import { lensReads } from '../lens';
-import type { ModelRoutes } from '../model';
+import {
+  createLensReads,
+  forgeCloudId,
+  forgeLensRequest,
+  forgeTeamworkGraphRequest,
+  teamworkGraphQueryKeyVariable,
+} from '../lens';
+import { createLogger } from '../log';
 import { subscriptionFor } from '../notify';
-import { measuredComparison, setupView } from '../seed';
+import { measuredComparison, scenarios } from '../seed';
+
+export { createAdminHandlers, createAdminResolver } from './setup';
+export type { AdminResolverDeps } from './setup';
+
+const demoLensReads = createLensReads({
+  request: forgeLensRequest,
+  scenarios,
+  logger: createLogger(),
+  teamworkGraph: {
+    request: forgeTeamworkGraphRequest,
+    queryKey: process.env[teamworkGraphQueryKeyVariable],
+    cloudId: forgeCloudId,
+  },
+});
 
 const field = (value: unknown, key: string): unknown =>
   typeof value === 'object' && value !== null ? (value as Record<string, unknown>)[key] : undefined;
@@ -53,13 +73,13 @@ export const createPanelResolver = (engine: EngineApi) =>
         workItemKey: workItemOf(context),
         actor: actorOf(context, null),
         other: payload.other,
-        readLenses: lensReads.readForOpen,
+        readLenses: demoLensReads.readForOpen,
       }),
     acceptInvite: ({ payload, context }) =>
       engine.acceptInvite({
         collabId: payload.collabId,
         actor: actorOf(context, payload.actAs),
-        readLenses: lensReads.readForAccept,
+        readLenses: demoLensReads.readForAccept,
       }),
     declineInvite: ({ payload, context }) =>
       engine.declineInvite({ collabId: payload.collabId, actor: actorOf(context, payload.actAs) }),
@@ -70,7 +90,7 @@ export const createPanelResolver = (engine: EngineApi) =>
         collabId: payload.collabId,
         actor: actorOf(context, payload.actAs),
         removedObjectIds: payload.removedObjectIds,
-        readLenses: lensReads.readForApprove,
+        readLenses: demoLensReads.readForApprove,
       }),
     share: ({ payload, context }) =>
       engine.share({
@@ -122,11 +142,4 @@ export const createPanelResolver = (engine: EngineApi) =>
       }),
     openReplay: ({ payload, context }) =>
       engine.openReplay({ collabId: payload.collabId, actor: actorOf(context, payload.actAs) }),
-  });
-
-/** The admin page's resolver; setup itself is built by the site-setup PR. */
-export const createAdminResolver = (routes: ModelRoutes) =>
-  makeResolver<AdminCalls>({
-    getSetup: async () => setupView(await routes.ping(), new Date().toISOString()),
-    setUpDemo: async () => setupView(await routes.ping(), new Date().toISOString()),
   });

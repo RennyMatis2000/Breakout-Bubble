@@ -32,7 +32,11 @@ Run `npx playwright test e2e/smoke.spec.ts`. It opens `BB_WORK_ITEM_KEY`, shows 
 
 #### Track B
 
-Not built yet: PR-4 fills this section.
+PR-4:
+
+- Unit: `npx vitest run src/seed src/resolvers/setup.test.ts src/frontend/components/setup/format.test.ts`. It passes when every test passes; `npm run ci` runs the same tests. `src/seed/scenarios.test.ts` checks all three scenarios (`settings-sync`, `api-v1-retirement`, `release-go-no-go`) against `scenarioProblems()`, global `seedKey` and Confluence page-title uniqueness (including all six agent cards), private objects per persona, two seeded history items per persona (one shared, one with a non-seated teammate), planted-gap lens ownership, Scenario 1's `sync-1` and `sync-cost` check-set keys, and `recordedRuns` parsing, citation validity and crossing holds. `src/seed/seeder.test.ts` proves idempotent search-before-create over Jira work items, issue links, comments, Confluence pages, `breakoutbubble_seed` tags, `breakout-bubble-card` labels and Jira remote links (zero write calls on the second run), title-based crash-recovery adoption, graceful Confluence-absent degradation, `PersonaLensSource` round-trip reading, and Jira `ADMINISTER` permission checks. `src/resolvers/setup.test.ts` proves signed-in context enforcement, zero writes for non-admins and connectivity report assembly including `activeCheckSet`.
+- Live (`npx playwright test e2e/site-setup.spec.ts`, with the variables of Before a run and `BB_PROOF_DIR` set to `.claude/proof/PR-4`): open `BB_ADMIN_PAGE_URL`, click **Set up demo**, confirm all three scenarios (`Settings sync`, `Retiring API v1`, `Release go/no-go`), Confluence connectivity, active check set and model-route pings render, then click **Set up demo** a second time and confirm **No changes made** with every scenario `unchanged` and zero app errors.
+- Live pass: the spec passes with zero console or page errors from the app, every scenario shows its Jira work item key, Confluence status and route pings are visible, and the second run creates zero duplicate items or pages. Report the command, the pass count and the proof folder.
 
 ### collab-panel
 

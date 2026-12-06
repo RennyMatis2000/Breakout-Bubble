@@ -1,23 +1,39 @@
 import type {
+  ConnectivityView,
+  IsoTime,
   MeasuredComparisonView,
   ModelPing,
-  RecordedRun,
-  Scenario,
+  ScenarioSetupView,
   SetupView,
 } from '../domain';
 
-/** The three scenarios as data; the site-setup PR writes them. */
-export const scenarios: readonly Scenario[] = [];
+export { recordedRuns } from './replay';
+export { adfDocument, forgeSeedRequest, SeedError, storageHtml } from './rest';
+export type { SeedActor, SeedCall, SeedProduct, SeedRequest, SeedResponse } from './rest';
+export { scenarios } from './scenarios';
+export { checkCanSetUp, checkConfluence, seedDemo } from './seeder';
+export type { ConfluenceProbe, SeedDemoInput, SeedDemoResult } from './seeder';
 
-/** The recorded replies the replay route returns; the baseline PR records them. */
-export const recordedRuns: readonly RecordedRun[] = [];
+/** Optional details when assembling the admin page's `SetupView`. */
+export interface SetupViewOptions {
+  readonly canSetUp?: boolean;
+  readonly confluence?: ConnectivityView['confluence'];
+  readonly lastRun?: {
+    readonly ranAt: IsoTime;
+    readonly scenarios: readonly ScenarioSetupView[];
+  } | null;
+}
 
-/** The admin page's view: setup is not built yet, and the model adapter's ping reports the routes and any active check set. */
-export const setupView = (ping: ModelPing, checkedAt: string): SetupView => ({
-  canSetUp: false,
-  lastRun: null,
+/** Builds the admin page's view from the model ping, Confluence status and optional last run summary. */
+export const setupView = (
+  ping: ModelPing,
+  checkedAt: IsoTime,
+  options: SetupViewOptions = {},
+): SetupView => ({
+  canSetUp: options.canSetUp ?? false,
+  lastRun: options.lastRun ?? null,
   connectivity: {
-    confluence: 'not-installed',
+    confluence: options.confluence ?? 'not-installed',
     routes: ping.routes,
     activeCheckSet: ping.activeCheckSet,
     checkedAt,
