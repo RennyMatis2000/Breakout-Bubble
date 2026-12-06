@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { LensObject, ObjectId, OpenLenses, ReaderCheck } from '../domain';
 import { createLogger } from '../log';
 import type { LensScenario } from './reads';
-import { createLensReads } from './reads';
+import { createCastLensReads, createLensReads } from './reads';
 import type { LensCall, LensRequest, LensResponse } from './rest';
 import { LensError } from './rest';
 
@@ -985,6 +985,37 @@ describe('the persona lenses of a demo open on recorded responses', () => {
       }),
     ).rejects.toThrow(new LensError('scenario-not-cast'));
     expect(site.calls).toEqual([myself, getWorkItem('user', 'DEMO-1')]);
+  });
+
+  it('fails a demo open with scenario-not-cast before the cast, and reads both persona lenses after it', async () => {
+    const site = recordedSite(recorded);
+    const { reads, cast } = createCastLensReads({ request: site.request, logger: quietLogger });
+    const { readForOpen } = reads;
+    const request = {
+      workItemKey: 'DEMO-1',
+      initiator: 'ana-1',
+      other: { kind: 'persona', persona: 'sam' },
+    } as const;
+    await expect(readForOpen(request)).rejects.toThrow(new LensError('scenario-not-cast'));
+    cast([scenario]);
+    const lenses = await readForOpen(request);
+    if (lenses.kind !== 'demo') throw new Error('expected a demo open');
+    expect(lenses.scenarioId).toBe('settings-sync');
+    expect(ids(lenses.initiator.lens.objects)).toEqual([
+      'confluence:602',
+      'jira:DEMO-2',
+      'jira-comment:20001',
+      'confluence:601',
+    ]);
+    expect(ids(lenses.other.lens.objects)).toEqual([
+      'confluence:603',
+      'jira:DEMO-3',
+      'jira-comment:20002',
+      'jira-comment:20003',
+      'confluence:604',
+      'confluence:605',
+    ]);
+    expect(site.unrecorded).toEqual([]);
   });
 
   describe('comments past the ones the search embedded', () => {
