@@ -10,7 +10,12 @@ import { createNotifier } from './notify';
 import { createAdminResolver, createPanelResolver } from './resolvers';
 import { createRovoActions } from './rovo';
 import { recordedRuns, scenarios } from './seed';
-import { createForgeStore, requestMigration, runMigrations } from './store';
+import {
+  createForgeSeedRegistry,
+  createForgeStore,
+  requestMigration,
+  runMigrations,
+} from './store';
 import {
   createForgeTurnQueue,
   createForgeTurnsConsumer,
@@ -54,7 +59,9 @@ const actions = createRovoActions(engine);
 export const panelResolver = createPanelResolver(engine);
 
 /** The admin page's resolver. */
-export const adminResolver = createAdminResolver(model);
+export const adminResolver = createAdminResolver(model, {
+  registry: createForgeSeedRegistry({ logger }),
+});
 
 /** The turns queue consumer: one turn per event, on the real engine, model routes and decision publisher. */
 export const turnsConsumer = createForgeTurnsConsumer(
