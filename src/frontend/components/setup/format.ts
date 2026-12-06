@@ -23,6 +23,7 @@ export interface RunTotals {
   readonly created: number;
   readonly unchanged: number;
   readonly allUnchanged: boolean;
+  readonly title: string;
   readonly summary: string;
 }
 
@@ -66,16 +67,23 @@ export const describeRoute = (ping: RoutePing): RouteDisplay => ({
   latency: ping.latencyMs === null ? '—' : `${String(Math.round(ping.latencyMs))} ms`,
 });
 
-/** Summarizes total created and unchanged items for a completed `Set up demo` run. */
+/** Summarizes total created and existing items for a completed `Set up demo` run. */
 export const summarizeRun = (scenarios: readonly ScenarioSetupView[]): RunTotals => {
   const created = scenarios.reduce((sum, row) => sum + row.created, 0);
   const unchanged = scenarios.reduce((sum, row) => sum + row.unchanged, 0);
   const allUnchanged = scenarios.length > 0 && created === 0;
+  const title = allUnchanged ? 'No new objects created' : 'Demo scenarios ready';
   const summary = allUnchanged
-    ? `Already up to date: 0 created, ${String(unchanged)} unchanged across ${String(scenarios.length)} scenarios.`
-    : `Created ${String(created)}, unchanged ${String(unchanged)} across ${String(scenarios.length)} scenarios.`;
-  return { created, unchanged, allUnchanged, summary };
+    ? `No new objects created: 0 created, ${String(unchanged)} existing across ${String(scenarios.length)} scenarios.`
+    : `Created ${String(created)}, ${String(unchanged)} existing across ${String(scenarios.length)} scenarios.`;
+  return { created, unchanged, allUnchanged, title, summary };
 };
+
+/** Merges a connectivity refresh response while preserving the latest completed run summary. */
+export const mergeRefreshedView = (current: SetupView | null, next: SetupView): SetupView => ({
+  ...next,
+  lastRun: next.lastRun ?? current?.lastRun ?? null,
+});
 
 /** Whether any live model route answered the connectivity ping. */
 export const hasLiveRoute = (view: SetupView): boolean =>

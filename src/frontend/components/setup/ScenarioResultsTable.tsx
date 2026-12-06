@@ -27,7 +27,7 @@ const scenariosHead = {
     { key: 'title', content: 'Scenario' },
     { key: 'workItem', content: 'Work item' },
     { key: 'created', content: 'Created' },
-    { key: 'unchanged', content: 'Unchanged' },
+    { key: 'unchanged', content: 'Existing' },
     { key: 'state', content: 'Result' },
   ],
 };
@@ -62,7 +62,7 @@ export const ScenarioResultsTable = ({ ranAt, scenarios }: ScenarioResultsTableP
         key: 'state',
         content: (
           <Lozenge appearance={row.created === 0 ? 'default' : 'success'}>
-            {row.created === 0 ? 'unchanged' : `${String(row.created)} created`}
+            {row.created === 0 ? 'existing' : `${String(row.created)} created`}
           </Lozenge>
         ),
       },
@@ -81,7 +81,7 @@ export const ScenarioResultsTable = ({ ranAt, scenarios }: ScenarioResultsTableP
 
         <SectionMessage
           appearance={totals.allUnchanged ? 'information' : 'success'}
-          title={totals.allUnchanged ? 'No changes made' : 'Demo scenarios ready'}
+          title={totals.title}
         >
           <Text>{totals.summary}</Text>
         </SectionMessage>

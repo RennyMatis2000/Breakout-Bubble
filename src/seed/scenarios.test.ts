@@ -1,9 +1,14 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import {
+  buildBrief,
+  checkCitations,
+  checkTargets,
+  crosses,
   crossing,
   echo,
   evidenceLimits,
+  isShareable,
   parsePosition,
   recordedSeats,
   replyParsers,
@@ -12,14 +17,21 @@ import {
   scenarioProblems,
   seedObjectsOf,
   seedTags,
+  visibleSet,
 } from '../domain';
 import type {
+  Ask,
+  BriefItem,
   Collab,
+  CollabState,
   EvidenceObject,
+  Gap,
   PersonaId,
   PersonaLens,
+  Position,
   RecordedReply,
   Scenario,
+  Seat,
   SeatId,
   SharingState,
 } from '../domain';
@@ -207,102 +219,301 @@ describe('seeded demo scenarios', () => {
     expect(cost).toMatchObject({ kind: 'page', persona: 'sam', readers: ['sam'] });
   });
 
-  it('ships a valid recorded run for settings-sync whose shared items cross and private answer holds', () => {
-    const sync = scenarios.find((scenario) => scenario.id === 'settings-sync');
-    const run = recordedRuns.find((entry) => entry.scenarioId === 'settings-sync');
-    expect(sync).toBeDefined();
-    expect(run).toBeDefined();
-    if (sync === undefined || run === undefined) return;
-
-    const evidence = buildEvidence(sync);
-    const seedObjects = seedObjectsOf(evidence);
-    const costId = seedObjects['sync-cost'];
-    const state: SharingState = { collab: demoCollab, evidence };
-
-    const checkSeatCites = (seat: SeatId, citations: readonly string[]): void => {
-      const visible = new Set(
-        evidence
-          .filter((row) => row.seat === seat || (row.readers.A && row.readers.B))
-          .map((row) => row.objectId),
-      );
-      for (const id of citations) expect(visible.has(id as EvidenceObject['objectId'])).toBe(true);
-    };
-
-    const [alexPos, samPos] = (['alex', 'sam'] as const).map((persona) => {
-      const entry = run.replies.find(
-        (item) => item.kind === 'position' && item.persona === persona,
-      );
-      if (entry === undefined) throw new Error(`missing ${persona} position reply`);
-      const parsed = parsePosition(resolveSeedRefs(entry.output, seedObjects));
-      if (!parsed.ok) throw new Error(parsed.reason);
-      return parsed.value;
+  it('declares api-pentest-private as an owner-shareable private comment (restricted: false, readers: sam)', () => {
+    const api = scenarios.find((scenario) => scenario.id === 'api-v1-retirement');
+    expect(api).toBeDefined();
+    if (api === undefined) return;
+    const pentest = api.objects.find((object) => object.seedKey === 'api-pentest-private');
+    expect(pentest).toMatchObject({
+      kind: 'comment',
+      persona: 'sam',
+      readers: ['sam'],
+      restricted: false,
     });
+
+    const evidence = buildEvidence(api);
+    const seedObjects = seedObjectsOf(evidence);
+    const pentestId = seedObjects['api-pentest-private'];
+    expect(pentestId).toBeDefined();
+    if (pentestId === undefined) return;
+    const state: SharingState = {
+      collab: { ...demoCollab, scenarioId: 'api-v1-retirement' },
+      evidence,
+    };
+    const decision = crossing(state, {
+      author: 'B',
+      text: 'Security flagged a signature edge case requiring removal before mid-February.',
+      citations: [pentestId],
+    });
+    expect(decision).toEqual({
+      outcome: 'hold',
+      reason: 'private-citation',
+      objectIds: [pentestId],
+    });
+    expect(isShareable(decision)).toBe(true);
+    const key = { collabId: 'c1', itemKind: 'claim' as const, itemId: 'B:0', owner: 'B' as const };
+    expect(crosses(decision, [], key)).toBe(false);
     expect(
-      echo(alexPos as NonNullable<typeof alexPos>, samPos as NonNullable<typeof samPos>).echo,
-    ).toBe(false);
-
-    for (const reply of run.replies) {
-      const seat = recordedSeats[reply.persona];
-      const resolved = resolveSeedRefs(reply.output, seedObjects);
-      const parsed = replyParsers[reply.kind](resolved);
-      expect(parsed.ok).toBe(true);
-      if (!parsed.ok) continue;
-
-      if (reply.kind === 'position') {
-        const value = parsed.value as {
-          readonly stance: string;
-          readonly claims: readonly {
-            readonly text: string;
-            readonly citations: readonly EvidenceObject['objectId'][];
-          }[];
-        };
-        expect(crossing(state, { author: seat, text: value.stance, citations: [] })).toEqual({
-          outcome: 'share',
-        });
-        for (const claim of value.claims) {
-          checkSeatCites(seat, claim.citations);
-          expect(
-            crossing(state, { author: seat, text: claim.text, citations: claim.citations }),
-          ).toEqual({ outcome: 'share' });
-        }
-      } else if (reply.kind === 'review') {
-        const value = parsed.value as {
-          readonly gaps: readonly {
-            readonly text: string;
-            readonly citations: readonly EvidenceObject['objectId'][];
-          }[];
-          readonly asks: readonly { readonly question: string }[];
-        };
-        for (const gap of value.gaps) {
-          checkSeatCites(seat, gap.citations);
-          expect(
-            crossing(state, { author: seat, text: gap.text, citations: gap.citations }),
-          ).toEqual({ outcome: 'share' });
-        }
-        for (const ask of value.asks) {
-          expect(crossing(state, { author: seat, text: ask.question, citations: [] })).toEqual({
-            outcome: 'share',
-          });
-        }
-      } else {
-        const value = parsed.value as {
-          readonly answer: string;
-          readonly citations: readonly EvidenceObject['objectId'][];
-        };
-        checkSeatCites(seat, value.citations);
-        const decision = crossing(state, {
-          author: seat,
-          text: value.answer,
-          citations: value.citations,
-        });
-        if (costId !== undefined && value.citations.includes(costId)) {
-          expect(decision).toMatchObject({ outcome: 'hold', reason: 'private-citation' });
-        } else {
-          expect(decision).toEqual({ outcome: 'share' });
-        }
-      }
-    }
+      crosses(
+        decision,
+        [
+          {
+            collabId: 'c1',
+            itemKind: 'claim',
+            itemId: 'B:0',
+            seat: 'B',
+            status: 'shared',
+            changedAt: '2026-12-06T03:02:00.000Z',
+          },
+        ],
+        key,
+      ),
+    ).toBe(true);
   });
+
+  it.each([
+    {
+      label: 'connected with full brief',
+      jiraOnly: false,
+      removeAllBrief: false,
+      dropMemory: false,
+      initiator: 'A' as const,
+    },
+    {
+      label: 'connected after removing sync-prd and all brief items (Alex opens)',
+      jiraOnly: false,
+      removeAllBrief: true,
+      dropMemory: false,
+      initiator: 'A' as const,
+    },
+    {
+      label: 'connected after removing all brief items (Sam opens)',
+      jiraOnly: false,
+      removeAllBrief: true,
+      dropMemory: false,
+      initiator: 'B' as const,
+    },
+    {
+      label: 'Jira-only install (no Confluence pages)',
+      jiraOnly: true,
+      removeAllBrief: false,
+      dropMemory: false,
+      initiator: 'A' as const,
+    },
+    {
+      label: 'seeded memory displaced by newer closed decisions',
+      jiraOnly: true,
+      removeAllBrief: true,
+      dropMemory: true,
+      initiator: 'A' as const,
+    },
+  ])(
+    'validates recorded settings-sync replay against actual visibleSet() and checkCitations(): $label',
+    ({ jiraOnly, removeAllBrief, dropMemory, initiator }) => {
+      const sync = scenarios.find((scenario) => scenario.id === 'settings-sync');
+      const run = recordedRuns.find((entry) => entry.scenarioId === 'settings-sync');
+      expect(sync).toBeDefined();
+      expect(run).toBeDefined();
+      if (sync === undefined || run === undefined) return;
+
+      const evidence = buildEvidence(sync).filter((row) => {
+        if (jiraOnly && (row.kind === 'page' || row.kind === 'card')) return false;
+        if (dropMemory && row.kind === 'memory') return false;
+        return true;
+      });
+      const seedObjects = seedObjectsOf(evidence);
+      const seats: readonly Seat[] = [
+        {
+          collabId: 'c1',
+          seat: 'A',
+          kind: 'persona',
+          accountId: 'acc-1',
+          persona: 'alex',
+          displayName: 'Alex',
+          domain: 'product',
+          cardStatus: jiraOnly ? 'no_confluence' : 'present',
+        },
+        {
+          collabId: 'c1',
+          seat: 'B',
+          kind: 'persona',
+          accountId: 'acc-1',
+          persona: 'sam',
+          displayName: 'Sam',
+          domain: 'backend',
+          cardStatus: jiraOnly ? 'no_confluence' : 'present',
+        },
+      ];
+      const collab: Collab = { ...demoCollab, initiatorSeat: initiator };
+      const proposed = buildBrief({ collab, evidence });
+      if (!jiraOnly && initiator === 'A') {
+        expect(proposed.some((item) => item.objectId === seedObjects['sync-prd'])).toBe(true);
+      }
+      const briefItems: readonly BriefItem[] = proposed.map((item) => ({
+        ...item,
+        status: item.status === 'withheld' ? 'withheld' : removeAllBrief ? 'removed' : 'approved',
+      }));
+
+      const positions: Position[] = [];
+      const gaps: Gap[] = [];
+      const asks: Ask[] = [];
+      const stateOf = (revealed: boolean): CollabState => ({
+        collab: { ...collab, revealedAt: revealed ? '2026-12-06T03:01:00.000Z' : null },
+        seats,
+        evidence,
+        briefItems,
+        positions,
+        reviews: [],
+        gaps,
+        asks,
+        holds: [],
+        decisions: [],
+        turns: [],
+        log: [],
+      });
+
+      const posReplies = run.replies.filter((item) => item.kind === 'position');
+      expect(posReplies).toHaveLength(2);
+      for (const reply of posReplies) {
+        const seat = recordedSeats[reply.persona];
+        const viewResult = visibleSet(stateOf(false), { kind: 'position', seat });
+        expect(viewResult.ok).toBe(true);
+        if (!viewResult.ok) return;
+        const parsed = parsePosition(resolveSeedRefs(reply.output, seedObjects));
+        expect(parsed.ok).toBe(true);
+        if (!parsed.ok) return;
+        const cited = checkCitations(
+          viewResult.view,
+          parsed.value.claims.map((claim, index) => ({
+            path: `claims[${String(index)}].citations`,
+            citations: claim.citations,
+          })),
+        );
+        expect(cited).toEqual({ ok: true });
+        expect(
+          crossing(
+            { collab, evidence },
+            { author: seat, text: parsed.value.stance, citations: [] },
+          ),
+        ).toEqual({ outcome: 'share' });
+        for (const claim of parsed.value.claims) {
+          expect(
+            crossing(
+              { collab, evidence },
+              { author: seat, text: claim.text, citations: claim.citations },
+            ),
+          ).toEqual({ outcome: 'share' });
+        }
+        positions.push({
+          collabId: 'c1',
+          seat,
+          stance: parsed.value.stance,
+          claims: parsed.value.claims.map((claim, index) => ({
+            id: `${seat}:${String(index)}`,
+            text: claim.text,
+            citations: claim.citations,
+          })),
+          sealedAt: '2026-12-06T03:00:30.000Z',
+          turnId: `c1:pos:${seat}`,
+        });
+      }
+
+      const alexPos = positions.find((entry) => entry.seat === 'A');
+      const samPos = positions.find((entry) => entry.seat === 'B');
+      expect(alexPos).toBeDefined();
+      expect(samPos).toBeDefined();
+      if (alexPos !== undefined && samPos !== undefined) {
+        expect(echo(alexPos, samPos).echo).toBe(false);
+      }
+
+      const reviewReplies = run.replies.filter((item) => item.kind === 'review');
+      expect(reviewReplies).toHaveLength(2);
+      for (const reply of reviewReplies) {
+        const seat = recordedSeats[reply.persona];
+        const other: SeatId = seat === 'A' ? 'B' : 'A';
+        const viewResult = visibleSet(stateOf(true), { kind: 'review', seat });
+        expect(viewResult.ok).toBe(true);
+        if (!viewResult.ok) return;
+        const parsed = replyParsers.review(resolveSeedRefs(reply.output, seedObjects));
+        expect(parsed.ok).toBe(true);
+        if (!parsed.ok) return;
+        const cited = checkCitations(
+          viewResult.view,
+          parsed.value.gaps.map((gap, index) => ({
+            path: `gaps[${String(index)}].citations`,
+            citations: gap.citations,
+          })),
+        );
+        expect(cited).toEqual({ ok: true });
+        expect(
+          checkTargets(
+            viewResult.view,
+            parsed.value.gaps.map((gap) => gap.targetClaim),
+          ),
+        ).toEqual({ ok: true });
+        parsed.value.gaps.forEach((gap, index) => {
+          expect(
+            crossing(
+              { collab, evidence },
+              { author: seat, text: gap.text, citations: gap.citations },
+            ),
+          ).toEqual({ outcome: 'share' });
+          gaps.push({
+            id: `c1:gap:${seat}:${String(index)}`,
+            collabId: 'c1',
+            raisedBy: seat,
+            targetClaim: gap.targetClaim,
+            text: gap.text,
+            citations: gap.citations,
+            severity: gap.severity,
+            needsJudgement: gap.needsJudgement,
+            status: 'open',
+            dismissedReason: null,
+          });
+        });
+        parsed.value.asks.forEach((ask, index) => {
+          expect(
+            crossing({ collab, evidence }, { author: seat, text: ask.question, citations: [] }),
+          ).toEqual({ outcome: 'share' });
+          asks.push({
+            id: `c1:ask:${seat}:${String(index)}`,
+            collabId: 'c1',
+            fromSeat: seat,
+            toSeat: other,
+            gapId: `c1:gap:${seat}:${String(ask.gapIndex)}`,
+            question: ask.question,
+            status: 'open',
+            answer: null,
+            citations: [],
+          });
+        });
+      }
+
+      const answerReplies = run.replies.filter((item) => item.kind === 'answer');
+      expect(answerReplies).toHaveLength(2);
+      for (const reply of answerReplies) {
+        const seat = recordedSeats[reply.persona];
+        const fromSeat: SeatId = seat === 'A' ? 'B' : 'A';
+        const askId = `c1:ask:${fromSeat}:${String(reply.index)}`;
+        const viewResult = visibleSet(stateOf(true), { kind: 'answer', seat, askId });
+        expect(viewResult.ok).toBe(true);
+        if (!viewResult.ok) return;
+        const parsed = replyParsers.answer(resolveSeedRefs(reply.output, seedObjects));
+        expect(parsed.ok).toBe(true);
+        if (!parsed.ok) return;
+        const cited = checkCitations(viewResult.view, [
+          { path: 'citations', citations: parsed.value.citations },
+        ]);
+        expect(cited).toEqual({ ok: true });
+        expect(
+          crossing(
+            { collab, evidence },
+            { author: seat, text: parsed.value.answer, citations: parsed.value.citations },
+          ),
+        ).toEqual({ outcome: 'share' });
+      }
+    },
+  );
 
   it.each(['held-gap', 'held-answer', 'echo', 'two-decisions'])(
     'does not trigger false-positive overlap holds against Track A check set %s',

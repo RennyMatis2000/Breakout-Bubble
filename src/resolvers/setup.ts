@@ -11,7 +11,7 @@ import {
   seedDemo,
   setupView,
 } from '../seed';
-import type { SeedRequest } from '../seed';
+import type { SeedRegistry, SeedRequest } from '../seed';
 
 /** Optional dependencies for `createAdminResolver`, injected in unit tests. */
 export interface AdminResolverDeps {
@@ -20,14 +20,18 @@ export interface AdminResolverDeps {
   readonly logger?: Logger;
   readonly now?: () => string;
   readonly preferredProjectKey?: string;
+  readonly registry?: SeedRegistry;
 }
 
+const contextString = (context: unknown, key: string): string | undefined => {
+  if (typeof context !== 'object' || context === null) return undefined;
+  const value = (context as Record<string, unknown>)[key];
+  return typeof value === 'string' && value.trim() !== '' ? value.trim() : undefined;
+};
+
 const accountFromContext = (context: unknown): string => {
-  const accountId =
-    typeof context === 'object' && context !== null
-      ? (context as Record<string, unknown>)['accountId']
-      : undefined;
-  if (typeof accountId !== 'string' || accountId === '') {
+  const accountId = contextString(context, 'accountId');
+  if (accountId === undefined) {
     throw new Error('The call carries no signed-in account.');
   }
   return accountId;
@@ -69,6 +73,9 @@ export const createAdminHandlers = (routes: ModelRoutes, deps: AdminResolverDeps
         });
       }
       const ranAt = now();
+      const siteUrl = contextString(context, 'siteUrl');
+      const installationId =
+        contextString(context, 'installContext') ?? contextString(context, 'cloudId');
       const [result, ping] = await Promise.all([
         seedDemo({
           request,
@@ -78,6 +85,9 @@ export const createAdminHandlers = (routes: ModelRoutes, deps: AdminResolverDeps
           ...(deps.preferredProjectKey === undefined
             ? {}
             : { preferredProjectKey: deps.preferredProjectKey }),
+          ...(siteUrl === undefined ? {} : { siteUrl }),
+          ...(installationId === undefined ? {} : { installationId }),
+          ...(deps.registry === undefined ? {} : { registry: deps.registry }),
         }),
         routes.ping(),
       ]);

@@ -12,16 +12,15 @@ const settingsSyncRun: RecordedRun = {
       index: 0,
       mode: 'normal',
       output: {
-        stance:
-          'Ship sidebar settings sync behind an opt-in beta flag with a 10% cap this release.',
+        stance: 'Ship sidebar settings sync behind an opt-in flag in this release.',
         claims: [
           {
-            text: 'The PRD scopes sync to collapse state, pinned views, and sort order behind a 10% opt-in beta flag.',
-            citations: ['seed:sync-prd'],
+            text: 'Customers asked for sidebar sync across desktop and laptop sessions behind an opt-in flag in this release.',
+            citations: ['seed:sync-1'],
           },
           {
-            text: 'Northstar and Acme enrolled in the Q4 pilot cohort specifically for cross-device sidebar preferences and accepted a beta badge.',
-            citations: ['seed:sync-enterprise-commit'],
+            text: 'Users expect collapsed panels, pinned filters, and sidebar order to follow them between sessions.',
+            citations: ['seed:sync-1'],
           },
         ],
       },
@@ -32,16 +31,15 @@ const settingsSyncRun: RecordedRun = {
       index: 0,
       mode: 'normal',
       output: {
-        stance:
-          'Hold sidebar settings sync until conflict rules and debounced load testing are done.',
+        stance: 'Hold sidebar settings sync until a load test and conflict policy are reviewed.',
         claims: [
           {
-            text: 'Naive last-write-wins overwrites concurrent edits across two open machines with no undo history or approved merge policy.',
-            citations: ['seed:sync-conflict-notes'],
+            text: 'The work item leaves the rollout plan open until a conflict policy is reviewed.',
+            citations: ['seed:sync-1'],
           },
           {
-            text: 'Current 30-second polling projects 260 req/s against a 180 req/s ceiling, and the debouncing patch that lowers peak to 45 req/s is still unbuilt.',
-            citations: ['seed:sync-load-ticket', 'seed:sync-load-comment'],
+            text: 'The work item requires reviewing a load test of the sync endpoint before rolling out.',
+            citations: ['seed:sync-1'],
           },
         ],
       },
@@ -55,8 +53,8 @@ const settingsSyncRun: RecordedRun = {
         gaps: [
           {
             targetClaim: 'B:0',
-            text: 'Holding past this cycle misses the Q4 pilot cohort expectations for Northstar and Acme, who already accepted a 10% opt-in beta cap.',
-            citations: ['seed:sync-enterprise-commit', 'seed:sync-1'],
+            text: 'Waiting for a later release leaves customers without the opt-in sidebar sync they asked for.',
+            citations: ['seed:sync-1'],
             severity: 'high',
             needsJudgement: true,
             domain: 'product',
@@ -65,7 +63,7 @@ const settingsSyncRun: RecordedRun = {
         asks: [
           {
             gapIndex: 0,
-            question: 'What would keeping the sync endpoint running cost once enabled?',
+            question: 'Which checks must finish before opening the opt-in flag?',
           },
         ],
       },
@@ -79,16 +77,16 @@ const settingsSyncRun: RecordedRun = {
         gaps: [
           {
             targetClaim: 'A:0',
-            text: 'The PRD leaves multi-device conflict handling TBD, so shipping naive last-write-wins risks overwriting concurrent edits silently.',
-            citations: ['seed:sync-conflict-notes'],
+            text: 'Enabling sync before reviewing a conflict policy leaves cross-device session rules unresolved.',
+            citations: ['seed:sync-1'],
             severity: 'high',
             needsJudgement: true,
             domain: 'backend',
           },
           {
             targetClaim: 'A:0',
-            text: 'The client debouncing patch is unbuilt, leaving 30-second polling at 260 req/s above the 180 req/s saturation limit.',
-            citations: ['seed:sync-load-ticket', 'seed:sync-load-comment'],
+            text: 'Opening the opt-in flag now leaves the sync endpoint load test unreviewed.',
+            citations: ['seed:sync-1'],
             severity: 'medium',
             needsJudgement: false,
             domain: null,
@@ -97,7 +95,8 @@ const settingsSyncRun: RecordedRun = {
         asks: [
           {
             gapIndex: 0,
-            question: 'Would pilot accounts accept waiting for on-change debouncing first?',
+            question:
+              'Which sidebar settings do users expect synced first across desktop and laptop sessions?',
           },
         ],
       },
@@ -109,8 +108,8 @@ const settingsSyncRun: RecordedRun = {
       mode: 'normal',
       output: {
         answer:
-          'Unthrottled snapshot retention adds 14,800 USD per quarter above budget and sustained writes over 200 req/s stall auth-session replication.',
-        citations: ['seed:sync-cost'],
+          'The work item requires reviewing both a load test of the sync endpoint and a conflict policy before confirming the rollout plan.',
+        citations: ['seed:sync-1'],
       },
     },
     {
@@ -120,8 +119,8 @@ const settingsSyncRun: RecordedRun = {
       mode: 'normal',
       output: {
         answer:
-          'Northstar and Acme accepted an opt-in beta badge and a 10% seat cap provided access begins inside the current cycle.',
-        citations: ['seed:sync-enterprise-commit'],
+          'Users expect collapsed panels, pinned filters, and sidebar order to follow them across desktop and laptop sessions.',
+        citations: ['seed:sync-1'],
       },
     },
   ],

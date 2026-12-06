@@ -11,8 +11,15 @@ export { recordedRuns } from './replay';
 export { adfDocument, forgeSeedRequest, SeedError, storageHtml } from './rest';
 export type { SeedActor, SeedCall, SeedProduct, SeedRequest, SeedResponse } from './rest';
 export { scenarios } from './scenarios';
-export { checkCanSetUp, checkConfluence, seedDemo } from './seeder';
-export type { ConfluenceProbe, SeedDemoInput, SeedDemoResult } from './seeder';
+export { checkCanSetUp, checkConfluence, createMemorySeedRegistry, seedDemo } from './seeder';
+export type {
+  ConfluenceProbe,
+  SeedDemoInput,
+  SeedDemoResult,
+  SeededCommentRef,
+  SeededIssueRef,
+  SeedRegistry,
+} from './seeder';
 
 /** Optional details when assembling the admin page's `SetupView`. */
 export interface SetupViewOptions {

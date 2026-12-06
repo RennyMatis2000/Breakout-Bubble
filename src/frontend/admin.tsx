@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import ForgeReconciler, {
   Box,
   Button,
@@ -14,7 +14,7 @@ import ForgeReconciler, {
 import { makeInvoke } from '@forge/bridge';
 import type { AdminCalls, SetupView } from '../domain';
 import { ConnectivitySection } from './components/setup/ConnectivitySection';
-import { hasLiveRoute } from './components/setup/format';
+import { hasLiveRoute, mergeRefreshedView } from './components/setup/format';
 import { ScenarioResultsTable } from './components/setup/ScenarioResultsTable';
 
 const invoke = makeInvoke<AdminCalls>();
@@ -39,16 +39,19 @@ const App = () => {
   const [view, setView] = useState<SetupView | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<'idle' | 'refreshing' | 'seeding'>('idle');
+  const mountedRef = useRef(true);
 
   const refresh = () => {
     setBusy('refreshing');
     setError(null);
     void invoke('getSetup').then(
       (next) => {
-        setView(next);
+        if (!mountedRef.current) return;
+        setView((current) => mergeRefreshedView(current, next));
         setBusy('idle');
       },
       (cause: unknown) => {
+        if (!mountedRef.current) return;
         setError(errorTextOf(cause));
         setBusy('idle');
       },
@@ -60,10 +63,12 @@ const App = () => {
     setError(null);
     void invoke('setUpDemo').then(
       (next) => {
+        if (!mountedRef.current) return;
         setView(next);
         setBusy('idle');
       },
       (cause: unknown) => {
+        if (!mountedRef.current) return;
         setError(errorTextOf(cause));
         setBusy('idle');
       },
@@ -71,17 +76,17 @@ const App = () => {
   };
 
   useEffect(() => {
-    let active = true;
+    mountedRef.current = true;
     void invoke('getSetup').then(
       (next) => {
-        if (active) setView(next);
+        if (mountedRef.current) setView((current) => mergeRefreshedView(current, next));
       },
       (cause: unknown) => {
-        if (active) setError(errorTextOf(cause));
+        if (mountedRef.current) setError(errorTextOf(cause));
       },
     );
     return () => {
-      active = false;
+      mountedRef.current = false;
     };
   }, []);
 
@@ -111,7 +116,7 @@ const App = () => {
             <Text color="color.text.subtle">
               Create the three demo scenarios (Settings sync, Retiring API v1, and Release go/no-go)
               with Alex and Sam persona tags, private objects, and agent card pages. Running setup
-              more than once leaves existing items unchanged.
+              more than once reuses existing items without duplicating them.
             </Text>
             <Inline space="space.150" alignBlock="center">
               <LoadingButton

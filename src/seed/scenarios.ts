@@ -324,7 +324,7 @@ const apiV1Retirement: Scenario = {
       readers: ['sam'],
       onIssue: 'api-traffic-ticket',
       body: 'Internal security review: external pen-test flagged a medium-severity signature-validation edge case in the v1 token parser; remediation requires removing v1 middleware before 15 February.',
-      restricted: true,
+      restricted: false,
     },
   ],
   plantedGaps: [
