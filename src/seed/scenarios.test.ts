@@ -2,7 +2,9 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import {
   crossing,
+  echo,
   evidenceLimits,
+  parsePosition,
   recordedSeats,
   replyParsers,
   resolveSeedRefs,
@@ -225,6 +227,19 @@ describe('seeded demo scenarios', () => {
       );
       for (const id of citations) expect(visible.has(id as EvidenceObject['objectId'])).toBe(true);
     };
+
+    const [alexPos, samPos] = (['alex', 'sam'] as const).map((persona) => {
+      const entry = run.replies.find(
+        (item) => item.kind === 'position' && item.persona === persona,
+      );
+      if (entry === undefined) throw new Error(`missing ${persona} position reply`);
+      const parsed = parsePosition(resolveSeedRefs(entry.output, seedObjects));
+      if (!parsed.ok) throw new Error(parsed.reason);
+      return parsed.value;
+    });
+    expect(
+      echo(alexPos as NonNullable<typeof alexPos>, samPos as NonNullable<typeof samPos>).echo,
+    ).toBe(false);
 
     for (const reply of run.replies) {
       const seat = recordedSeats[reply.persona];

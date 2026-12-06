@@ -71,7 +71,18 @@ const App = () => {
   };
 
   useEffect(() => {
-    void invoke('getSetup').then(setView, (cause: unknown) => setError(errorTextOf(cause)));
+    let active = true;
+    void invoke('getSetup').then(
+      (next) => {
+        if (active) setView(next);
+      },
+      (cause: unknown) => {
+        if (active) setError(errorTextOf(cause));
+      },
+    );
+    return () => {
+      active = false;
+    };
   }, []);
 
   if (view === null && error !== null) {

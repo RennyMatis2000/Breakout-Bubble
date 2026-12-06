@@ -34,9 +34,15 @@ test('Set up demo seeds all three scenarios, reports connectivity, and changes n
   await expect(page.getByText(/^Confluence: (connected|not-installed|error)$/)).toBeVisible();
   await expect(page.getByText(/^Active check set: /)).toBeVisible();
 
+  const lastRunText = page.getByText(/^Last run /);
+  await expect(lastRunText).toBeVisible();
+  const firstRunStamp = await lastRunText.innerText();
+
   await expect(setUpButton).toBeEnabled({ timeout: 30_000 });
   await setUpButton.click();
-  await expect(page.getByText('No changes made', { exact: true })).toBeVisible({ timeout: 90_000 });
+  await expect(lastRunText).not.toHaveText(firstRunStamp, { timeout: 90_000 });
+  await expect(setUpButton).toBeEnabled({ timeout: 30_000 });
+  await expect(page.getByText('No changes made', { exact: true })).toBeVisible();
   await expect(page.getByText('unchanged', { exact: true })).toHaveCount(scenarioTitles.length);
 
   expect(errors).toEqual([]);

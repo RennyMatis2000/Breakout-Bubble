@@ -50,8 +50,10 @@ export interface SeedDemoResult {
 
 interface ExistingIssue {
   readonly key: string;
+  readonly seedTag: SeedTag;
   readonly linkedKeys: Set<string>;
   readonly commentIds: readonly string[];
+  readonly commentTotal: number;
 }
 
 interface ExistingPage {
@@ -104,13 +106,19 @@ const parseTag = (value: unknown): SeedTag | null => {
   return { scenarioId, seedKey, persona: personaRaw, readers };
 };
 
-const tagsMatch = (left: SeedTag | null, right: SeedTag): boolean =>
-  left !== null &&
-  left.scenarioId === right.scenarioId &&
-  left.seedKey === right.seedKey &&
-  left.persona === right.persona &&
-  left.readers.length === right.readers.length &&
-  left.readers.every((reader, index) => reader === right.readers[index]);
+const tagsMatch = (left: SeedTag | null, right: SeedTag): boolean => {
+  if (
+    left === null ||
+    left.scenarioId !== right.scenarioId ||
+    left.seedKey !== right.seedKey ||
+    left.persona !== right.persona
+  ) {
+    return false;
+  }
+  const leftSet = new Set(left.readers);
+  const rightSet = new Set(right.readers);
+  return leftSet.size === rightSet.size && [...leftSet].every((reader) => rightSet.has(reader));
+};
 
 const normalizeBaseUrl = (value: string | null): string | null => {
   if (value === null || !/^https?:\/\//i.test(value)) return null;
@@ -174,34 +182,55 @@ export const checkCanSetUp = async (request: SeedRequest, logger: Logger): Promi
   }
 };
 
-/** Checks whether Confluence is reachable on the site and selects an existing space when available. */
+const nextCursorOf = (body: unknown): string | null => {
+  const next = asText(field(field(body, '_links'), 'next'));
+  const nextQuery = next?.split('?')[1];
+  return nextQuery === undefined ? null : new URLSearchParams(nextQuery).get('cursor');
+};
+
+/** Checks whether Confluence is reachable on the site and selects an existing global space when available. */
 export const checkConfluence = async (
   request: SeedRequest,
   logger: Logger,
 ): Promise<ConfluenceProbe> => {
-  const query = new URLSearchParams({ limit: '25' });
-  let response: SeedResponse;
-  try {
-    response = await request({
-      product: 'confluence',
-      as: 'app',
-      method: 'GET',
-      route: route`/wiki/api/v2/spaces?${query}`,
+  const collected: unknown[] = [];
+  let cursor: string | null = null;
+  let baseUrl: string | null = null;
+  for (let page = 0; page < maxSearchPages; page += 1) {
+    const query = new URLSearchParams({
+      type: 'global',
+      status: 'current',
+      limit: String(pageSize),
+      ...(cursor === null ? {} : { cursor }),
     });
-  } catch {
-    logger.warn('seed.confluence-absent', { errorCode: 'request-rejected' });
-    return { status: 'not-installed', spaceId: null, baseUrl: null };
+    let response: SeedResponse;
+    try {
+      response = await request({
+        product: 'confluence',
+        as: 'app',
+        method: 'GET',
+        route: route`/wiki/api/v2/spaces?${query}`,
+      });
+    } catch {
+      logger.warn('seed.confluence-absent', { errorCode: 'request-rejected' });
+      return { status: 'not-installed', spaceId: null, baseUrl: null };
+    }
+    if (!isOk(response.status)) {
+      const status = absentStatuses.has(response.status) ? 'not-installed' : 'error';
+      logger.warn('seed.confluence-unavailable', {
+        status,
+        errorCode: `http-${String(response.status)}`,
+      });
+      return { status, spaceId: null, baseUrl: null };
+    }
+    collected.push(...asList(field(response.body, 'results')));
+    baseUrl ??= normalizeBaseUrl(asText(field(field(response.body, '_links'), 'base')));
+    cursor = nextCursorOf(response.body);
+    if (cursor === null) break;
   }
-  if (!isOk(response.status)) {
-    const status = absentStatuses.has(response.status) ? 'not-installed' : 'error';
-    logger.warn('seed.confluence-unavailable', {
-      status,
-      errorCode: `http-${String(response.status)}`,
-    });
-    return { status, spaceId: null, baseUrl: null };
-  }
-  const spaceId = pickSpace(asList(field(response.body, 'results')));
-  const baseUrl = normalizeBaseUrl(asText(field(field(response.body, '_links'), 'base')));
+  const spaceId = pickSpace(
+    collected.filter((entry) => (asText(field(entry, 'type')) ?? 'global') === 'global'),
+  );
   return { status: 'connected', spaceId, baseUrl };
 };
 
@@ -232,13 +261,16 @@ const ensureConfluenceSpace = async (
     : { status: 'connected', spaceId, baseUrl };
 };
 
-const resolveJiraTarget = async (
-  request: SeedRequest,
-  preferredKey: string,
-): Promise<JiraTarget> => {
-  const projectQuery = new URLSearchParams({ maxResults: '50' });
-  const [projectsBody, linkTypesBody] = await Promise.all([
-    sendOk(
+const listLiveProjects = async (request: SeedRequest): Promise<readonly string[]> => {
+  const keys: string[] = [];
+  let startAt = 0;
+  for (let page = 0; page < maxSearchPages; page += 1) {
+    const projectQuery = new URLSearchParams({
+      status: 'live',
+      maxResults: '50',
+      ...(startAt === 0 ? {} : { startAt: String(startAt) }),
+    });
+    const body = await sendOk(
       request,
       {
         product: 'jira',
@@ -247,7 +279,31 @@ const resolveJiraTarget = async (
         route: route`/rest/api/3/project/search?${projectQuery}`,
       },
       'jira-projects',
-    ),
+    );
+    const values = asList(field(body, 'values'));
+    for (const entry of values) {
+      const key = asText(field(entry, 'key'));
+      const archived = field(entry, 'archived') === true;
+      if (key !== null && key !== '' && !archived && !keys.includes(key)) keys.push(key);
+    }
+    if (
+      field(body, 'isLast') === true ||
+      asText(field(body, 'nextPage')) === null ||
+      values.length === 0
+    ) {
+      break;
+    }
+    startAt += values.length;
+  }
+  return keys;
+};
+
+const resolveJiraTarget = async (
+  request: SeedRequest,
+  preferredKey: string,
+): Promise<JiraTarget> => {
+  const [projects, linkTypesBody] = await Promise.all([
+    listLiveProjects(request),
     request({
       product: 'jira',
       as: 'app',
@@ -255,11 +311,6 @@ const resolveJiraTarget = async (
       route: route`/rest/api/3/issueLinkType`,
     }),
   ]);
-  const projects = asList(field(projectsBody, 'values')).flatMap((entry) => {
-    const key = asText(field(entry, 'key'));
-    const archived = field(entry, 'archived') === true;
-    return key === null || key === '' || archived ? [] : [key];
-  });
   const projectKey =
     projects.find((key) => key.toUpperCase() === preferredKey.toUpperCase()) ?? projects[0];
   if (projectKey === undefined) throw new SeedError('no-jira-project');
@@ -343,11 +394,21 @@ const searchScenarioIssues = async (
       const tag = parseTag(field(field(issue, 'properties'), seedTagKey));
       if (key === null || tag === null || tag.scenarioId !== scenarioId) continue;
       const fields = field(issue, 'fields');
-      const commentIds = asList(field(field(fields, 'comment'), 'comments'))
+      const commentField = field(fields, 'comment');
+      const commentIds = asList(field(commentField, 'comments'))
         .map((comment) => asText(field(comment, 'id')))
         .filter(isNumericId);
+      const totalRaw = field(commentField, 'total');
+      const commentTotal =
+        typeof totalRaw === 'number' && totalRaw > commentIds.length ? totalRaw : commentIds.length;
       if (!found.has(tag.seedKey)) {
-        found.set(tag.seedKey, { key, linkedKeys: linkedKeysOf(fields, key), commentIds });
+        found.set(tag.seedKey, {
+          key,
+          seedTag: tag,
+          linkedKeys: linkedKeysOf(fields, key),
+          commentIds,
+          commentTotal,
+        });
       }
     }
     nextPageToken = asText(field(body, 'nextPageToken'));
@@ -356,15 +417,50 @@ const searchScenarioIssues = async (
   return found;
 };
 
+const readAllIssueCommentIds = async (
+  request: SeedRequest,
+  issue: ExistingIssue,
+): Promise<readonly string[]> => {
+  if (issue.commentTotal <= issue.commentIds.length) return issue.commentIds;
+  const ids = new Set<string>(issue.commentIds);
+  let startAt = 0;
+  for (let page = 0; page < maxSearchPages; page += 1) {
+    const query = new URLSearchParams({
+      maxResults: String(pageSize),
+      ...(startAt === 0 ? {} : { startAt: String(startAt) }),
+    });
+    const body = await sendOk(
+      request,
+      {
+        product: 'jira',
+        as: 'app',
+        method: 'GET',
+        route: route`/rest/api/3/issue/${issue.key}/comment?${query}`,
+      },
+      'jira-issue-comments',
+    );
+    const comments = asList(field(body, 'comments'));
+    for (const comment of comments) {
+      const id = asText(field(comment, 'id'));
+      if (isNumericId(id)) ids.add(id);
+    }
+    const total = field(body, 'total');
+    startAt += comments.length;
+    if (comments.length === 0 || (typeof total === 'number' && startAt >= total)) break;
+  }
+  return [...ids];
+};
+
 const searchScenarioComments = async (
   request: SeedRequest,
   scenarioId: ScenarioId,
   issues: ReadonlyMap<string, ExistingIssue>,
 ): Promise<Map<string, string>> => {
   const found = new Map<string, string>();
-  const allIds = [...new Set([...issues.values()].flatMap((issue) => issue.commentIds))].filter(
-    (id) => Number.isSafeInteger(Number(id)),
+  const perIssue = await Promise.all(
+    [...issues.values()].map((issue) => readAllIssueCommentIds(request, issue)),
   );
+  const allIds = [...new Set(perIssue.flat())].filter((id) => Number.isSafeInteger(Number(id)));
   for (const batch of chunks(allIds, pageSize)) {
     let startAt = 0;
     for (let page = 0; page < maxSearchPages; page += 1) {
@@ -439,9 +535,7 @@ const searchScenarioPages = async (
         seedTag: tag,
       });
     }
-    const next = asText(field(field(body, '_links'), 'next'));
-    const nextQuery = next?.split('?')[1];
-    cursor = nextQuery === undefined ? null : new URLSearchParams(nextQuery).get('cursor');
+    cursor = nextCursorOf(body);
     if (cursor === null) break;
   }
   return found;
@@ -505,7 +599,26 @@ const createIssue = async (
   );
   const key = asText(field(body, 'key'));
   if (key === null || key === '') throw new SeedError('jira-create-issue-missing-key');
-  return { key, linkedKeys: new Set(), commentIds: [] };
+  return { key, seedTag: input.tag, linkedKeys: new Set(), commentIds: [], commentTotal: 0 };
+};
+
+const ensureIssueTag = async (
+  request: SeedRequest,
+  issue: ExistingIssue,
+  expected: SeedTag,
+): Promise<void> => {
+  if (tagsMatch(issue.seedTag, expected)) return;
+  await sendOk(
+    request,
+    {
+      product: 'jira',
+      as: 'app',
+      method: 'PUT',
+      route: route`/rest/api/3/issue/${issue.key}/properties/${seedTagKey}`,
+      body: expected,
+    },
+    'jira-update-issue-property',
+  );
 };
 
 const ensureIssueLink = async (
@@ -571,6 +684,19 @@ const findPageByTitle = async (
   };
 };
 
+const createPageProperty = (
+  request: SeedRequest,
+  pageId: string,
+  tag: SeedTag,
+): Promise<SeedResponse> =>
+  request({
+    product: 'confluence',
+    as: 'app',
+    method: 'POST',
+    route: route`/wiki/api/v2/pages/${pageId}/properties`,
+    body: { key: seedTagKey, value: tag },
+  });
+
 const ensurePageProperty = async (
   request: SeedRequest,
   pageId: string,
@@ -578,18 +704,11 @@ const ensurePageProperty = async (
   freshPage: boolean,
 ): Promise<void> => {
   if (freshPage) {
-    await sendOk(
-      request,
-      {
-        product: 'confluence',
-        as: 'app',
-        method: 'POST',
-        route: route`/wiki/api/v2/pages/${pageId}/properties`,
-        body: { key: seedTagKey, value: tag },
-      },
-      'confluence-create-property',
-    );
-    return;
+    const response = await createPageProperty(request, pageId, tag);
+    if (isOk(response.status)) return;
+    if (response.status !== 409) {
+      throw new SeedError(`confluence-create-property-http-${String(response.status)}`);
+    }
   }
   const query = new URLSearchParams({ key: seedTagKey });
   const existingBody = await sendOk(
@@ -606,17 +725,10 @@ const ensurePageProperty = async (
     (entry) => asText(field(entry, 'key')) === seedTagKey,
   );
   if (prop === undefined) {
-    await sendOk(
-      request,
-      {
-        product: 'confluence',
-        as: 'app',
-        method: 'POST',
-        route: route`/wiki/api/v2/pages/${pageId}/properties`,
-        body: { key: seedTagKey, value: tag },
-      },
-      'confluence-create-property',
-    );
+    const response = await createPageProperty(request, pageId, tag);
+    if (!isOk(response.status)) {
+      throw new SeedError(`confluence-create-property-http-${String(response.status)}`);
+    }
     return;
   }
   const currentTag = parseTag(field(prop, 'value'));
@@ -779,20 +891,22 @@ const seedScenario = async (
   let created = 0;
   let unchanged = 0;
 
+  const mainTag: SeedTag = {
+    scenarioId: scenario.id,
+    seedKey: scenario.workItem.seedKey,
+    persona: null,
+    readers: personaIds,
+  };
   let mainIssue = issuesBySeedKey.get(scenario.workItem.seedKey);
   if (mainIssue !== undefined) {
+    await ensureIssueTag(request, mainIssue, mainTag);
     unchanged += 1;
   } else {
     mainIssue = await createIssue(request, target, {
       issueType: scenario.workItem.issueType,
       summary: scenario.workItem.summary,
       description: scenario.workItem.description,
-      tag: {
-        scenarioId: scenario.id,
-        seedKey: scenario.workItem.seedKey,
-        persona: null,
-        readers: personaIds,
-      },
+      tag: mainTag,
     });
     issuesBySeedKey.set(scenario.workItem.seedKey, mainIssue);
     created += 1;
@@ -816,8 +930,15 @@ const seedScenario = async (
       : Promise.resolve(new Set<string>()),
     Promise.all(
       workItemObjects.map(async (object) => {
+        const expectedTag: SeedTag = {
+          scenarioId: scenario.id,
+          seedKey: object.seedKey,
+          persona: object.persona,
+          readers: object.readers,
+        };
         const existing = issuesBySeedKey.get(object.seedKey);
         if (existing !== undefined) {
+          await ensureIssueTag(request, existing, expectedTag);
           if (object.linkedToWorkItem) await ensureIssueLink(request, target, mainIssue, existing);
           return { seedKey: object.seedKey, issue: existing, created: false };
         }
@@ -825,12 +946,7 @@ const seedScenario = async (
           issueType: 'Task',
           summary: object.summary,
           description: object.description,
-          tag: {
-            scenarioId: scenario.id,
-            seedKey: object.seedKey,
-            persona: object.persona,
-            readers: object.readers,
-          },
+          tag: expectedTag,
         });
         if (object.linkedToWorkItem) await ensureIssueLink(request, target, mainIssue, issue);
         return { seedKey: object.seedKey, issue, created: true };

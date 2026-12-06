@@ -13,7 +13,7 @@ interface FakeIssue {
   readonly issueType: string;
   readonly summary: string;
   readonly description: unknown;
-  readonly tag: SeedTag | null;
+  tag: SeedTag | null;
   readonly linkedKeys: Set<string>;
   readonly commentIds: string[];
   readonly remoteLinks: {
@@ -28,7 +28,7 @@ interface FakeComment {
   readonly issueKey: string;
   readonly issueId: string;
   readonly body: unknown;
-  readonly tag: SeedTag | null;
+  tag: SeedTag | null;
 }
 
 interface FakePage {
@@ -49,6 +49,14 @@ interface FakeSiteOptions {
   readonly confluenceMode?: 'connected' | 'empty-spaces' | 'absent-404' | 'error-500' | 'reject';
   readonly isAdmin?: boolean;
   readonly hideFromCql?: boolean;
+  readonly jqlCommentCap?: number;
+  readonly spaces?: readonly {
+    readonly id: string;
+    readonly key: string;
+    readonly name: string;
+    readonly type: string;
+    readonly status: string;
+  }[];
 }
 
 const routeOf = (call: SeedCall): { readonly path: string; readonly query: URLSearchParams } => {
@@ -80,9 +88,11 @@ const createFakeSite = (options: FakeSiteOptions = {}) => {
     readonly type: string;
     readonly status: string;
   }[] =
-    confluenceMode === 'connected'
-      ? [{ id: '100', key: 'KAN', name: 'Kanban Docs', type: 'global', status: 'current' }]
-      : [];
+    options.spaces !== undefined
+      ? [...options.spaces]
+      : confluenceMode === 'connected'
+        ? [{ id: '100', key: 'KAN', name: 'Kanban Docs', type: 'global', status: 'current' }]
+        : [];
   const calls: { readonly method: string; readonly product: string; readonly path: string }[] = [];
   let nextIssue = 1;
   let nextComment = 1000;
@@ -284,6 +294,7 @@ const createFakeSite = (options: FakeSiteOptions = {}) => {
       const matched = [...issues.values()].filter(
         (issue) => scenarioMatch !== null && issue.tag?.scenarioId === scenarioMatch[1],
       );
+      const cap = options.jqlCommentCap;
       return Promise.resolve({
         status: 200,
         body: {
@@ -295,7 +306,13 @@ const createFakeSite = (options: FakeSiteOptions = {}) => {
               summary: issue.summary,
               description: issue.description,
               issuelinks: [...issue.linkedKeys].map((key) => ({ outwardIssue: { key } })),
-              comment: { comments: issue.commentIds.map((id) => ({ id })) },
+              comment: {
+                total: issue.commentIds.length,
+                comments: (cap === undefined
+                  ? issue.commentIds
+                  : issue.commentIds.slice(0, cap)
+                ).map((id) => ({ id })),
+              },
             },
             properties: issue.tag === null ? {} : { [seedTagKey]: issue.tag },
           })),
@@ -360,6 +377,21 @@ const createFakeSite = (options: FakeSiteOptions = {}) => {
       return Promise.resolve({ status: 201, body: null });
     }
     const commentCreateMatch = /^\/rest\/api\/3\/issue\/([^/]+)\/comment$/.exec(path);
+    if (call.method === 'GET' && commentCreateMatch?.[1] !== undefined) {
+      const parent = issues.get(commentCreateMatch[1]);
+      if (parent === undefined) return Promise.resolve({ status: 404, body: null });
+      const startAt = Number(query.get('startAt') ?? '0');
+      const maxResults = Number(query.get('maxResults') ?? '100');
+      const slice = parent.commentIds.slice(startAt, startAt + maxResults);
+      return Promise.resolve({
+        status: 200,
+        body: {
+          startAt,
+          total: parent.commentIds.length,
+          comments: slice.map((id) => ({ id })),
+        },
+      });
+    }
     if (call.method === 'POST' && commentCreateMatch?.[1] !== undefined) {
       const parent = issues.get(commentCreateMatch[1]);
       if (parent === undefined) return Promise.resolve({ status: 404, body: null });
@@ -415,6 +447,17 @@ const createFakeSite = (options: FakeSiteOptions = {}) => {
         });
         return Promise.resolve({ status: 201, body: { id: issue.remoteLinks.length } });
       }
+    }
+    const issuePropMatch = /^\/rest\/api\/3\/issue\/([^/]+)\/properties\/([^/]+)$/.exec(path);
+    if (
+      call.method === 'PUT' &&
+      issuePropMatch?.[1] !== undefined &&
+      issuePropMatch[2] === seedTagKey
+    ) {
+      const issue = issues.get(issuePropMatch[1]);
+      if (issue === undefined) return Promise.resolve({ status: 404, body: null });
+      issue.tag = call.body as SeedTag;
+      return Promise.resolve({ status: 200, body: null });
     }
     const issueGetMatch = /^\/rest\/api\/3\/issue\/([^/]+)$/.exec(path);
     if (call.method === 'GET' && issueGetMatch?.[1] !== undefined) {
@@ -666,5 +709,79 @@ describe('seedDemo', () => {
 
     const userSite = createFakeSite({ isAdmin: false });
     expect(await checkCanSetUp(userSite.request, silentLogger())).toBe(false);
+  });
+
+  it('fetches full issue comments when JQL truncates fields.comment, keeping re-seeds duplicate-free', async () => {
+    const site = createFakeSite({ jqlCommentCap: 0 });
+    const first = await seedDemo({
+      request: site.request,
+      scenarios: [scenarios[0] as (typeof scenarios)[number]],
+      logger: silentLogger(),
+      now: '2026-12-06T03:00:00.000Z',
+    });
+    expect(first.scenarios[0]?.created).toBe(10);
+    const writesBeforeSecond = site.writeCalls().length;
+
+    const second = await seedDemo({
+      request: site.request,
+      scenarios: [scenarios[0] as (typeof scenarios)[number]],
+      logger: silentLogger(),
+      now: '2026-12-06T03:01:00.000Z',
+    });
+    expect(second.scenarios[0]?.created).toBe(0);
+    expect(second.scenarios[0]?.unchanged).toBe(10);
+    expect(site.writeCalls()).toHaveLength(writesBeforeSecond);
+  });
+
+  it('treats reordered readers as equal and repairs drifted Jira issue tags without duplicating', async () => {
+    const site = createFakeSite();
+    await seedDemo({
+      request: site.request,
+      scenarios: [scenarios[0] as (typeof scenarios)[number]],
+      logger: silentLogger(),
+      now: '2026-12-06T03:00:00.000Z',
+    });
+    const main = site.issues.get('KAN-1');
+    if (main === undefined || main.tag === null) throw new Error('missing KAN-1');
+    main.tag = { ...main.tag, readers: ['sam', 'alex'] };
+    const writesBeforeReordered = site.writeCalls().length;
+    await seedDemo({
+      request: site.request,
+      scenarios: [scenarios[0] as (typeof scenarios)[number]],
+      logger: silentLogger(),
+      now: '2026-12-06T03:01:00.000Z',
+    });
+    expect(site.writeCalls()).toHaveLength(writesBeforeReordered);
+
+    main.tag = { ...main.tag, readers: ['alex'] };
+    const repaired = await seedDemo({
+      request: site.request,
+      scenarios: [scenarios[0] as (typeof scenarios)[number]],
+      logger: silentLogger(),
+      now: '2026-12-06T03:02:00.000Z',
+    });
+    expect(repaired.scenarios[0]?.created).toBe(0);
+    expect(site.issues.get('KAN-1')?.tag?.readers).toEqual(['alex', 'sam']);
+  });
+
+  it('skips personal Confluence spaces when picking a target space', async () => {
+    const site = createFakeSite({
+      spaces: [
+        { id: '1', key: '~personal', name: 'Personal', type: 'personal', status: 'current' },
+        { id: '2', key: 'TEAM', name: 'Team Space', type: 'global', status: 'current' },
+      ],
+    });
+    const probe = await checkConfluence(site.request, silentLogger());
+    expect(probe).toMatchObject({ status: 'connected', spaceId: '2' });
+
+    const personalOnly = createFakeSite({
+      spaces: [
+        { id: '1', key: '~personal', name: 'Personal', type: 'personal', status: 'current' },
+      ],
+    });
+    expect(await checkConfluence(personalOnly.request, silentLogger())).toMatchObject({
+      status: 'connected',
+      spaceId: null,
+    });
   });
 });
