@@ -20,7 +20,14 @@ const asCard = (page: LensObject): LensObject => ({
   excerpt: page.excerpt.slice(0, evidenceLimits.cardChars),
 });
 import type { BatchOutcome, IssueRead, WorkItemRead, WorkItemRef } from './jira';
-import { bulkFetch, jiraLimits, listComments, readLinkedPageIds, searchScenario } from './jira';
+import {
+  bulkFetch,
+  jiraLimits,
+  listComments,
+  readCommentIds,
+  readLinkedPageIds,
+  searchScenario,
+} from './jira';
 import type { Rest } from './rest';
 import { LensError } from './rest';
 import { parseSeedTag } from './tags';
@@ -99,7 +106,8 @@ const readSeededComments = async (
 
 /**
  * Reads a scenario's seeded objects: one JQL search as the app for its tagged work items (their
- * comments found through them, since comment properties are not searchable), one comment list of
+ * comments found through them, since comment properties are not searchable, and paged as the app
+ * for a work item whose comments the search did not all embed), one comment list of
  * their tags, one CQL search for its tagged pages, and the work item's remote links. Readers come
  * from the tags, never from the app's own access, and an object sits in its persona's lens only
  * when that persona is among its readers; a comment's readers are the personas both its own tag
@@ -136,6 +144,20 @@ export const readScenario = async (
     issueTags.set(issue.key, tag);
     for (const id of issue.commentIds) {
       if (commentParents.size < jiraLimits.commentListChunk)
+        commentParents.set(id, { key: issue.key, id: issue.id });
+    }
+  }
+  for (const issue of issues) {
+    if (commentParents.size >= jiraLimits.commentListChunk) break;
+    if (!issueTags.has(issue.key) || issue.commentTotal <= issue.commentIds.length) continue;
+    const ids = await readCommentIds(
+      rest,
+      issue.key,
+      issue.commentTotal,
+      jiraLimits.commentListChunk,
+    );
+    for (const id of ids) {
+      if (commentParents.size < jiraLimits.commentListChunk && !commentParents.has(id))
         commentParents.set(id, { key: issue.key, id: issue.id });
     }
   }

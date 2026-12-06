@@ -58,7 +58,10 @@ export interface IssueRead {
   readonly summary: string;
   readonly excerpt: string;
   readonly seedTag: unknown;
+  /** The ids of the comments the response embedded, which may be only the first of them. */
   readonly commentIds: readonly string[];
+  /** How many comments the work item has, as the response reported it; the embedded count when it reported none. */
+  readonly commentTotal: number;
 }
 
 /** Whether a batch check succeeded, and what it found. */
@@ -116,15 +119,22 @@ const issueOf = (issue: unknown): IssueRead | null => {
   if (key === null) return null;
   const fields = field(issue, 'fields');
   const id = text(field(issue, 'id'));
+  const comments = field(fields, 'comment');
+  const commentIds = list(field(comments, 'comments'))
+    .map((comment) => text(field(comment, 'id')))
+    .filter(isNumericId);
+  const total = field(comments, 'total');
   return {
     key,
     id: isNumericId(id) ? id : null,
     summary: text(field(fields, 'summary')) ?? key,
     excerpt: adfText(field(fields, 'description')),
     seedTag: seedTagOf(issue),
-    commentIds: list(field(field(fields, 'comment'), 'comments'))
-      .map((comment) => text(field(comment, 'id')))
-      .filter(isNumericId),
+    commentIds,
+    commentTotal:
+      typeof total === 'number' && Number.isSafeInteger(total) && total >= 0
+        ? total
+        : commentIds.length,
   };
 };
 
@@ -199,6 +209,50 @@ export const readComments = async (rest: Rest, key: string): Promise<readonly Co
   return list(field(body, 'comments'))
     .map((comment) => commentOf(comment, key))
     .filter((comment): comment is CommentRead => comment !== null);
+};
+
+/**
+ * The ids of a work item's comments, oldest first, through the pages of
+ * `GET /rest/api/3/issue/{key}/comment` as the app, for the comments a search did not embed. It
+ * stops at an empty page, at `total`, at `limit` ids or after `jiraLimits.commentListPages` pages;
+ * a failed or malformed page fails the read.
+ */
+export const readCommentIds = async (
+  rest: Rest,
+  key: string,
+  total: number,
+  limit: number,
+): Promise<readonly string[]> => {
+  if (!isWorkItemKey(key)) throw new LensError('invalid-work-item-key');
+  const ids: string[] = [];
+  let startAt = 0;
+  for (
+    let page = 0;
+    page < jiraLimits.commentListPages && startAt < total && ids.length < limit;
+    page += 1
+  ) {
+    const query = new URLSearchParams({
+      startAt: String(startAt),
+      maxResults: String(jiraLimits.comments),
+      orderBy: 'created',
+    });
+    const body = await sendOrThrow(rest, {
+      product: 'jira',
+      as: 'app',
+      method: 'GET',
+      route: route`/rest/api/3/issue/${key}/comment?${query}`,
+    });
+    const comments = field(body, 'comments');
+    if (!Array.isArray(comments) || field(body, 'startAt') !== startAt)
+      throw new LensError('comments-malformed-page');
+    if (comments.length === 0) break;
+    for (const comment of comments) {
+      const id = text(field(comment, 'id'));
+      if (isNumericId(id) && ids.length < limit) ids.push(id);
+    }
+    startAt += comments.length;
+  }
+  return ids;
 };
 
 const pageIdPattern = /(?:pageId=|\/pages\/)([1-9][0-9]{0,18})(?:\D|$)/;
