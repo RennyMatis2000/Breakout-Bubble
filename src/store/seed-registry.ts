@@ -57,7 +57,7 @@ export interface SqlSeedRegistry {
 
 /** What the SQL seed registry takes besides the executor; every field has a default. */
 export interface SqlSeedRegistryOptions {
-  /** Runs before the first statement, once while it succeeds; a rejection is retried on the next call. */
+  /** Runs only when a `runExclusive` call's first lock statement throws, after which that statement is tried once more; no schema state is kept between calls. */
   readonly ensureSchema?: () => Promise<unknown>;
   readonly now?: () => Date;
   readonly newLeaseToken?: () => string;
@@ -101,26 +101,27 @@ export const createSqlSeedRegistry = (
   const waitLimitMs = options.waitLimitMs ?? 20_000;
   const pollMs = options.pollMs ?? 500;
   const ensureSchema = options.ensureSchema;
-  let schema: Promise<unknown> | undefined;
   let tail: Promise<void> = Promise.resolve();
 
-  const ready = async (): Promise<void> => {
-    if (ensureSchema === undefined) return;
-    schema ??= ensureSchema().catch((error: unknown) => {
-      schema = undefined;
-      throw error;
-    });
-    await schema;
-  };
+  const select = (query: string, params: readonly SqlValue[]): Promise<readonly SqlRow[]> =>
+    sql.select(query, params);
 
-  const select = async (query: string, params: readonly SqlValue[]): Promise<readonly SqlRow[]> => {
-    await ready();
-    return sql.select(query, params);
-  };
+  const modify = (query: string, params: readonly SqlValue[]): Promise<number> =>
+    sql.modify(query, params);
 
-  const modify = async (query: string, params: readonly SqlValue[]): Promise<number> => {
-    await ready();
-    return sql.modify(query, params);
+  const insertLockRow = async (): Promise<void> => {
+    const insert = (): Promise<number> =>
+      modify(
+        `INSERT IGNORE INTO ${quote(seedLockTable)} (${quote('name')}, ${quote('holder')}, ${quote('lease_until')}) VALUES (?, NULL, NULL)`,
+        [seedLockName],
+      );
+    try {
+      await insert();
+    } catch (error) {
+      if (ensureSchema === undefined) throw error;
+      await ensureSchema();
+      await insert();
+    }
   };
 
   const readRow = async (kind: SeedKind, seedKey: string): Promise<SeedObjectRow | null> => {
@@ -158,10 +159,7 @@ export const createSqlSeedRegistry = (
   const acquire = async (): Promise<string> => {
     const token = newLeaseToken();
     const deadline = now().getTime() + waitLimitMs;
-    await modify(
-      `INSERT IGNORE INTO ${quote(seedLockTable)} (${quote('name')}, ${quote('holder')}, ${quote('lease_until')}) VALUES (?, NULL, NULL)`,
-      [seedLockName],
-    );
+    await insertLockRow();
     for (;;) {
       const at = now();
       const taken = await modify(

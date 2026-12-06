@@ -55,7 +55,7 @@ export const requestMigration = async (reason: 'lifecycle' | 'hourly'): Promise<
 /** The collab store on the app's Forge SQL database. */
 export const createForgeStore = (): SqlCollabStore => new SqlCollabStore(forgeSql);
 
-/** The seed registry on the app's Forge SQL database; it runs the pending migrations once per container before its first statement, since a fresh deploy may not have run them yet. */
+/** The seed registry on the app's Forge SQL database. Each `runExclusive` call whose first lock statement throws runs the pending migrations once and retries that statement, since a fresh deploy may not have run them yet; a call whose tables exist sends no DDL, and nothing is remembered across calls, since one warm process can serve several installations, each with its own database. */
 export const createForgeSeedRegistry = (
   options: Omit<SqlSeedRegistryOptions, 'ensureSchema'> = {},
 ): SqlSeedRegistry => createSqlSeedRegistry(forgeSql, { ...options, ensureSchema: runMigrations });

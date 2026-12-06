@@ -42,11 +42,13 @@ const fakeSql = (): {
   objects: Map<string, SqlRow>;
   locks: Map<string, Lock>;
   failRelease: { on: boolean };
+  missingTables: { failures: number };
 } => {
   const calls: Call[] = [];
   const objects = new Map<string, SqlRow>();
   const locks = new Map<string, Lock>();
   const failRelease = { on: false };
+  const missingTables = { failures: 0 };
   const sql: SqlExecutor = {
     select: (query, params) => {
       calls.push({ query, params });
@@ -67,6 +69,10 @@ const fakeSql = (): {
         return Promise.resolve(objects.delete(`${str(params[0])}/${str(params[1])}`) ? 1 : 0);
       }
       if (query === lockInsert) {
+        if (missingTables.failures > 0) {
+          missingTables.failures -= 1;
+          return Promise.reject(new Error("Table 'seed_lock' doesn't exist"));
+        }
         const name = str(params[0]);
         if (locks.has(name)) return Promise.resolve(0);
         locks.set(name, { holder: null, leaseUntil: null });
@@ -93,7 +99,7 @@ const fakeSql = (): {
       throw new Error(`unexpected modify ${query}`);
     },
   };
-  return { sql, calls, objects, locks, failRelease };
+  return { sql, calls, objects, locks, failRelease, missingTables };
 };
 
 const clock = (
@@ -318,30 +324,52 @@ describe('createSqlSeedRegistry runExclusive', () => {
 });
 
 describe('createSqlSeedRegistry schema step', () => {
-  it('runs the schema step once before the first statement', async () => {
-    const { sql, calls } = fakeSql();
-    const ensureSchema = vi.fn(() => {
-      expect(calls).toHaveLength(0);
-      return Promise.resolve();
-    });
-    const registry = createSqlSeedRegistry(sql, { ensureSchema });
+  it('runs no schema step when the lock statement succeeds', async () => {
+    const { sql } = fakeSql();
+    const ensureSchema = vi.fn(() => Promise.resolve());
+    const registry = createSqlSeedRegistry(sql, { ensureSchema, newLeaseToken: tokens() });
     await registry.setPage('a', '1');
-    await registry.getPage('a');
-    await registry.runExclusive(() => Promise.resolve());
-    expect(ensureSchema).toHaveBeenCalledTimes(1);
+    expect(await registry.runExclusive(() => registry.getPage('a'))).toBe('1');
+    expect(ensureSchema).not.toHaveBeenCalled();
   });
 
-  it('runs the schema step again after it failed', async () => {
-    const { sql, calls } = fakeSql();
-    const ensureSchema = vi
-      .fn<() => Promise<unknown>>()
-      .mockRejectedValueOnce(new Error('migration failed'))
-      .mockResolvedValue([]);
-    const registry = createSqlSeedRegistry(sql, { ensureSchema });
-    await expect(registry.getPage('a')).rejects.toThrow('migration failed');
-    expect(calls).toHaveLength(0);
-    expect(await registry.getPage('a')).toBeNull();
-    await registry.getPage('a');
+  it('runs the schema step once when the first lock statement throws, retries it and proceeds', async () => {
+    const { sql, calls, missingTables, locks } = fakeSql();
+    missingTables.failures = 1;
+    const ensureSchema = vi.fn(() => Promise.resolve());
+    const registry = createSqlSeedRegistry(sql, { ensureSchema, newLeaseToken: tokens() });
+    expect(await registry.runExclusive(() => Promise.resolve('seeded'))).toBe('seeded');
+    expect(ensureSchema).toHaveBeenCalledTimes(1);
+    expect(calls.map((call) => call.query)).toEqual([
+      lockInsert,
+      lockInsert,
+      lockTake,
+      lockRelease,
+    ]);
+    expect(locks.get('demo-setup')).toEqual({ holder: null, leaseUntil: null });
+  });
+
+  it('lets the error through and never runs the operation when the retried lock statement throws again', async () => {
+    const { sql, missingTables } = fakeSql();
+    missingTables.failures = 2;
+    const ensureSchema = vi.fn(() => Promise.resolve());
+    const operation = vi.fn(() => Promise.resolve());
+    const registry = createSqlSeedRegistry(sql, { ensureSchema, newLeaseToken: tokens() });
+    await expect(registry.runExclusive(operation)).rejects.toThrow(
+      "Table 'seed_lock' doesn't exist",
+    );
+    expect(ensureSchema).toHaveBeenCalledTimes(1);
+    expect(operation).not.toHaveBeenCalled();
+  });
+
+  it('decides on each run for itself, keeping nothing between runs', async () => {
+    const { sql, missingTables } = fakeSql();
+    const ensureSchema = vi.fn(() => Promise.resolve());
+    const registry = createSqlSeedRegistry(sql, { ensureSchema, newLeaseToken: tokens() });
+    missingTables.failures = 1;
+    await registry.runExclusive(() => Promise.resolve());
+    missingTables.failures = 1;
+    await registry.runExclusive(() => Promise.resolve());
     expect(ensureSchema).toHaveBeenCalledTimes(2);
   });
 });
