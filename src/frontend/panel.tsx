@@ -44,6 +44,8 @@ import {
 } from './components/panel/format';
 import { RevealedSummary } from './components/panel/RevealedSummary';
 import {
+  ackRecheckMs,
+  ackSettleWindowMs,
   isBridgeAckTimeout,
   panelMark,
   pendingSaveOf,
@@ -103,7 +105,6 @@ const App = () => {
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [pendingSave, setPendingSave] = useState<PendingSave | null>(null);
-  const [settleTick, setSettleTick] = useState(0);
 
   const viewRef = useRef<PanelView | null>(view);
   viewRef.current = view;
@@ -152,7 +153,9 @@ const App = () => {
         setError(null);
       } catch (cause: unknown) {
         if (!mountedRef.current || seq !== requestSeqRef.current) return;
-        if (viewRef.current !== null && isBridgeAckTimeout(cause)) return;
+        if (options.silent === true && viewRef.current !== null && isBridgeAckTimeout(cause)) {
+          return;
+        }
         setError(errorTextOf(cause));
       } finally {
         if (mountedRef.current && seq === requestSeqRef.current) {
@@ -226,25 +229,25 @@ const App = () => {
 
   useEffect(() => {
     if (pendingSave === null) return;
-    const outcome = settleSave(pendingSave, view, Date.now());
+    const outcome = settleSave(pendingSave, view);
     if (outcome === 'waiting') return;
     setPendingSave(null);
     setBusy(false);
     if (outcome === 'failed') setError(pendingSave.message);
-  }, [pendingSave, view, settleTick]);
+  }, [pendingSave, view]);
 
+  const awaitingSave = pendingSave !== null && !pendingSave.expired;
   useEffect(() => {
-    if (pendingSave === null) return undefined;
-    const timer = setTimeout(
-      () => {
-        void loadPanel(collabIdRef.current, actAsRef.current, { silent: true }).then(() => {
-          if (mountedRef.current) setSettleTick((tick) => tick + 1);
-        });
-      },
-      Math.max(0, pendingSave.deadlineMs - Date.now()),
-    );
-    return () => clearTimeout(timer);
-  }, [pendingSave, loadPanel]);
+    if (!awaitingSave) return undefined;
+    const recheck = setTimeout(triggerRealtimeReload, ackRecheckMs);
+    const expiry = setTimeout(() => {
+      setPendingSave((current) => (current === null ? null : { ...current, expired: true }));
+    }, ackSettleWindowMs);
+    return () => {
+      clearTimeout(recheck);
+      clearTimeout(expiry);
+    };
+  }, [awaitingSave, triggerRealtimeReload]);
 
   const runCommand = async (
     execute: () => Promise<CommandResult>,
@@ -271,14 +274,14 @@ const App = () => {
         setCollabId(result.collabId);
         if (options.demoSeat !== undefined) setActAs(options.demoSeat);
         if (!targetChanged) {
-          await loadPanel(result.collabId, nextSeat);
+          await loadPanel(result.collabId, nextSeat, { silent: true });
         }
       } else {
-        await loadPanel(collabId, actAs);
+        await loadPanel(collabId, actAs, { silent: true });
       }
     } catch (cause: unknown) {
       if (!mountedRef.current) return;
-      const pending = pendingSaveOf(cause, baseline, Date.now());
+      const pending = pendingSaveOf(cause, baseline);
       if (pending !== null) {
         settling = true;
         setPendingSave(pending);

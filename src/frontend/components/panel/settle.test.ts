@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { FakeEngine, scriptedCollabs } from '../../../testing';
 import {
+  ackRecheckMs,
   ackSettleWindowMs,
   isBridgeAckTimeout,
   panelMark,
@@ -18,10 +19,13 @@ const escalatedPanel = (engine: FakeEngine) =>
   });
 
 describe('bridge ACK timeout classification', () => {
-  it('treats the host bridge ACK timeout as unknown, as an Error or a bare string', () => {
+  it('treats the host bridge ACK timeout for invoke as unknown, as an Error or a bare string', () => {
     expect(isBridgeAckTimeout(new Error(ackText))).toBe(true);
     expect(isBridgeAckTimeout(ackText)).toBe(true);
-    expect(isBridgeAckTimeout(new Error('ACK timeout: no ACK received for "getPanel"'))).toBe(true);
+    expect(isBridgeAckTimeout(new Error(`  ${ackText}`))).toBe(true);
+    expect(
+      isBridgeAckTimeout(new Error('ACK timeout: no ACK received for "invoke" within 30000ms')),
+    ).toBe(true);
   });
 
   it('keeps every other rejection an ordinary failure', () => {
@@ -30,44 +34,52 @@ describe('bridge ACK timeout classification', () => {
     );
     expect(isBridgeAckTimeout(new Error('Request failed with status 500'))).toBe(false);
     expect(isBridgeAckTimeout(new Error('There was an error invoking the function'))).toBe(false);
-    expect(isBridgeAckTimeout(new Error('BACK timeout'))).toBe(false);
-    expect(isBridgeAckTimeout(new Error('ack timeout'))).toBe(false);
+    expect(isBridgeAckTimeout(new Error('Worker failed: ACK timeout writing queue entry'))).toBe(
+      false,
+    );
+    expect(isBridgeAckTimeout(new Error('ACK timeout: no ACK received for "subscribe"'))).toBe(
+      false,
+    );
+    expect(isBridgeAckTimeout(new Error('ack timeout: no ack received for "invoke"'))).toBe(false);
     expect(isBridgeAckTimeout(undefined)).toBe(false);
-    expect(isBridgeAckTimeout({ code: 'ACK' })).toBe(false);
+    expect(isBridgeAckTimeout({ message: ackText })).toBe(false);
   });
 
-  it('opens a pending save only for an ACK timeout, with the deadline one settle window out', () => {
-    expect(pendingSaveOf(new Error(ackText), 'mark', 1_000)).toEqual({
+  it('opens a pending save only for an ACK timeout, not yet expired', () => {
+    expect(pendingSaveOf(new Error(ackText), 'mark')).toEqual({
       baseline: 'mark',
       message: ackText,
-      deadlineMs: 1_000 + ackSettleWindowMs,
+      expired: false,
     });
-    expect(pendingSaveOf(new Error('Request failed with status 500'), 'mark', 1_000)).toBeNull();
+    expect(pendingSaveOf(new Error('Request failed with status 500'), 'mark')).toBeNull();
+  });
+
+  it('rechecks inside the settle window', () => {
+    expect(ackRecheckMs).toBeGreaterThan(0);
+    expect(ackRecheckMs).toBeLessThan(ackSettleWindowMs);
   });
 });
 
 describe('settling a pending save', () => {
-  it('waits while the panel has not moved and fails only at the deadline', async () => {
-    const view = await escalatedPanel(new FakeEngine());
-    const pending = pendingSaveOf(new Error(ackText), panelMark(view), 0);
-    expect(pending).not.toBeNull();
-    if (pending === null) return;
+  it('waits while the panel has not moved and fails only once the window runs out', async () => {
+    const engine = new FakeEngine();
+    const view = await escalatedPanel(engine);
+    const pending = pendingSaveOf(new Error(ackText), panelMark(view));
+    if (pending === null) throw new Error('expected a pending save');
 
-    expect(settleSave(pending, view, 0)).toBe('waiting');
-    expect(settleSave(pending, view, ackSettleWindowMs - 1)).toBe('waiting');
-    expect(settleSave(pending, view, ackSettleWindowMs)).toBe('failed');
+    expect(settleSave(pending, view)).toBe('waiting');
+    expect(settleSave(pending, await escalatedPanel(engine))).toBe('waiting');
+    expect(settleSave({ ...pending, expired: true }, view)).toBe('failed');
   });
 
-  it('counts the panel moving after the write as saved, before or after the deadline', async () => {
+  it('counts the panel moving after the write as saved, before or after the window runs out', async () => {
     const engine = new FakeEngine();
     const before = await escalatedPanel(engine);
-    expect(before.phase).toBe('escalated');
-    if (before.phase !== 'escalated') return;
+    if (before.phase !== 'escalated') throw new Error('expected an escalated panel');
     const open = before.decisions.find((decision) => decision.canDecide);
-    expect(open).toBeDefined();
-    if (open === undefined) return;
+    if (open === undefined) throw new Error('expected a decision the viewer can decide');
 
-    const pending = pendingSaveOf(new Error(ackText), panelMark(before), 0);
+    const pending = pendingSaveOf(new Error(ackText), panelMark(before));
     if (pending === null) throw new Error('expected a pending save');
 
     const result = await engine.decide({
@@ -83,14 +95,15 @@ describe('settling a pending save', () => {
     });
     expect(after.phase).toBe('recording');
 
-    expect(settleSave(pending, after, 1)).toBe('saved');
-    expect(settleSave(pending, after, ackSettleWindowMs * 2)).toBe('saved');
+    expect(settleSave(pending, after)).toBe('saved');
+    expect(settleSave({ ...pending, expired: true }, after)).toBe('saved');
   });
 
   it('marks views by content, so a fresh read of an unchanged panel has the same mark', async () => {
     const engine = new FakeEngine();
     const first = await escalatedPanel(engine);
     const second = await escalatedPanel(engine);
+    expect(second).not.toBe(first);
     expect(panelMark(second)).toBe(panelMark(first));
     expect(panelMark(null)).not.toBe(panelMark(first));
   });
