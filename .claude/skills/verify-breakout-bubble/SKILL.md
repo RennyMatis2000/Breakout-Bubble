@@ -159,7 +159,11 @@ PR-13 (PR-17 adds the **I disagree** UI and the `review-reopen` live spec in its
 
 #### Track B
 
-Not built yet: PR-17 fills this section.
+PR-17:
+
+- Unit: `npx vitest run src/confluence/update.test.ts src/resolvers/reopen.test.ts src/frontend/components/reopen/format.test.ts`. It passes when every test passes; `npm run ci` runs the same tests. `src/confluence/update.test.ts` proves `updateDecisionPage` reads the current page and `breakoutbubble_decision` property (falling back to the body version marker), skips the `PUT` write when the page already holds `>= page.collabVersion`, increments `version.number` (`current + 1`) via `PUT /wiki/api/v2/pages/{id}` without creating a duplicate page after reopen, updates `breakoutbubble_decision`, and adopts a concurrent `409` when re-reading confirms the target version is already stored. `src/resolvers/reopen.test.ts` proves non-blank `decisionId` and `reason` enforcement and trimmed forwarding to `EngineApi.reopen`. `src/frontend/components/reopen/format.test.ts` proves reason validation and mutually exclusive non-decider `canReopen` gating across `FakeEngine` closed decisions.
+- Live (`REPLAY_SET=two-decisions npx playwright test e2e/review-reopen.spec.ts`, deployed with `REPLAY_SET=two-decisions`, `BB_PROOF_DIR=.claude/proof/PR-17`): close a Scenario 1 breakout with two decisions (confirming Confluence link `v1`), switch to the non-deciding seat (`Act as seat B`), click **I disagree**, submit a non-blank reason (**Reopen decision**), verify the breakout returns to `escalated` and logs `reopen`, switch to the owner (`Act as seat A`), re-decide, and verify the breakout closes with `Open Confluence decision page (v2)` pointing to the identical page URL (no duplicate page). Unset `REPLAY_SET` afterwards.
+- Live pass: decider cannot reopen their own decision, non-decider reopens with a reason, and re-deciding increments the same Confluence page from `v1` to `v2` with zero app errors. Report the command, pass/skip counts and proof folder.
 
 ### collab-log
 
