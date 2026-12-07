@@ -25,6 +25,7 @@ import type {
   SeatId,
   TurnId,
 } from '../domain';
+import { AsksSection, DecisionAnswersList, GapAnswersList } from './components/asks/AsksAndAnswers';
 import { BriefSection } from './components/panel/BriefSection';
 import {
   breakoutButtonLabel,
@@ -494,60 +495,123 @@ const App = () => {
         view.phase === 'escalated' ||
         view.phase === 'recording' ||
         view.phase === 'closed' ? (
-          <RevealedSummary
-            view={view}
-            busy={busy}
-            onShareHold={(item) =>
-              void runCommand(() =>
-                invoke('share', {
-                  collabId: view.collabId,
-                  actAs: effectiveActAs,
-                  itemKind: item.itemKind,
-                  itemId: item.itemId,
-                }),
-              )
-            }
-            onDeclineHold={(item) =>
-              void runCommand(() =>
-                invoke('decline', {
-                  collabId: view.collabId,
-                  actAs: effectiveActAs,
-                  itemKind: item.itemKind,
-                  itemId: item.itemId,
-                }),
-              )
-            }
-            onDismissGap={(gapId, reason) =>
-              void runCommand(() =>
-                invoke('dismissGap', {
-                  collabId: view.collabId,
-                  actAs: effectiveActAs,
-                  gapId,
-                  reason,
-                }),
-              )
-            }
-            onDecide={(decisionId, choice, ownText) =>
-              void runCommand(() =>
-                invoke('decide', {
-                  collabId: view.collabId,
-                  actAs: effectiveActAs,
-                  decisionId,
-                  choice,
-                  ownText,
-                }),
-              )
-            }
-            onReassign={(decisionId) =>
-              void runCommand(() =>
-                invoke('reassign', {
-                  collabId: view.collabId,
-                  actAs: effectiveActAs,
-                  decisionId,
-                }),
-              )
-            }
-          />
+          <Stack space="space.150">
+            <RevealedSummary
+              view={view}
+              busy={busy}
+              onShareHold={(item) =>
+                void runCommand(() =>
+                  invoke('share', {
+                    collabId: view.collabId,
+                    actAs: effectiveActAs,
+                    itemKind: item.itemKind,
+                    itemId: item.itemId,
+                  }),
+                )
+              }
+              onDeclineHold={(item) =>
+                void runCommand(() =>
+                  invoke('decline', {
+                    collabId: view.collabId,
+                    actAs: effectiveActAs,
+                    itemKind: item.itemKind,
+                    itemId: item.itemId,
+                  }),
+                )
+              }
+              onDismissGap={(gapId, reason) =>
+                void runCommand(() =>
+                  invoke('dismissGap', {
+                    collabId: view.collabId,
+                    actAs: effectiveActAs,
+                    gapId,
+                    reason,
+                  }),
+                )
+              }
+              onDecide={(decisionId, choice, ownText) =>
+                void runCommand(() =>
+                  invoke('decide', {
+                    collabId: view.collabId,
+                    actAs: effectiveActAs,
+                    decisionId,
+                    choice,
+                    ownText,
+                  }),
+                )
+              }
+              onReassign={(decisionId) =>
+                void runCommand(() =>
+                  invoke('reassign', {
+                    collabId: view.collabId,
+                    actAs: effectiveActAs,
+                    decisionId,
+                  }),
+                )
+              }
+              renderGapExtra={(gap) => (
+                <GapAnswersList
+                  gap={gap}
+                  asks={view.asks}
+                  seatNames={{ A: view.seats.A.displayName, B: view.seats.B.displayName }}
+                  busy={busy}
+                  onShare={(item) =>
+                    void runCommand(() =>
+                      invoke('share', {
+                        collabId: view.collabId,
+                        actAs: effectiveActAs,
+                        itemKind: item.itemKind,
+                        itemId: item.itemId,
+                      }),
+                    )
+                  }
+                  onDecline={(item) =>
+                    void runCommand(() =>
+                      invoke('decline', {
+                        collabId: view.collabId,
+                        actAs: effectiveActAs,
+                        itemKind: item.itemKind,
+                        itemId: item.itemId,
+                      }),
+                    )
+                  }
+                />
+              )}
+              renderDecisionFooter={(decision) => (
+                <DecisionAnswersList
+                  decision={decision}
+                  gaps={view.gaps}
+                  asks={view.asks}
+                  seatNames={{ A: view.seats.A.displayName, B: view.seats.B.displayName }}
+                  busy={busy}
+                  onShare={(item) =>
+                    void runCommand(() =>
+                      invoke('share', {
+                        collabId: view.collabId,
+                        actAs: effectiveActAs,
+                        itemKind: item.itemKind,
+                        itemId: item.itemId,
+                      }),
+                    )
+                  }
+                  onDecline={(item) =>
+                    void runCommand(() =>
+                      invoke('decline', {
+                        collabId: view.collabId,
+                        actAs: effectiveActAs,
+                        itemKind: item.itemKind,
+                        itemId: item.itemId,
+                      }),
+                    )
+                  }
+                />
+              )}
+            />
+            <AsksSection
+              asks={view.asks}
+              seatNames={{ A: view.seats.A.displayName, B: view.seats.B.displayName }}
+            />
+          </Stack>
         ) : null}
 
         {view.phase !== 'none' ? (
