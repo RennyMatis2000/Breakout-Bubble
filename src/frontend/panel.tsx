@@ -44,14 +44,16 @@ import {
 } from './components/panel/format';
 import { RevealedSummary } from './components/panel/RevealedSummary';
 import {
+  ackReadRetries,
   ackRecheckMs,
   ackSettleWindowMs,
   isBridgeAckTimeout,
-  panelMark,
+  newBreakoutOf,
   pendingSaveOf,
   settleSave,
+  unconfirmedSaveText,
 } from './components/panel/settle';
-import type { PendingSave } from './components/panel/settle';
+import type { PendingSave, SaveTarget } from './components/panel/settle';
 import { SeatStatusBar } from './components/panel/SeatStatusBar';
 import { StartBreakoutCard } from './components/panel/StartBreakoutCard';
 import { TurnsAndInputsSection } from './components/panel/TurnsAndInputsSection';
@@ -108,6 +110,8 @@ const App = () => {
 
   const viewRef = useRef<PanelView | null>(view);
   viewRef.current = view;
+  const pendingSaveRef = useRef<PendingSave | null>(pendingSave);
+  pendingSaveRef.current = pendingSave;
   const mountedRef = useRef(true);
   const requestSeqRef = useRef(0);
   const autoSelectedRef = useRef(false);
@@ -117,6 +121,9 @@ const App = () => {
   const actAsRef = useRef<SeatId | null>(actAs);
   collabIdRef.current = collabId;
   actAsRef.current = actAs;
+  const reloadRef = useRef<() => void>(() => undefined);
+  const ackReadRetriesRef = useRef(0);
+  const ackReadRetryRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const loadPanel = useCallback(
     async (
@@ -129,6 +136,7 @@ const App = () => {
       try {
         const next = await invoke('getPanel', { collabId: targetCollabId, actAs: targetActAs });
         if (!mountedRef.current || seq !== requestSeqRef.current) return;
+        ackReadRetriesRef.current = 0;
 
         if (!autoSelectedRef.current && targetCollabId === null && next.phase === 'none') {
           autoSelectedRef.current = true;
@@ -153,8 +161,18 @@ const App = () => {
         setError(null);
       } catch (cause: unknown) {
         if (!mountedRef.current || seq !== requestSeqRef.current) return;
-        if (options.silent === true && viewRef.current !== null && isBridgeAckTimeout(cause)) {
-          return;
+        if (options.silent === true && viewRef.current !== null) {
+          if (isBridgeAckTimeout(cause)) {
+            if (ackReadRetryRef.current === null && ackReadRetriesRef.current < ackReadRetries) {
+              ackReadRetriesRef.current += 1;
+              ackReadRetryRef.current = setTimeout(() => {
+                ackReadRetryRef.current = null;
+                if (mountedRef.current) reloadRef.current();
+              }, ackRecheckMs);
+            }
+            return;
+          }
+          if (pendingSaveRef.current !== null) return;
         }
         setError(errorTextOf(cause));
       } finally {
@@ -185,6 +203,7 @@ const App = () => {
     };
     void run();
   }, [loadPanel]);
+  reloadRef.current = triggerRealtimeReload;
 
   const fetchSubscription = useCallback(
     (input: { readonly collabId: CollabId; readonly actAs: SeatId | null }) =>
@@ -204,6 +223,8 @@ const App = () => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      if (ackReadRetryRef.current !== null) clearTimeout(ackReadRetryRef.current);
+      ackReadRetryRef.current = null;
     };
   }, []);
 
@@ -233,27 +254,41 @@ const App = () => {
     if (outcome === 'waiting') return;
     setPendingSave(null);
     setBusy(false);
-    if (outcome === 'failed') setError(pendingSave.message);
+    if (outcome === 'failed') {
+      setError(unconfirmedSaveText);
+      return;
+    }
+    setError(null);
+    setRemovedIds([]);
+    setSeen(null);
+    if (pendingSave.target.kind !== 'breakouts') return;
+    const created = newBreakoutOf(pendingSave, view);
+    if (created === null) return;
+    setShowStart(false);
+    autoSelectedRef.current = true;
+    setCollabId(created);
+    setActAs(pendingSave.target.demoSeat);
   }, [pendingSave, view]);
 
   const awaitingSave = pendingSave !== null && !pendingSave.expired;
   useEffect(() => {
     if (!awaitingSave) return undefined;
-    const recheck = setTimeout(triggerRealtimeReload, ackRecheckMs);
+    const recheck = setInterval(triggerRealtimeReload, ackRecheckMs);
     const expiry = setTimeout(() => {
       setPendingSave((current) => (current === null ? null : { ...current, expired: true }));
     }, ackSettleWindowMs);
     return () => {
-      clearTimeout(recheck);
+      clearInterval(recheck);
       clearTimeout(expiry);
     };
   }, [awaitingSave, triggerRealtimeReload]);
 
   const runCommand = async (
+    target: SaveTarget,
     execute: () => Promise<CommandResult>,
     options: { readonly selectResult?: boolean; readonly demoSeat?: SeatId | null } = {},
   ): Promise<void> => {
-    const baseline = panelMark(viewRef.current);
+    const before = viewRef.current;
     let settling = false;
     setBusy(true);
     setError(null);
@@ -281,7 +316,7 @@ const App = () => {
       }
     } catch (cause: unknown) {
       if (!mountedRef.current) return;
-      const pending = pendingSaveOf(cause, baseline);
+      const pending = pendingSaveOf(cause, target, before);
       if (pending !== null) {
         settling = true;
         setPendingSave(pending);
@@ -295,7 +330,7 @@ const App = () => {
   };
 
   const handleStart = (other: OtherSeat) => {
-    void runCommand(() => invoke('openCollab', { other }), {
+    void runCommand({ kind: 'breakouts', demoSeat: null }, () => invoke('openCollab', { other }), {
       selectResult: true,
       demoSeat: null,
     });
@@ -505,7 +540,7 @@ const App = () => {
                     isLoading={busy}
                     isDisabled={busy}
                     onClick={() =>
-                      void runCommand(() =>
+                      void runCommand({ kind: 'phase' }, () =>
                         invoke('acceptInvite', {
                           collabId: view.collabId,
                           actAs: effectiveActAs,
@@ -522,7 +557,7 @@ const App = () => {
                     isLoading={busy}
                     isDisabled={busy}
                     onClick={() =>
-                      void runCommand(() =>
+                      void runCommand({ kind: 'phase' }, () =>
                         invoke('declineInvite', {
                           collabId: view.collabId,
                           actAs: effectiveActAs,
@@ -544,7 +579,7 @@ const App = () => {
                   isLoading={busy}
                   isDisabled={busy}
                   onClick={() =>
-                    void runCommand(() =>
+                    void runCommand({ kind: 'phase' }, () =>
                       invoke('withdraw', {
                         collabId: view.collabId,
                         actAs: effectiveActAs,
@@ -566,7 +601,7 @@ const App = () => {
           </Inline>
         ) : null}
 
-        {error !== null ? (
+        {pendingSave === null && error !== null ? (
           <SectionMessage appearance="error" title="Action failed">
             <Text>{error}</Text>
           </SectionMessage>
@@ -608,7 +643,7 @@ const App = () => {
             busy={busy}
             onToggleRemove={handleToggleRemove}
             onApprove={() =>
-              void runCommand(() =>
+              void runCommand({ kind: 'phase' }, () =>
                 invoke('approveBrief', {
                   collabId: view.collabId,
                   actAs: effectiveActAs,
@@ -637,7 +672,7 @@ const App = () => {
               view={view}
               busy={busy}
               onShareHold={(item) =>
-                void runCommand(() =>
+                void runCommand({ kind: 'hold', item }, () =>
                   invoke('share', {
                     collabId: view.collabId,
                     actAs: effectiveActAs,
@@ -647,7 +682,7 @@ const App = () => {
                 )
               }
               onDeclineHold={(item) =>
-                void runCommand(() =>
+                void runCommand({ kind: 'hold', item }, () =>
                   invoke('decline', {
                     collabId: view.collabId,
                     actAs: effectiveActAs,
@@ -657,7 +692,7 @@ const App = () => {
                 )
               }
               onDismissGap={(gapId, reason) =>
-                void runCommand(() =>
+                void runCommand({ kind: 'gap', gapId }, () =>
                   invoke('dismissGap', {
                     collabId: view.collabId,
                     actAs: effectiveActAs,
@@ -667,7 +702,7 @@ const App = () => {
                 )
               }
               onDecide={(decisionId, choice, ownText) =>
-                void runCommand(() =>
+                void runCommand({ kind: 'decision', decisionId }, () =>
                   invoke('decide', {
                     collabId: view.collabId,
                     actAs: effectiveActAs,
@@ -678,7 +713,7 @@ const App = () => {
                 )
               }
               onReassign={(decisionId) =>
-                void runCommand(() =>
+                void runCommand({ kind: 'decision', decisionId }, () =>
                   invoke('reassign', {
                     collabId: view.collabId,
                     actAs: effectiveActAs,
@@ -693,7 +728,7 @@ const App = () => {
                   seatNames={{ A: view.seats.A.displayName, B: view.seats.B.displayName }}
                   busy={busy}
                   onShare={(item) =>
-                    void runCommand(() =>
+                    void runCommand({ kind: 'hold', item }, () =>
                       invoke('share', {
                         collabId: view.collabId,
                         actAs: effectiveActAs,
@@ -703,7 +738,7 @@ const App = () => {
                     )
                   }
                   onDecline={(item) =>
-                    void runCommand(() =>
+                    void runCommand({ kind: 'hold', item }, () =>
                       invoke('decline', {
                         collabId: view.collabId,
                         actAs: effectiveActAs,
@@ -723,7 +758,7 @@ const App = () => {
                     seatNames={{ A: view.seats.A.displayName, B: view.seats.B.displayName }}
                     busy={busy}
                     onShare={(item) =>
-                      void runCommand(() =>
+                      void runCommand({ kind: 'hold', item }, () =>
                         invoke('share', {
                           collabId: view.collabId,
                           actAs: effectiveActAs,
@@ -733,7 +768,7 @@ const App = () => {
                       )
                     }
                     onDecline={(item) =>
-                      void runCommand(() =>
+                      void runCommand({ kind: 'hold', item }, () =>
                         invoke('decline', {
                           collabId: view.collabId,
                           actAs: effectiveActAs,
@@ -747,7 +782,7 @@ const App = () => {
                     decision={decision}
                     busy={busy}
                     onReopen={(decisionId, reason) =>
-                      void runCommand(() =>
+                      void runCommand({ kind: 'decision', decisionId }, () =>
                         invoke('reopen', {
                           collabId: view.collabId,
                           actAs: effectiveActAs,
@@ -776,7 +811,7 @@ const App = () => {
             onInspectTurn={handleInspectTurn}
             onClearSeen={() => setSeen(null)}
             onRetryTurn={(turnId) =>
-              void runCommand(() =>
+              void runCommand({ kind: 'turn', turnId }, () =>
                 invoke('retryTurn', {
                   collabId: view.collabId,
                   actAs: effectiveActAs,
@@ -786,6 +821,7 @@ const App = () => {
             }
             onWatchReplay={() =>
               void runCommand(
+                { kind: 'breakouts', demoSeat: effectiveActAs },
                 () => invoke('openReplay', { collabId: view.collabId, actAs: effectiveActAs }),
                 { selectResult: true, demoSeat: effectiveActAs },
               )
