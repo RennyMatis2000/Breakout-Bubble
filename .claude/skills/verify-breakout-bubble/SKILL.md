@@ -190,7 +190,11 @@ Not built yet: PR-18 fills this section.
 
 #### Track B
 
-Not built yet: PR-14 fills this section.
+PR-14:
+
+- Unit: `npx vitest run src/rovo`. It passes when every test passes; `npm run ci` runs the same tests (plus `check:docs` validating `skills/breakout-bubble/SKILL.md` and `skills/breakout-bubble/references/*.md`). `src/rovo/actions.test.ts` proves `startBreakout`, `getBreakoutPhase`, and `listWaitingDecisions` derive `accountId` strictly from Forge request context (`context.principal.accountId`, ignoring spoofed payload keys), forward `lensReads.readForOpen` (populated via `castLensScenarios` from PR #55), build trusted panel links (rejecting non-`*.atlassian.net` origins), return plain next-step guidance (`accept`, `approve-brief`, `agents`, `decisions`, `recording`, `none`), handle idempotent `active_key` retries without error, report `budget-spent` with `00:00 UTC` `retryAt`, sort waiting decisions oldest first with optional `workItemKey` filtering and invalid-key refusal, log `durationMs` via `rovo.action`, and verify `skills/breakout-bubble/SKILL.md` Forge frontmatter (`name: breakout-bubble`, no unquoted colon in `description`, matching `allowed-tools`) plus `references/protocol.md` and `references/actions.md`.
+- Live (`BB_ROVO_ENABLED=1 npx playwright test e2e/rovo-front-door.spec.ts`, with the variables of Before a run and `BB_PROOF_DIR` set to `.claude/proof/PR-14`, once Rovo chat is visible on the site): ask **Breakout Bubble** in Rovo chat to start a breakout on `BB_WORK_ITEM_KEY` with Sam, report its phase, and list waiting decisions; then invoke the `breakout-bubble` skill from a second Rovo Studio agent on a work item and verify it returns a queued breakout link.
+- Perf & pass: every action completes in strictly `< 20 s` (check both Playwright elapsed ms and `rovo.action` `durationMs` in `forge logs`), returns status only (no evidence/positions), includes valid links, and ends with zero app errors. Report the command, pass/skip counts, `durationMs` per action, and proof folder.
 
 ### teamwork-graph-lens
 
