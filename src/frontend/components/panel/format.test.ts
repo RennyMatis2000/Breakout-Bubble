@@ -148,7 +148,9 @@ describe('panel formatters and state helpers', () => {
   it('builds progress tracker stages and omits them for aborted phases', () => {
     expect(buildPhaseStages('declined')).toBeNull();
     expect(buildPhaseStages('withdrawn')).toBeNull();
-    expect(buildPhaseStages('invited')?.[0]).toMatchObject({ id: 'invited', status: 'current' });
+    const invited = buildPhaseStages('invited');
+    expect(invited).toHaveLength(6);
+    expect(invited?.every((stage) => stage.status === 'unvisited')).toBe(true);
 
     const reviewing = buildPhaseStages('reviewing');
     expect(reviewing?.find((stage) => stage.id === 'briefing')?.status).toBe('visited');
@@ -158,11 +160,32 @@ describe('panel formatters and state helpers', () => {
 
     const closed = buildPhaseStages('closed');
     expect(closed?.slice(0, -1).every((stage) => stage.percentageComplete === 100)).toBe(true);
-    expect(closed?.at(-1)).toMatchObject({
-      id: 'closed',
-      percentageComplete: 0,
-      status: 'current',
-    });
+    expect(closed?.slice(0, -1).every((stage) => stage.status === 'visited')).toBe(true);
+    expect(closed?.at(-1)).toMatchObject({ id: 'closed', status: 'current' });
+  });
+
+  it('never draws a progress bar past the last stage, which made it overflow the card', () => {
+    const phases = [
+      'invited',
+      'briefing',
+      'sealing',
+      'reviewing',
+      'escalated',
+      'recording',
+      'closed',
+    ] as const;
+    for (const phase of phases) {
+      const stages = buildPhaseStages(phase);
+      expect(stages?.at(-1)?.percentageComplete).toBe(0);
+      expect(stages?.map((stage) => stage.label)).toEqual([
+        'Brief',
+        'Seal',
+        'Review',
+        'Decide',
+        'Record',
+        'Closed',
+      ]);
+    }
   });
 
   it('parses valid content-free Realtime notices from objects or JSON strings and rejects malformed payloads', () => {

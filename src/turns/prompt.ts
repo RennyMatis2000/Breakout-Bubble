@@ -16,11 +16,13 @@ const citationForm =
   'Cite an object by its id exactly as it appears at the start of its line, as `jira-comment:10001` or `confluence:65537`, never a bare number.';
 
 const taskRules: Readonly<Record<ModelTurnKind, readonly string[]>> = {
-  position: [],
+  position: [
+    "Each claim's citations hold at least one object id shown in this prompt; a claim with no citation is rejected, so leave out a claim you cannot tie to such an object.",
+  ],
   review: [
-    "Review the other side's claims: return each gap you find in them, naming as its target the id of one of the other side's claims exactly as this prompt shows it; any other target is rejected.",
-    "Each gap cites the objects that show it, from your evidence or from the brackets after the other side's claims, and says whether it needs a person’s judgement.",
-    'You may ask the other side at most two questions, and each must name by its index in your gaps the gap it is about.',
+    "Return each gap in the other side's claims with its target, one of their claim ids exactly as shown here (any other is rejected), and whether it needs a person’s judgement.",
+    "Each gap's citations hold at least one object id shown in this prompt, yours or in the other side's brackets; a gap with no citation is rejected, so leave out any gap you cannot tie to one.",
+    'Ask the other side at most two questions, each naming by its index in your gaps the gap it is about.',
   ],
   answer: [
     'The other side asked the question at the end of this prompt: answer it from your own evidence and your sealed position, citing every object your answer relies on, or none.',

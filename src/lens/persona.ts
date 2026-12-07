@@ -115,19 +115,30 @@ const readSeededComments = async (
  * object a lens would hold is then checked as the present user in a batch (a bulk fetch, a comment
  * list and CQL `id in (...)`), and one they cannot read now is dropped; a failed check fails the
  * read. Confluence absent, for the app or the present user, leaves the work items and comments.
+ *
+ * The page search matches the scenario alias or any of `pageSeedKeys` (the cards' and seeded
+ * pages' seed keys), since Confluence's CQL index can hold a wrong value in one indexed field of a
+ * page whose stored property is right. The stored property stays the only authority: a page found
+ * either way whose tag names another scenario is left out.
  */
 export const readScenario = async (
   rest: Rest,
   workItem: WorkItemRead,
   scenarioId: ScenarioId,
+  pageSeedKeys: readonly string[],
 ): Promise<ScenarioSnapshot> => {
+  const byScenario = `${seedTagAliases.scenarioId} = ${cqlString(scenarioId)}`;
+  const pageMatch =
+    pageSeedKeys.length === 0
+      ? byScenario
+      : `(${byScenario} or ${seedTagAliases.seedKey} in (${pageSeedKeys.map(cqlString).join(', ')}))`;
   const [issues, linkedPages, pages] = await Promise.all([
     searchScenario(rest, scenarioId),
     readLinkedPageIds(rest, 'app', workItem.key),
     searchPages(
       rest,
       'app',
-      `type = page and ${seedTagAliases.scenarioId} = ${cqlString(scenarioId)}`,
+      `type = page and ${pageMatch}`,
       `body.storage,metadata.properties.${seedTagKey}`,
       confluenceLimits.scenarioPages,
     ),
