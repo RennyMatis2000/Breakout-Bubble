@@ -1373,4 +1373,94 @@ describe('seedDemo', () => {
       spaceId: null,
     });
   });
+
+  it('waits for in-flight sibling scenario writes before releasing the lock on failure', async () => {
+    const site = createFakeSite();
+    const first = scenarios[0];
+    const second = scenarios[1];
+    if (first === undefined || second === undefined) throw new Error('expected two scenarios');
+
+    let failFirstOnce = true;
+    let releaseSecond: () => void = () => undefined;
+    const secondStarted = new Promise<void>((resolve) => {
+      releaseSecond = resolve;
+    });
+    let allowSecondFinish: () => void = () => undefined;
+    const secondGate = new Promise<void>((resolve) => {
+      allowSecondFinish = resolve;
+    });
+    let secondFinished = false;
+    let lockHeld = false;
+    const baseRegistry = createMemorySeedRegistry();
+    const trackedRegistry = {
+      ...baseRegistry,
+      runExclusive: <T>(work: () => Promise<T>): Promise<T> =>
+        baseRegistry.runExclusive(async () => {
+          lockHeld = true;
+          try {
+            return await work();
+          } finally {
+            lockHeld = false;
+          }
+        }),
+    };
+
+    const request: SeedRequest = async (call) => {
+      const path = String(call.route.value).split('?')[0] ?? '';
+      if (call.product === 'jira' && call.method === 'POST' && path === '/rest/api/3/issue') {
+        const body = call.body as { readonly fields?: { readonly summary?: string } };
+        if (failFirstOnce && body.fields?.summary === first.workItem.summary) {
+          failFirstOnce = false;
+          return { status: 500, body: { errorMessages: ['transient'] } };
+        }
+        if (!secondFinished && body.fields?.summary === second.workItem.summary) {
+          releaseSecond();
+          await secondGate;
+          const created = await site.request(call);
+          secondFinished = true;
+          return created;
+        }
+      }
+      return site.request(call);
+    };
+
+    const firstRun = seedDemo({
+      request,
+      registry: trackedRegistry,
+      scenarios: [first, second],
+      logger: silentLogger(),
+      now: '2026-12-07T10:00:00.000Z',
+    });
+    let settledEarly = false;
+    const observed = firstRun.catch((cause: unknown) => {
+      settledEarly = !secondFinished;
+      return cause;
+    });
+
+    await secondStarted;
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(lockHeld).toBe(true);
+    expect(settledEarly).toBe(false);
+
+    allowSecondFinish();
+    const error = await observed;
+    expect(error).toBeInstanceOf(SeedError);
+    expect(settledEarly).toBe(false);
+    expect(secondFinished).toBe(true);
+    expect(lockHeld).toBe(false);
+
+    const retry = await seedDemo({
+      request,
+      registry: trackedRegistry,
+      scenarios: [first, second],
+      logger: silentLogger(),
+      now: '2026-12-07T10:01:00.000Z',
+    });
+    const secondMatches = [...site.issues.values()].filter(
+      (issue) => issue.summary === second.workItem.summary,
+    );
+    expect(secondMatches).toHaveLength(1);
+    expect(retry.scenarios[1]?.created).toBe(0);
+  });
 });
