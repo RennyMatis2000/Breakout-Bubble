@@ -1,5 +1,5 @@
 {
-  "measuredAt": "2026-12-07T17:43:54.093Z",
+  "measuredAt": "2026-12-07T19:04:34.120Z",
   "rows": [
     {
       "scenarioId": "settings-sync",
@@ -40,6 +40,26 @@
       "meanTokens": 1663,
       "route": "cloudflare",
       "model": "@cf/openai/gpt-oss-120b"
+    },
+    {
+      "scenarioId": "release-go-no-go",
+      "arm": "breakout-bubble",
+      "runs": 5,
+      "plantedGaps": 4,
+      "meanGapsCaught": 4,
+      "meanTokens": 7248,
+      "route": "groq",
+      "model": "openai/gpt-oss-120b"
+    },
+    {
+      "scenarioId": "release-go-no-go",
+      "arm": "single-agent",
+      "runs": 5,
+      "plantedGaps": 4,
+      "meanGapsCaught": 4,
+      "meanTokens": 1666,
+      "route": "groq",
+      "model": "openai/gpt-oss-120b"
     }
   ]
 }

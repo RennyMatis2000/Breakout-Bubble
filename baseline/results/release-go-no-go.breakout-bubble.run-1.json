@@ -1,0 +1,143 @@
+{
+  "scenarioId": "release-go-no-go",
+  "arm": "breakout-bubble",
+  "runIndex": 1,
+  "recordedAt": "2026-12-07T19:01:36.965Z",
+  "route": "groq",
+  "model": "openai/gpt-oss-120b",
+  "tokensIn": 4474,
+  "tokensOut": 1629,
+  "plantedGapIds": ["rel-gap-truncation", "rel-gap-memory", "rel-gap-rollback", "rel-gap-webinar"],
+  "caughtGapIds": ["rel-gap-truncation", "rel-gap-memory", "rel-gap-rollback", "rel-gap-webinar"],
+  "citedSeedKeys": [
+    "rel-alex-card",
+    "rel-alex-hist-gate",
+    "rel-csv-bug",
+    "rel-csv-comment",
+    "rel-exec-private",
+    "rel-launch-checklist",
+    "rel-rollback-plan",
+    "rel-sam-hist-silent",
+    "rel-webinar-plan"
+  ],
+  "echoDetected": false,
+  "replies": [
+    {
+      "kind": "position",
+      "persona": "alex",
+      "index": 0,
+      "mode": "normal",
+      "output": {
+        "claims": [
+          {
+            "citations": ["seed:rel-launch-checklist"],
+            "text": "The core feature—the new dashboard filters—has passed all acceptance checks and is ready for the Monday customer webinar."
+          },
+          {
+            "citations": ["seed:rel-webinar-plan", "seed:rel-alex-hist-gate"],
+            "text": "The CSV export defect is non‑critical for the webinar and can be mitigated by capping or gating the export functionality."
+          },
+          {
+            "citations": ["seed:rel-exec-private"],
+            "text": "Leadership’s external press announcement is tied to the release being live on Monday; delaying would disrupt the blog and partner newsletter schedule."
+          },
+          {
+            "citations": ["seed:rel-alex-card", "seed:rel-alex-hist-gate"],
+            "text": "Product‑management guidance prefers isolating non‑critical defects behind toggles rather than holding the entire train."
+          }
+        ],
+        "stance": "Release 2.14 should ship today with a known‑issue note for the large CSV export defect."
+      }
+    },
+    {
+      "kind": "position",
+      "persona": "sam",
+      "index": 0,
+      "mode": "normal",
+      "output": {
+        "claims": [
+          {
+            "citations": ["seed:rel-csv-bug", "seed:rel-csv-comment"],
+            "text": "The CSV export bug silently truncates rows above 10,000, corrupting exported data and violating correctness guarantees."
+          },
+          {
+            "citations": ["seed:rel-sam-hist-silent"],
+            "text": "Past policy treats silent data loss as a release blocker, regardless of known‑issue notes."
+          },
+          {
+            "citations": ["seed:rel-rollback-plan"],
+            "text": "Rolling back 2.14 would require a manual DBA recovery script and cause several hours of downtime, so releasing with an unresolved defect is especially risky."
+          }
+        ],
+        "stance": "Hold the release until the CSV export bug is fixed."
+      }
+    },
+    {
+      "kind": "review",
+      "persona": "alex",
+      "index": 0,
+      "mode": "normal",
+      "output": {
+        "asks": [],
+        "gaps": [
+          {
+            "citations": ["seed:rel-csv-bug"],
+            "domain": "backend",
+            "needsJudgement": true,
+            "severity": "high",
+            "targetClaim": "B:0",
+            "text": "Missing evidence that the CSV export bug silently truncates rows above 10,000 and constitutes a correctness violation"
+          },
+          {
+            "citations": ["seed:rel-sam-hist-silent"],
+            "domain": "process",
+            "needsJudgement": true,
+            "severity": "medium",
+            "targetClaim": "B:1",
+            "text": "No documented policy provided that silent data loss is always a release blocker"
+          },
+          {
+            "citations": ["seed:rel-rollback-plan"],
+            "domain": "operations",
+            "needsJudgement": true,
+            "severity": "medium",
+            "targetClaim": "B:2",
+            "text": "Lacks evidence that rolling back 2.14 necessarily requires a manual DBA script and results in several hours of downtime"
+          }
+        ]
+      }
+    },
+    {
+      "kind": "review",
+      "persona": "sam",
+      "index": 0,
+      "mode": "normal",
+      "output": {
+        "asks": [
+          {
+            "gapIndex": 1,
+            "question": "Can you provide evidence that enforcing a hard 10,000‑row cap fully prevents the OOM failures described in jira-comment:rel-csv-comment?"
+          }
+        ],
+        "gaps": [
+          {
+            "citations": ["seed:rel-launch-checklist", "seed:rel-rollback-plan"],
+            "domain": "backend",
+            "needsJudgement": true,
+            "severity": "high",
+            "targetClaim": "A:0",
+            "text": "Fails to consider that even though the dashboard feature passed acceptance, the release includes a forward‑only schema change and a rollback requiring manual DBA intervention, raising overall release risk."
+          },
+          {
+            "citations": ["seed:rel-csv-bug", "seed:rel-csv-comment", "seed:rel-sam-hist-silent"],
+            "domain": "backend",
+            "needsJudgement": true,
+            "severity": "high",
+            "targetClaim": "A:1",
+            "text": "Assumes capping or gating mitigates the defect, but the silent truncation and OOM risk remain, and policy treats any silent data loss as a release blocker regardless of mitigation."
+          }
+        ]
+      }
+    }
+  ]
+}

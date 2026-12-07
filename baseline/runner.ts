@@ -262,11 +262,20 @@ export const runBreakoutBubbleTrial = async (
   runIndex: number,
   model: ModelAdapter,
   now: () => string,
+  realSleep?: (milliseconds: number) => Promise<void>,
 ): Promise<TrialOutcome> => {
   const startedAt = now();
   const clock = new FixedClock(startedAt);
   const store = new InMemoryStore();
-  const queue = new InlineQueue(clock);
+  const queue = new InlineQueue({
+    now: () => clock.now(),
+    sleep: async (milliseconds: number): Promise<void> => {
+      await clock.sleep(milliseconds);
+      if (realSleep !== undefined && milliseconds > 0) {
+        await realSleep(milliseconds);
+      }
+    },
+  });
   const notifier = new RecordingNotifier();
   const publisher = new RecordingPublisher();
   const workItemKey = workItemKeyOf(scenario);
@@ -355,7 +364,14 @@ export const runBreakoutBubbleTrial = async (
     return { status: 'failed', reason: `approveBrief refused: ${approved.error.code}` };
   }
 
-  await queue.drain(worker, { maxDeliveries: 60 });
+  try {
+    await queue.drain(worker, { maxDeliveries: 60 });
+  } catch (cause: unknown) {
+    const message = cause instanceof Error ? cause.message : String(cause);
+    const errorSuffix =
+      modelErrors.length > 0 ? ` errors=[${modelErrors.slice(-5).join(', ')}]` : '';
+    return { status: 'failed', reason: `${message}${errorSuffix}` };
+  }
 
   const state = await store.load(opened.collabId);
   if (state === null) {

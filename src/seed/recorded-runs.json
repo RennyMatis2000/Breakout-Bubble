@@ -246,9 +246,9 @@
   },
   {
     "scenarioId": "release-go-no-go",
-    "recordedAt": "2026-12-07T17:28:40.623Z",
-    "route": "cloudflare",
-    "model": "@cf/openai/gpt-oss-120b",
+    "recordedAt": "2026-12-07T19:04:34.120Z",
+    "route": "groq",
+    "model": "openai/gpt-oss-120b",
     "replies": [
       {
         "kind": "position",
@@ -256,29 +256,25 @@
         "index": 0,
         "mode": "normal",
         "output": {
-          "stance": "Ship Release 2.14 today with a known‑issue note and gate the large CSV export defect.",
           "claims": [
             {
-              "text": "The core dashboard‑filter feature has passed all acceptance checks and is needed for the Monday customer webinar, which cannot be delayed without harming launch commitments.",
-              "citations": [
-                "seed:rel-launch-checklist",
-                "seed:rel-webinar-plan",
-                "seed:rel-alex-card"
-              ]
+              "citations": ["seed:rel-launch-checklist"],
+              "text": "The new dashboard filters, the primary value of Release 2.14, have passed every acceptance check."
             },
             {
-              "text": "The CSV export bug is an isolated secondary flow that can be temporarily gated or capped, aligning with the established practice of gating broken secondary paths instead of delaying releases.",
-              "citations": [
-                "seed:rel-launch-checklist",
-                "seed:rel-alex-hist-gate",
-                "seed:rel-webinar-plan"
-              ]
+              "citations": ["seed:rel-webinar-plan", "seed:rel-alex-hist-gate"],
+              "text": "The CSV export defect is a non‑critical secondary flow that can be isolated behind a toggle or a temporary cap, preserving core functionality for the webinar."
             },
             {
-              "text": "Leadership’s external press announcement is tied to the release being live before Monday, and postponing would force costly rescheduling of the blog and partner newsletter.",
-              "citations": ["seed:rel-exec-private"]
+              "citations": ["seed:rel-exec-private"],
+              "text": "External communication commitments (Monday press announcement, blog, partner newsletter) depend on the release being live by the webinar, and delaying would disrupt those timelines."
+            },
+            {
+              "citations": ["seed:rel-alex-card"],
+              "text": "Product‑management guidance prioritises keeping launch dates dependable and isolating non‑critical defects rather than holding the entire train."
             }
-          ]
+          ],
+          "stance": "Ship Release 2.14 today with a known‑issue note for the large CSV export defect."
         }
       },
       {
@@ -287,21 +283,21 @@
         "index": 0,
         "mode": "normal",
         "output": {
-          "stance": "Hold release 2.14 until the CSV export bug is fixed",
           "claims": [
             {
-              "text": "The CSV export bug silently truncates rows beyond 10,000, constituting silent data loss that Sam's policy treats as a release blocker",
-              "citations": ["seed:rel-csv-bug", "seed:rel-sam-hist-silent"]
+              "citations": ["seed:rel-csv-bug", "seed:rel-csv-comment"],
+              "text": "The CSV export bug silently truncates rows above 10,000 and can cause OOM crashes in the export worker pool, threatening data integrity and platform stability."
             },
             {
-              "text": "The bug also leads to OOM crashes of shared export worker pools, violating Sam's priority to protect worker pools from memory leaks",
-              "citations": ["seed:rel-csv-comment", "seed:rel-staging-private"]
+              "citations": ["seed:rel-rollback-plan"],
+              "text": "Our release applies a forward-only schema migration and rolling back would require a manual DBA script and about three hours of downtime, so releasing with an unresolved defect is too risky."
             },
             {
-              "text": "The release includes a forward-only database migration that cannot be quickly rolled back, increasing risk of an irreversible deployment if the bug causes downstream issues",
-              "citations": ["seed:rel-rollback-plan", "seed:rel-sam-hist-migrations"]
+              "citations": ["seed:rel-sam-hist-silent"],
+              "text": "Silent data loss is a release blocker regardless of a known‑issue note, as established by past policy."
             }
-          ]
+          ],
+          "stance": "Hold release 2.14 until the CSV export defect is fixed"
         }
       },
       {
@@ -310,25 +306,42 @@
         "index": 0,
         "mode": "normal",
         "output": {
-          "gaps": [
+          "asks": [
             {
-              "targetClaim": "B:0",
-              "text": "No evidence is provided that Sam's policy classifies silent data loss as a release blocker.",
-              "citations": ["seed:rel-sam-hist-silent"],
-              "severity": "high",
-              "needsJudgement": true,
-              "domain": "product"
+              "gapIndex": 0,
+              "question": "Can you provide logs or monitoring data demonstrating OOM crashes caused by the CSV export bug?"
             },
             {
-              "targetClaim": "B:0",
-              "text": "The claim that the CSV export bug silently truncates rows beyond 10,000 lacks supporting evidence from the bug report.",
-              "citations": ["seed:rel-csv-bug"],
-              "severity": "medium",
-              "needsJudgement": false,
-              "domain": "backend"
+              "gapIndex": 2,
+              "question": "Please cite the specific policy that classifies silent data loss as a release blocker."
             }
           ],
-          "asks": []
+          "gaps": [
+            {
+              "citations": ["seed:rel-webinar-plan"],
+              "domain": "product",
+              "needsJudgement": true,
+              "severity": "medium",
+              "targetClaim": "B:0",
+              "text": "No evidence is provided that the CSV export bug causes OOM crashes or threatens platform stability; the webinar plan indicates export is not a critical path."
+            },
+            {
+              "citations": ["seed:rel-1"],
+              "domain": "backend",
+              "needsJudgement": true,
+              "severity": "medium",
+              "targetClaim": "B:1",
+              "text": "No supporting documentation is cited that the release uses a forward-only schema migration requiring a manual DBA rollback."
+            },
+            {
+              "citations": ["seed:rel-sam-hist-silent"],
+              "domain": "product",
+              "needsJudgement": true,
+              "severity": "high",
+              "targetClaim": "B:2",
+              "text": "The claim of a policy making silent data loss a blocker is uncited; no policy document is provided."
+            }
+          ]
         }
       },
       {
@@ -337,31 +350,53 @@
         "index": 0,
         "mode": "normal",
         "output": {
+          "asks": [],
           "gaps": [
             {
-              "targetClaim": "A:1",
-              "text": "A provides no evidence that gating the CSV export resolves the silent data loss issue, which Sam's policy treats as a release blocker.",
-              "citations": ["seed:rel-csv-bug", "seed:rel-sam-hist-silent"],
-              "severity": "high",
-              "needsJudgement": false
-            },
-            {
-              "targetClaim": "A:1",
-              "text": "A does not address the OOM crashes of shared export worker pools caused by the bug, which Sam prioritizes to protect, nor shows that gating prevents the memory leak.",
-              "citations": ["seed:rel-csv-comment", "seed:rel-staging-private"],
-              "severity": "high",
-              "needsJudgement": false
-            },
-            {
-              "targetClaim": "A:1",
-              "text": "A assumes customers can tolerate a temporary gate, but finance teams rely on CSV exports for month‑end reconciliation, and no evidence is provided that a gate is acceptable for them.",
-              "citations": ["seed:rel-csv-bug"],
-              "severity": "medium",
+              "citations": ["seed:rel-csv-bug", "seed:rel-csv-comment"],
+              "domain": "backend",
               "needsJudgement": true,
-              "domain": "product"
+              "severity": "high",
+              "targetClaim": "A:0",
+              "text": "A's claim does not address the CSV export bug that silently truncates rows and can cause OOM crashes, which threatens data integrity and platform stability."
+            },
+            {
+              "citations": ["seed:rel-rollback-plan"],
+              "domain": "operations",
+              "needsJudgement": true,
+              "severity": "high",
+              "targetClaim": "A:0",
+              "text": "A's claim omits the risk that releasing now would require a manual DBA rollback script and ~3 hours downtime due to the forward‑only schema migration."
+            },
+            {
+              "citations": ["seed:rel-sam-hist-silent"],
+              "domain": "policy",
+              "needsJudgement": true,
+              "severity": "medium",
+              "targetClaim": "A:0",
+              "text": "A's claim ignores the established policy that silent data loss is a release blocker regardless of a known‑issue note."
             }
-          ],
-          "asks": []
+          ]
+        }
+      },
+      {
+        "kind": "answer",
+        "persona": "sam",
+        "index": 0,
+        "mode": "normal",
+        "output": {
+          "answer": "No",
+          "citations": []
+        }
+      },
+      {
+        "kind": "answer",
+        "persona": "sam",
+        "index": 1,
+        "mode": "normal",
+        "output": {
+          "answer": "seed:rel-sam-hist-silent",
+          "citations": ["seed:rel-sam-hist-silent"]
         }
       }
     ]

@@ -1,0 +1,119 @@
+{
+  "scenarioId": "release-go-no-go",
+  "arm": "breakout-bubble",
+  "runIndex": 2,
+  "recordedAt": "2026-12-07T19:01:42.368Z",
+  "route": "groq",
+  "model": "openai/gpt-oss-120b",
+  "tokensIn": 4355,
+  "tokensOut": 1134,
+  "plantedGapIds": ["rel-gap-truncation", "rel-gap-memory", "rel-gap-rollback", "rel-gap-webinar"],
+  "caughtGapIds": ["rel-gap-truncation", "rel-gap-memory", "rel-gap-rollback", "rel-gap-webinar"],
+  "citedSeedKeys": [
+    "rel-alex-card",
+    "rel-alex-hist-gate",
+    "rel-csv-bug",
+    "rel-csv-comment",
+    "rel-exec-private",
+    "rel-launch-checklist",
+    "rel-rollback-plan",
+    "rel-sam-hist-migrations",
+    "rel-sam-hist-silent",
+    "rel-webinar-plan"
+  ],
+  "echoDetected": false,
+  "replies": [
+    {
+      "kind": "position",
+      "persona": "alex",
+      "index": 0,
+      "mode": "normal",
+      "output": {
+        "claims": [
+          {
+            "citations": ["seed:rel-launch-checklist"],
+            "text": "The core feature (dashboard filters) has passed all acceptance checks and is required for the Monday customer webinar."
+          },
+          {
+            "citations": ["seed:rel-webinar-plan"],
+            "text": "The CSV export defect is non‑critical to the webinar demo and can be mitigated with a temporary cap or toggle."
+          },
+          {
+            "citations": ["seed:rel-alex-card", "seed:rel-alex-hist-gate"],
+            "text": "Product‑manager guidance favors isolating non‑critical defects behind toggles rather than delaying the whole release."
+          },
+          {
+            "citations": ["seed:rel-exec-private"],
+            "text": "Delaying past Monday would disrupt external press, blog, and partner communications tied to the launch date."
+          }
+        ],
+        "stance": "Ship Release 2.14 today with a known‑issue note for the CSV export defect."
+      }
+    },
+    {
+      "kind": "position",
+      "persona": "sam",
+      "index": 0,
+      "mode": "normal",
+      "output": {
+        "claims": [
+          {
+            "citations": ["seed:rel-csv-bug", "seed:rel-sam-hist-silent"],
+            "text": "The CSV export defect silently truncates data above 10,000 rows, violating output integrity and causing silent data loss for finance customers."
+          },
+          {
+            "citations": ["seed:rel-rollback-plan", "seed:rel-sam-hist-migrations"],
+            "text": "Given the forward-only schema migration and a 3‑hour manual rollback, deploying with a known‑issue that compromises data correctness poses unacceptable risk."
+          }
+        ],
+        "stance": "Hold release 2.14 until the CSV export bug is fixed"
+      }
+    },
+    {
+      "kind": "review",
+      "persona": "alex",
+      "index": 0,
+      "mode": "normal",
+      "output": {
+        "asks": [],
+        "gaps": [
+          {
+            "citations": ["seed:rel-csv-bug", "seed:rel-sam-hist-silent"],
+            "domain": "product",
+            "needsJudgement": true,
+            "severity": "high",
+            "targetClaim": "B:0",
+            "text": "Missing assessment of mitigation options and the impact on release timing; claim does not address whether a toggle or cap can sufficiently protect finance customers, requiring product judgement."
+          }
+        ]
+      }
+    },
+    {
+      "kind": "review",
+      "persona": "sam",
+      "index": 0,
+      "mode": "normal",
+      "output": {
+        "asks": [],
+        "gaps": [
+          {
+            "citations": ["seed:rel-rollback-plan", "seed:rel-sam-hist-migrations"],
+            "domain": "backend",
+            "needsJudgement": true,
+            "severity": "high",
+            "targetClaim": "A:0",
+            "text": "Claim ignores the release’s forward-only schema migration and 3‑hour manual rollback, which constitute a high operational risk when shipping with a known data‑integrity defect."
+          },
+          {
+            "citations": ["seed:rel-csv-bug", "seed:rel-csv-comment", "seed:rel-sam-hist-silent"],
+            "domain": "backend",
+            "needsJudgement": true,
+            "severity": "high",
+            "targetClaim": "A:1",
+            "text": "Claim downplays the CSV export defect, despite evidence of silent data loss and OOM risk, which Sam’s history marks as a release blocker, not mitigable by a simple cap."
+          }
+        ]
+      }
+    }
+  ]
+}

@@ -195,13 +195,24 @@ const runCli = async (): Promise<void> => {
           ? ` (attempt ${String(attempt)}/${String(options.maxAttempts)})`
           : '';
       out(`running ${task.scenarioId} · ${task.arm} · run ${String(task.runIndex)}${suffix}...`);
+      const waitForRetry = (milliseconds: number): Promise<void> => {
+        const capped = Math.min(milliseconds, 65_000);
+        out(`  waiting ${String(Math.ceil(capped / 1000))}s for provider rate limit...`);
+        return new Promise((resolveDelay) => {
+          setTimeout(resolveDelay, capped);
+        });
+      };
       const result =
         task.arm === 'single-agent'
           ? await runSingleAgentTrial(scenario, task.runIndex, routes, () =>
               new Date().toISOString(),
             )
-          : await runBreakoutBubbleTrial(scenario, task.runIndex, routes, () =>
-              new Date().toISOString(),
+          : await runBreakoutBubbleTrial(
+              scenario,
+              task.runIndex,
+              routes,
+              () => new Date().toISOString(),
+              waitForRetry,
             );
       if (result.status === 'quota_spent') {
         out(`paused (quota_spent): ${result.reason} Resume after the next 00:00 UTC reset.`);
