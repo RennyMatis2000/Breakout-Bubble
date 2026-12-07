@@ -18,6 +18,7 @@ import type {
   AgentView,
   CollabId,
   CommandResult,
+  LogView,
   ObjectId,
   OtherSeat,
   PanelCalls,
@@ -26,6 +27,7 @@ import type {
   TurnId,
 } from '../domain';
 import { AsksSection, DecisionAnswersList, GapAnswersList } from './components/asks/AsksAndAnswers';
+import { AuditLogSection } from './components/log/AuditLogSection';
 import { BriefSection } from './components/panel/BriefSection';
 import {
   breakoutButtonLabel,
@@ -80,6 +82,10 @@ const App = () => {
   const [view, setView] = useState<PanelView | null>(null);
   const [seen, setSeen] = useState<AgentView | null>(null);
   const [loadingTurnId, setLoadingTurnId] = useState<TurnId | null>(null);
+  const [log, setLog] = useState<LogView | null>(null);
+  const [loadingLog, setLoadingLog] = useState(false);
+  const [turnViews, setTurnViews] = useState<Readonly<Record<TurnId, AgentView>>>({});
+  const [loadingTurnViews, setLoadingTurnViews] = useState(false);
   const [removedIds, setRemovedIds] = useState<readonly ObjectId[]>([]);
   const [showStart, setShowStart] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -184,6 +190,8 @@ const App = () => {
 
   useEffect(() => {
     setSeen(null);
+    setLog(null);
+    setTurnViews({});
     setRemovedIds([]);
     void loadPanel(collabId, actAs);
   }, [collabId, actAs, loadPanel]);
@@ -263,6 +271,66 @@ const App = () => {
         if (!mountedRef.current) return;
         setError(errorTextOf(cause));
         setLoadingTurnId(null);
+      },
+    );
+  };
+
+  const handleOpenLog = () => {
+    if (view === null || view.phase === 'none' || !view.canSeeLog) return;
+    const activeCollabId = view.collabId;
+    const targetSeat = view.kind === 'demo' ? (actAs ?? view.viewer.actingAs) : null;
+    setLoadingLog(true);
+    setError(null);
+    void invoke('getLog', { collabId: activeCollabId, actAs: targetSeat }).then(
+      (result) => {
+        if (!mountedRef.current || collabIdRef.current !== activeCollabId) return;
+        if (result.ok) setLog(result.value);
+        else setError(formatCommandError(result.error));
+        setLoadingLog(false);
+      },
+      (cause: unknown) => {
+        if (!mountedRef.current) return;
+        setError(errorTextOf(cause));
+        setLoadingLog(false);
+      },
+    );
+  };
+
+  const handleLoadAllTurnViews = () => {
+    if (view === null || view.phase === 'none') return;
+    const activeCollabId = view.collabId;
+    const targetSeat = view.kind === 'demo' ? (actAs ?? view.viewer.actingAs) : null;
+    const inspectable = view.turns.filter((turn) => turn.canSeeInputs && turn.seat !== null);
+    if (inspectable.length === 0) return;
+    setLoadingTurnViews(true);
+    setError(null);
+    void Promise.all(
+      inspectable.map(async (turn) => ({
+        turnId: turn.turnId,
+        result: await invoke('getAgentView', {
+          collabId: activeCollabId,
+          actAs: targetSeat,
+          turnId: turn.turnId,
+        }),
+      })),
+    ).then(
+      (results) => {
+        if (!mountedRef.current || collabIdRef.current !== activeCollabId) return;
+        const collected: Record<TurnId, AgentView> = {};
+        for (const entry of results) {
+          if (entry.result.ok) {
+            collected[entry.turnId] = entry.result.value;
+          } else {
+            setError(formatCommandError(entry.result.error));
+          }
+        }
+        setTurnViews(collected);
+        setLoadingTurnViews(false);
+      },
+      (cause: unknown) => {
+        if (!mountedRef.current) return;
+        setError(errorTextOf(cause));
+        setLoadingTurnViews(false);
       },
     );
   };
@@ -637,6 +705,18 @@ const App = () => {
                 { selectResult: true, demoSeat: effectiveActAs },
               )
             }
+          />
+        ) : null}
+
+        {view.phase !== 'none' ? (
+          <AuditLogSection
+            view={view}
+            log={log}
+            loadingLog={loadingLog}
+            turnViews={turnViews}
+            loadingTurnViews={loadingTurnViews}
+            onOpenLog={handleOpenLog}
+            onLoadAllTurnViews={handleLoadAllTurnViews}
           />
         ) : null}
 

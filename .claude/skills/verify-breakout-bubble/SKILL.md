@@ -172,7 +172,11 @@ PR-12 (PR-16 adds the resolver, the **Audit log** and **What each agent could se
 
 #### Track B
 
-Not built yet: PR-16 fills this section.
+PR-16:
+
+- Unit: `npx vitest run src/resolvers/log.test.ts src/frontend/components/log/format.test.ts`. It passes when every test passes; `npm run ci` runs the same tests. `src/resolvers/log.test.ts` proves `createLogHandlers` exposes read-only `getLog` and `getAgentView` only (no edit or delete path), validates blank `collabId`/`turnId`, and returns ordered entries from `FakeEngine`. `src/frontend/components/log/format.test.ts` proves deterministic `(at, id)` sorting without mutating input, actor label formatting (`agent:A`, `agent:B`, `app`, account id), effect lozenge appearances, and strict `private object` redaction on unreadable log object references.
+- Live (`npx playwright test e2e/collab-log.spec.ts`, with the variables of Before a run and `BB_PROOF_DIR` set to `.claude/proof/PR-16`, on a completed breakout): click **Show log**, inspect the **Audit log** tab to verify `read`, `turn`, `reveal`, `ask`, `answer`, `share`, and `decide` entries appear in chronological `(at, id)` order with no edit/delete controls, switch to **What each agent could see** to verify per-turn post-trimming evidence lists exclude any removed brief item and start with `card` and `memory`, and verify a non-reading seat/second account sees `private object` for unreadable items. This also proves PR-12's log query live.
+- Live pass: ordered log entries and per-turn visibility lists render cleanly with `private object` redaction and zero app errors. Report the command, pass count and proof folder.
 
 ### echo-check
 
