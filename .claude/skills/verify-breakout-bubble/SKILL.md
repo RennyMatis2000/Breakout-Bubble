@@ -196,7 +196,11 @@ PR-11 (PR-13 completes the feature at Join 2; the panel's echo warning banner is
 
 #### Track B
 
-Not built yet: PR-18 fills this section.
+PR-18:
+
+- Unit: `npx vitest run baseline src/resolvers/baseline.test.ts src/frontend/components/baseline/format.test.ts` and `npm run baseline -- --dry-run`. It passes when every test passes; `npm run ci` runs the same tests (plus `gitleaks` verifying `.env` and API keys stay untracked). `baseline/baseline.test.ts` proves deterministic citation-ID gap scoring (`scorePlantedGaps`, rejecting uncited prose), honest empty + multi-trial aggregation into `MeasuredComparisonView`, single-agent shared-context fixture setup carrying both personas' agent cards and seeded history through `visibleSet` + `budgetPrompt`, both arms running end to end against `ModelAdapter` (Breakout Bubble on the real engine + turns worker + `InMemoryStore`/`InlineQueue`), portable `seed:<seedKey>` round-trips (`toSeedRefs` / `resolveSeedRefs`), `extractRecordedRuns` + `isRecordedRun`, HTTPS allowlist enforcement (`api.cloudflare.com` and `api.groq.com` only in `baseline/http.ts`), CLI argument parsing, and resumable loading of `baseline/results/*.json`.
+- Live (`npm run baseline -- --write-summary`, paced across free UTC quota resets using local git-ignored `.env` holding `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN`, and optional `GROQ_API_KEY`; then `BB_REQUIRE_MEASURED=1 npx playwright test e2e/baseline.spec.ts` with `BB_PROOF_DIR=.claude/proof/PR-18`): run all 3 scenarios × 5 runs per arm (30 completed files in `baseline/results/*.json`), commit the measured results + updated `src/seed/measured-comparison.json` + `src/seed/recorded-runs.json`, redeploy to `-e jim-dev`, and open a demo breakout to verify the **Measured comparison** table reports `measured` with `30 runs` and real replayed runs are labelled `This is a recorded run.`.
+- Live pass: `baseline/results/` holds 30 completed trials (model, route, date, token counts, citation-scored gaps), `gitleaks` reports 0 leaks, and the demo panel renders the measured table with zero app errors. Report the command, pass count, run total, and proof folder.
 
 ### rovo-front-door
 

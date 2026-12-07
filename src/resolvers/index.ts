@@ -1,4 +1,5 @@
 export { createAskHoldHandlers } from './ask';
+export { createBaselineHandlers } from './baseline';
 export { createDecisionHandlers } from './decision';
 export { createLogHandlers } from './log';
 export { createReopenHandlers } from './reopen';

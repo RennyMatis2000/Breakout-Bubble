@@ -22,6 +22,7 @@ import { createLogger } from '../log';
 import { subscriptionFor } from '../notify';
 import { measuredComparison, scenarios } from '../seed';
 import { createAskHoldHandlers } from './ask';
+import { createBaselineHandlers } from './baseline';
 import { createDecisionHandlers } from './decision';
 import { createLogHandlers } from './log';
 import { createReopenHandlers } from './reopen';
@@ -107,7 +108,7 @@ const actorOf = (context: unknown, actAs: SeatId | null): Actor => ({
 export const createPanelHandlers = (engine: EngineApi, deps: PanelResolverDeps = {}) => {
   const reads = deps.lensReads ?? defaultLensReads();
   const subscribe = deps.subscribe ?? ((collabId: CollabId) => subscriptionFor(collabId));
-  const comparison = deps.comparison ?? measuredComparison;
+  const comparison = createBaselineHandlers(deps.comparison ?? measuredComparison);
   const decisions = createDecisionHandlers(engine);
   const askHolds = createAskHoldHandlers(engine);
   const logs = createLogHandlers(engine);
@@ -173,7 +174,7 @@ export const createPanelHandlers = (engine: EngineApi, deps: PanelResolverDeps =
 
     getMeasuredComparison: (context: unknown): MeasuredComparisonView => {
       accountOf(context);
-      return comparison();
+      return comparison.getMeasuredComparison();
     },
 
     openCollab: (payload: Parameters<PanelCalls['openCollab']>[0], context: unknown) => {
