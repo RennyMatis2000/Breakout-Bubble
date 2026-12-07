@@ -233,21 +233,19 @@ export const breakoutButtonLabel = (
 ): string => `${breakout.phase}${breakout.replayed ? ' (recorded run)' : ''}`;
 
 /**
- * Builds the 6-stage `ProgressTracker` model for non-aborted phases. A stage's
+ * Builds the 6-stage `ProgressTracker` model for non-aborted phases; an invitation shows the
+ * same six stages, all ahead, so the tracker is never wider than six columns. A stage's
  * `percentageComplete` is the bar toward the next stage, so the last stage always has 0.
  */
 export const buildPhaseStages = (phase: Phase): PhaseStage[] | null => {
   if (phase === 'declined' || phase === 'withdrawn') return null;
   if (phase === 'invited') {
-    return [
-      { id: 'invited', label: 'Invite', percentageComplete: 0, status: 'current' },
-      ...mainJourney.map((stage) => ({
-        id: stage.id,
-        label: stage.label,
-        percentageComplete: 0,
-        status: 'unvisited' as const,
-      })),
-    ];
+    return mainJourney.map((stage) => ({
+      id: stage.id,
+      label: stage.label,
+      percentageComplete: 0,
+      status: 'unvisited' as const,
+    }));
   }
   const activeIndex = mainJourney.findIndex((stage) => stage.id === phase);
   return mainJourney.map((stage, index) => {
