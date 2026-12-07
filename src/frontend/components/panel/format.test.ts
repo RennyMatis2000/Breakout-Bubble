@@ -155,7 +155,12 @@ describe('panel formatters and state helpers', () => {
     expect(reviewing?.find((stage) => stage.id === 'closed')?.status).toBe('unvisited');
 
     const closed = buildPhaseStages('closed');
-    expect(closed?.every((stage) => stage.percentageComplete === 100)).toBe(true);
+    expect(closed?.slice(0, -1).every((stage) => stage.percentageComplete === 100)).toBe(true);
+    expect(closed?.at(-1)).toMatchObject({
+      id: 'closed',
+      percentageComplete: 0,
+      status: 'current',
+    });
   });
 
   it('parses valid content-free Realtime notices from objects or JSON strings and rejects malformed payloads', () => {

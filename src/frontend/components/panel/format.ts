@@ -252,7 +252,7 @@ export const buildPhaseStages = (phase: Phase): PhaseStage[] | null => {
       return {
         id: stage.id,
         label: stage.label,
-        percentageComplete: 100,
+        percentageComplete: index < mainJourney.length - 1 ? 100 : 0,
         status: phase === 'closed' && index === activeIndex ? 'current' : 'visited',
       };
     }
