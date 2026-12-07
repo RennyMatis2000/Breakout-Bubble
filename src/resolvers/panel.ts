@@ -21,6 +21,7 @@ import {
 import { createLogger } from '../log';
 import { subscriptionFor } from '../notify';
 import { measuredComparison, scenarios } from '../seed';
+import { createDecisionHandlers } from './decision';
 
 /** Optional dependencies for `createPanelHandlers` and `createPanelResolver`, injected in tests. */
 export interface PanelResolverDeps {
@@ -104,6 +105,7 @@ export const createPanelHandlers = (engine: EngineApi, deps: PanelResolverDeps =
   const reads = deps.lensReads ?? defaultLensReads();
   const subscribe = deps.subscribe ?? ((collabId: CollabId) => subscriptionFor(collabId));
   const comparison = deps.comparison ?? measuredComparison;
+  const decisions = createDecisionHandlers(engine);
 
   return {
     getPanel: (payload: Parameters<PanelCalls['getPanel']>[0], context: unknown) => {
@@ -256,12 +258,7 @@ export const createPanelHandlers = (engine: EngineApi, deps: PanelResolverDeps =
       const collabId = parseCollabId(payload.collabId);
       if (collabId === null) return Promise.resolve(invalidInput('A breakout id is required.'));
       if (actAs === undefined) return Promise.resolve(invalidInput('Seat must be A, B or null.'));
-      return engine.share({
-        collabId,
-        actor: { accountId, actAs },
-        itemKind: payload.itemKind,
-        itemId: payload.itemId,
-      });
+      return decisions.share(collabId, { accountId, actAs }, payload);
     },
 
     decline: (payload: Parameters<PanelCalls['decline']>[0], context: unknown) => {
@@ -271,12 +268,7 @@ export const createPanelHandlers = (engine: EngineApi, deps: PanelResolverDeps =
       const collabId = parseCollabId(payload.collabId);
       if (collabId === null) return Promise.resolve(invalidInput('A breakout id is required.'));
       if (actAs === undefined) return Promise.resolve(invalidInput('Seat must be A, B or null.'));
-      return engine.decline({
-        collabId,
-        actor: { accountId, actAs },
-        itemKind: payload.itemKind,
-        itemId: payload.itemId,
-      });
+      return decisions.decline(collabId, { accountId, actAs }, payload);
     },
 
     decide: (payload: Parameters<PanelCalls['decide']>[0], context: unknown) => {
@@ -286,13 +278,7 @@ export const createPanelHandlers = (engine: EngineApi, deps: PanelResolverDeps =
       const collabId = parseCollabId(payload.collabId);
       if (collabId === null) return Promise.resolve(invalidInput('A breakout id is required.'));
       if (actAs === undefined) return Promise.resolve(invalidInput('Seat must be A, B or null.'));
-      return engine.decide({
-        collabId,
-        actor: { accountId, actAs },
-        decisionId: payload.decisionId,
-        choice: payload.choice,
-        ownText: payload.ownText,
-      });
+      return decisions.decide(collabId, { accountId, actAs }, payload);
     },
 
     dismissGap: (payload: Parameters<PanelCalls['dismissGap']>[0], context: unknown) => {
@@ -302,12 +288,7 @@ export const createPanelHandlers = (engine: EngineApi, deps: PanelResolverDeps =
       const collabId = parseCollabId(payload.collabId);
       if (collabId === null) return Promise.resolve(invalidInput('A breakout id is required.'));
       if (actAs === undefined) return Promise.resolve(invalidInput('Seat must be A, B or null.'));
-      return engine.dismissGap({
-        collabId,
-        actor: { accountId, actAs },
-        gapId: payload.gapId,
-        reason: payload.reason,
-      });
+      return decisions.dismissGap(collabId, { accountId, actAs }, payload);
     },
 
     reassign: (payload: Parameters<PanelCalls['reassign']>[0], context: unknown) => {
@@ -317,11 +298,7 @@ export const createPanelHandlers = (engine: EngineApi, deps: PanelResolverDeps =
       const collabId = parseCollabId(payload.collabId);
       if (collabId === null) return Promise.resolve(invalidInput('A breakout id is required.'));
       if (actAs === undefined) return Promise.resolve(invalidInput('Seat must be A, B or null.'));
-      return engine.reassign({
-        collabId,
-        actor: { accountId, actAs },
-        decisionId: payload.decisionId,
-      });
+      return decisions.reassign(collabId, { accountId, actAs }, payload);
     },
 
     reopen: (payload: Parameters<PanelCalls['reopen']>[0], context: unknown) => {

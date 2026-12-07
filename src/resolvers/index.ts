@@ -1,3 +1,4 @@
+export { createDecisionHandlers } from './decision';
 export { accountOf, createPanelHandlers, createPanelResolver, workItemOf } from './panel';
 export type { PanelResolverDeps } from './panel';
 export { createAdminHandlers, createAdminResolver } from './setup';

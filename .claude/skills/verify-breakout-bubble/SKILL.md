@@ -137,7 +137,11 @@ PR-8 (PR-9 adds the decision UI, the Confluence publisher and the `owner-decisio
 
 #### Track B
 
-Not built yet: PR-9 fills this section.
+PR-9:
+
+- Unit: `npx vitest run src/confluence src/resolvers/decision.test.ts src/frontend/components/decision/format.test.ts`. It passes when every test passes; `npm run ci` runs the same tests. `src/confluence/publisher.test.ts` proves XHTML storage-format rendering with XML escaping, citation links only (never excerpts), unsafe URL blocking (`javascript:`), `withheld` redaction on withheld claims and gaps, `Recorded replay` banner, space selection preferring the work item's project key while skipping personal spaces, `POST /wiki/api/v2/pages` + `breakoutbubble_decision` metadata property, adopting an existing page by exact fixed title without creating a duplicate, Jira `POST /rest/api/3/issue/{key}/remotelink` keyed by `globalId: collabId`, graceful `skipped` (`confluence-unavailable`) when Confluence is absent or personal-only, and retryable `error` outcomes parsing `Retry-After`. `src/resolvers/decision.test.ts` proves input validation on `decide` (requiring non-blank `ownText` for `own`), `dismissGap` (non-blank reason), `reassign`, `share`, and `decline`. `src/frontend/components/decision/format.test.ts` proves outcome formatting, draft submission guards, and `FakeEngine` escalated decision availability.
+- Live (`npx playwright test e2e/owner-decision.spec.ts`, with the variables of Before a run and `BB_PROOF_DIR` set to `.claude/proof/PR-9`): open a Scenario 1 demo breakout, approve the brief, wait until `escalated` without reload, resolve every open decision as its owner (`Pick <name> (A)`/`(B)`/`Write own` + **Confirm decision**, plus **Dismiss gap** with reason, **Reassign**, and owner-only **Share** / **Decline to share** hold card carrying the irreversible warning), and wait for `closed`.
+- Live pass: all decisions persist, the breakout reaches `closed`, and either a Confluence decision page link (`v1`) appears and is linked from the Jira work item (`globalId: collabId`) or the no-Confluence skipped message appears, with zero app errors. Report the command, pass count and proof folder.
 
 ### review-reopen
 
