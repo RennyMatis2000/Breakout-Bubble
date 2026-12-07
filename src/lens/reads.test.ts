@@ -663,6 +663,14 @@ describe('the persona lenses of a demo open on recorded responses', () => {
       alex: { displayName: 'Alex', domain: 'product', card: { seedKey: 'alex-card' } },
       sam: { displayName: 'Sam', domain: 'backend', card: { seedKey: 'sam-card' } },
     },
+    objects: [
+      { kind: 'work_item', seedKey: 'sync-usage' },
+      { kind: 'comment', seedKey: 'sync-ask' },
+      { kind: 'page', seedKey: 'sync-prd' },
+      { kind: 'page', seedKey: 'sync-cost' },
+      { kind: 'page', seedKey: 'sync-api' },
+      { kind: 'page', seedKey: 'sync-misfiled' },
+    ],
   };
   const tagged = (key: string, summary: string, seedTag: unknown, commentIds: string[] = []) => ({
     id: issueIds[key],
@@ -683,6 +691,11 @@ describe('the persona lenses of a demo open on recorded responses', () => {
     maxResults: 100,
   };
   const pagesCql = cql(
+    'app',
+    'type = page and (breakoutbubble_scenario = "settings-sync" or breakoutbubble_seedkey in ("alex-card", "sam-card", "sync-prd", "sync-cost", "sync-api", "sync-misfiled"))',
+    'body.storage,metadata.properties.breakoutbubble_seed',
+  );
+  const scenarioOnlyPagesCql = cql(
     'app',
     'type = page and breakoutbubble_scenario = "settings-sync"',
     'body.storage,metadata.properties.breakoutbubble_seed',
@@ -741,6 +754,19 @@ describe('the persona lenses of a demo open on recorded responses', () => {
     }),
     tagged('HR-9', 'Layoff list', tag('x-1', 'alex', ['alex', 'sam'])),
   ];
+  const seededPages = [
+    page('601', 'Sync PRD', tag('sync-prd', 'alex', ['alex', 'sam'])),
+    page('602', "Alex's agent card", tag('alex-card', 'alex', ['alex'])),
+    page('603', "Sam's agent card", tag('sam-card', 'sam', ['sam'])),
+    page('604', 'Storage cost sheet', tag('sync-cost', 'sam', ['sam'])),
+    page('605', 'Sync API notes', tag('sync-api', 'sam', ['alex', 'sam'])),
+    page('606', 'Misfiled notes', tag('sync-misfiled', 'alex', ['sam'])),
+    page('9001', 'Board-only salary bands', tag('x-2', 'alex', ['alex', 'sam'])),
+    page('607', 'Release cost sheet', {
+      ...tag('sync-cost', 'alex', ['alex', 'sam']),
+      scenarioId: 'release-go-no-go',
+    }),
+  ];
   const userBulkFetch = bulkFetch('user', ['DEMO-2', 'DEMO-3', 'HR-9'], ['summary']);
   const userComments = commentList('user', [20001, 20002, 20003, 20005, 20006]);
   const userPages = cql('user', 'type = page and id in (601,602,603,604,605,9001)', '');
@@ -753,15 +779,7 @@ describe('the persona lenses of a demo open on recorded responses', () => {
       Object.values(seededComments),
     ),
     [pagesCql]: ok({
-      results: [
-        page('601', 'Sync PRD', tag('sync-prd', 'alex', ['alex', 'sam'])),
-        page('602', "Alex's agent card", tag('alex-card', 'alex', ['alex'])),
-        page('603', "Sam's agent card", tag('sam-card', 'sam', ['sam'])),
-        page('604', 'Storage cost sheet', tag('sync-cost', 'sam', ['sam'])),
-        page('605', 'Sync API notes', tag('sync-api', 'sam', ['alex', 'sam'])),
-        page('606', 'Misfiled notes', tag('sync-misfiled', 'alex', ['sam'])),
-        page('9001', 'Board-only salary bands', tag('x-2', 'alex', ['alex', 'sam'])),
-      ],
+      results: seededPages,
       _links: {},
     }),
     [userBulkFetch]: ok({
@@ -868,6 +886,36 @@ describe('the persona lenses of a demo open on recorded responses', () => {
     ]);
     expect(lenses.other.readableByOther).toEqual(['confluence:605']);
     expect(site.calls).toHaveLength(9);
+  });
+
+  it('finds a seeded page whose scenario Confluence indexed wrongly through its seed key', async () => {
+    const indexedWrongly = new Set(['601', '607']);
+    const site = recordedSite({
+      ...recorded,
+      [scenarioOnlyPagesCql]: ok({
+        results: seededPages.filter((found) => !indexedWrongly.has(found.id)),
+        _links: {},
+      }),
+    });
+    const lenses = await openDemo(site);
+    expect(site.unrecorded).toEqual([]);
+    if (lenses.kind !== 'demo') throw new Error('expected a demo open');
+    expect(ids(lenses.initiator.lens.objects)).toContain('confluence:601');
+    expect(lenses.initiator.readableByOther).toContain('confluence:601');
+  });
+
+  it('keeps out of both lenses a page the seed-key search finds whose stored tag names another scenario', async () => {
+    const site = recordedSite(recorded);
+    const lenses = await openDemo(site);
+    if (lenses.kind !== 'demo') throw new Error('expected a demo open');
+    const everywhere = [
+      ...ids(lenses.initiator.lens.objects),
+      ...ids(lenses.other.lens.objects),
+      ...lenses.initiator.readableByOther,
+      ...lenses.other.readableByOther,
+    ];
+    expect(everywhere).not.toContain('confluence:607');
+    expect(site.calls).toContain(userPages);
   });
 
   it('keeps out of both lenses a tagged object the person opening the demo cannot read now', async () => {
