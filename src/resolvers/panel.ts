@@ -23,6 +23,7 @@ import { subscriptionFor } from '../notify';
 import { measuredComparison, scenarios } from '../seed';
 import { createAskHoldHandlers } from './ask';
 import { createDecisionHandlers } from './decision';
+import { createLogHandlers } from './log';
 
 /** Optional dependencies for `createPanelHandlers` and `createPanelResolver`, injected in tests. */
 export interface PanelResolverDeps {
@@ -108,6 +109,7 @@ export const createPanelHandlers = (engine: EngineApi, deps: PanelResolverDeps =
   const comparison = deps.comparison ?? measuredComparison;
   const decisions = createDecisionHandlers(engine);
   const askHolds = createAskHoldHandlers(engine);
+  const logs = createLogHandlers(engine);
 
   return {
     getPanel: (payload: Parameters<PanelCalls['getPanel']>[0], context: unknown) => {
@@ -125,28 +127,17 @@ export const createPanelHandlers = (engine: EngineApi, deps: PanelResolverDeps =
     getAgentView: (payload: Parameters<PanelCalls['getAgentView']>[0], context: unknown) => {
       const accountId = accountOf(context);
       workItemOf(context);
-      const collabId = parseCollabId(payload.collabId);
       const actAs = parseActAs(payload.actAs);
-      if (collabId === null) return Promise.resolve(invalidInput('A breakout id is required.'));
       if (actAs === undefined) return Promise.resolve(invalidInput('Seat must be A, B or null.'));
-      if (typeof payload.turnId !== 'string' || payload.turnId.trim() === '') {
-        return Promise.resolve(invalidInput('A turn id is required.'));
-      }
-      return engine.agentView({
-        collabId,
-        turnId: payload.turnId.trim(),
-        actor: { accountId, actAs },
-      });
+      return logs.getAgentView(payload.collabId, { accountId, actAs }, payload.turnId);
     },
 
     getLog: (payload: Parameters<PanelCalls['getLog']>[0], context: unknown) => {
       const accountId = accountOf(context);
       workItemOf(context);
-      const collabId = parseCollabId(payload.collabId);
       const actAs = parseActAs(payload.actAs);
-      if (collabId === null) return Promise.resolve(invalidInput('A breakout id is required.'));
       if (actAs === undefined) return Promise.resolve(invalidInput('Seat must be A, B or null.'));
-      return engine.log({ collabId, actor: { accountId, actAs } });
+      return logs.getLog(payload.collabId, { accountId, actAs });
     },
 
     getSubscription: async (
