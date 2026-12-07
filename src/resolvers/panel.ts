@@ -21,6 +21,7 @@ import {
 import { createLogger } from '../log';
 import { subscriptionFor } from '../notify';
 import { measuredComparison, scenarios } from '../seed';
+import { createAskHoldHandlers } from './ask';
 import { createDecisionHandlers } from './decision';
 
 /** Optional dependencies for `createPanelHandlers` and `createPanelResolver`, injected in tests. */
@@ -106,6 +107,7 @@ export const createPanelHandlers = (engine: EngineApi, deps: PanelResolverDeps =
   const subscribe = deps.subscribe ?? ((collabId: CollabId) => subscriptionFor(collabId));
   const comparison = deps.comparison ?? measuredComparison;
   const decisions = createDecisionHandlers(engine);
+  const askHolds = createAskHoldHandlers(engine);
 
   return {
     getPanel: (payload: Parameters<PanelCalls['getPanel']>[0], context: unknown) => {
@@ -258,7 +260,9 @@ export const createPanelHandlers = (engine: EngineApi, deps: PanelResolverDeps =
       const collabId = parseCollabId(payload.collabId);
       if (collabId === null) return Promise.resolve(invalidInput('A breakout id is required.'));
       if (actAs === undefined) return Promise.resolve(invalidInput('Seat must be A, B or null.'));
-      return decisions.share(collabId, { accountId, actAs }, payload);
+      return payload.itemKind === 'answer'
+        ? askHolds.share(collabId, { accountId, actAs }, payload)
+        : decisions.share(collabId, { accountId, actAs }, payload);
     },
 
     decline: (payload: Parameters<PanelCalls['decline']>[0], context: unknown) => {
@@ -268,7 +272,9 @@ export const createPanelHandlers = (engine: EngineApi, deps: PanelResolverDeps =
       const collabId = parseCollabId(payload.collabId);
       if (collabId === null) return Promise.resolve(invalidInput('A breakout id is required.'));
       if (actAs === undefined) return Promise.resolve(invalidInput('Seat must be A, B or null.'));
-      return decisions.decline(collabId, { accountId, actAs }, payload);
+      return payload.itemKind === 'answer'
+        ? askHolds.decline(collabId, { accountId, actAs }, payload)
+        : decisions.decline(collabId, { accountId, actAs }, payload);
     },
 
     decide: (payload: Parameters<PanelCalls['decide']>[0], context: unknown) => {

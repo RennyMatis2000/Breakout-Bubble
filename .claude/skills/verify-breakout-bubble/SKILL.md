@@ -123,7 +123,11 @@ PR-10 (PR-15 adds the asks and held-answer UI and the `ask-agent` live spec in i
 
 #### Track B
 
-Not built yet: PR-15 fills this section.
+PR-15:
+
+- Unit: `npx vitest run src/resolvers/ask.test.ts src/frontend/components/asks/format.test.ts`. It passes when every test passes; `npm run ci` runs the same tests. `src/resolvers/ask.test.ts` proves `createAskHoldHandlers` wires held-answer `share` and `decline` to `EngineApi` with trimmed ids and rejects blank ids or unknown hold kinds. `src/frontend/components/asks/format.test.ts` proves `AskStatus` lozenge mapping, pairing asks with gap and decision answers by `askId` / `gapIds`, and counting only owner-actionable held answers.
+- Live (`REPLAY_SET=held-answer npx playwright test e2e/ask-agent.spec.ts`, deployed with `REPLAY_SET=held-answer`, with `BB_SAM_COST_SHEET_TITLE` and `BB_PROOF_DIR=.claude/proof/PR-15`): run a Scenario 1 demo breakout through `escalated`, verify as seat A (`Alex`) that Sam's private-evidence answer is shown only as `withheld` without naming the cost sheet, switch to seat B (`Sam`), confirm the irreversible warning (`Sharing is logged in the audit trail and cannot be recalled.`) and **Share** / **Decline to share** controls, click **Share**, and verify the answer reveals as `shared` to seat A on both the gap and decision cards.
+- Live pass: the held answer stays withheld from Alex before share, displays Share/Decline only to Sam with the irreversible warning, reveals on share with zero app errors, and asks stay capped at 2 per side. Unset `REPLAY_SET` after the run. Report the command, pass/skip counts and proof folder.
 
 ### owner-decision
 
