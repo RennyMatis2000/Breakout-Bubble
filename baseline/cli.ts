@@ -20,6 +20,7 @@ export interface BaselineCliOptions {
   readonly scenario: ScenarioId | 'all';
   readonly arm: BaselineArm | 'both';
   readonly runs: number;
+  readonly maxAttempts: number;
   readonly route: LiveRoute | 'auto';
   readonly outDir: string;
   readonly writeSummary: boolean;
@@ -36,6 +37,7 @@ export const parseCliArgs = (argv: readonly string[]): BaselineCliOptions => {
   let scenario: ScenarioId | 'all' = 'all';
   let arm: BaselineArm | 'both' = 'both';
   let runs = 5;
+  let maxAttempts = 1;
   let route: LiveRoute | 'auto' = 'auto';
   let outDir = 'baseline/results';
   let writeSummary = false;
@@ -73,6 +75,13 @@ export const parseCliArgs = (argv: readonly string[]): BaselineCliOptions => {
       }
       runs = parsed;
       i += 1;
+    } else if (arg === '--max-attempts' && next !== undefined) {
+      const parsed = Number(next);
+      if (!Number.isInteger(parsed) || parsed < 1 || parsed > 10) {
+        throw new Error(`Invalid --max-attempts count: ${next}`);
+      }
+      maxAttempts = parsed;
+      i += 1;
     } else if (arg === '--route' && next !== undefined) {
       if (next === 'auto' || next === 'cloudflare' || next === 'groq') {
         route = next;
@@ -90,7 +99,7 @@ export const parseCliArgs = (argv: readonly string[]): BaselineCliOptions => {
     }
   }
 
-  return { envFile, scenario, arm, runs, route, outDir, writeSummary, dryRun };
+  return { envFile, scenario, arm, runs, maxAttempts, route, outDir, writeSummary, dryRun };
 };
 
 /** Loads all completed trial JSON records from `outDir`. */
@@ -175,30 +184,42 @@ const runCli = async (): Promise<void> => {
 
   mkdirSync(outPath, { recursive: true });
   const records = [...existing];
+  let hitQuota = false;
   for (const task of pending) {
+    if (hitQuota) break;
     const scenario = scenarios.find((item) => item.id === task.scenarioId);
     if (scenario === undefined) continue;
-    out(`running ${task.scenarioId} · ${task.arm} · run ${String(task.runIndex)}...`);
-    const result =
-      task.arm === 'single-agent'
-        ? await runSingleAgentTrial(scenario, task.runIndex, routes, () => new Date().toISOString())
-        : await runBreakoutBubbleTrial(scenario, task.runIndex, routes, () =>
-            new Date().toISOString(),
-          );
-    if (result.status === 'quota_spent') {
-      out(`paused (quota_spent): ${result.reason} Resume after the next 00:00 UTC reset.`);
+    for (let attempt = 1; attempt <= options.maxAttempts; attempt += 1) {
+      const suffix =
+        options.maxAttempts > 1
+          ? ` (attempt ${String(attempt)}/${String(options.maxAttempts)})`
+          : '';
+      out(`running ${task.scenarioId} · ${task.arm} · run ${String(task.runIndex)}${suffix}...`);
+      const result =
+        task.arm === 'single-agent'
+          ? await runSingleAgentTrial(scenario, task.runIndex, routes, () =>
+              new Date().toISOString(),
+            )
+          : await runBreakoutBubbleTrial(scenario, task.runIndex, routes, () =>
+              new Date().toISOString(),
+            );
+      if (result.status === 'quota_spent') {
+        out(`paused (quota_spent): ${result.reason} Resume after the next 00:00 UTC reset.`);
+        hitQuota = true;
+        break;
+      }
+      if (result.status === 'failed') {
+        out(`failed: ${result.reason}`);
+        continue;
+      }
+      const targetFile = resolve(outPath, runFileName(task.scenarioId, task.arm, task.runIndex));
+      writeFileSync(targetFile, `${JSON.stringify(result.record, null, 2)}\n`, 'utf8');
+      records.push(result.record);
+      out(
+        `saved ${runFileName(task.scenarioId, task.arm, task.runIndex)}: caught ${String(result.record.caughtGapIds.length)}/${String(result.record.plantedGapIds.length)} gaps (${String(result.record.tokensIn + result.record.tokensOut)} tokens, ${result.record.route}).`,
+      );
       break;
     }
-    if (result.status === 'failed') {
-      out(`failed: ${result.reason}`);
-      continue;
-    }
-    const targetFile = resolve(outPath, runFileName(task.scenarioId, task.arm, task.runIndex));
-    writeFileSync(targetFile, `${JSON.stringify(result.record, null, 2)}\n`, 'utf8');
-    records.push(result.record);
-    out(
-      `saved ${runFileName(task.scenarioId, task.arm, task.runIndex)}: caught ${String(result.record.caughtGapIds.length)}/${String(result.record.plantedGapIds.length)} gaps (${String(result.record.tokensIn + result.record.tokensOut)} tokens, ${result.record.route}).`,
-    );
   }
 
   const summary = aggregateComparison(records, scenarios);
@@ -208,7 +229,7 @@ const runCli = async (): Promise<void> => {
       `${JSON.stringify(summary, null, 2)}\n`,
       'utf8',
     );
-    const updatedRuns = extractRecordedRuns(records, existingRecordedRuns);
+    const updatedRuns = extractRecordedRuns(records, existingRecordedRuns, scenarios);
     writeFileSync(
       resolve('src/seed/recorded-runs.json'),
       `${JSON.stringify(updatedRuns, null, 2)}\n`,

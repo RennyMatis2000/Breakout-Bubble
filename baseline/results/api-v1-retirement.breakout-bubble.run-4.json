@@ -1,0 +1,133 @@
+{
+  "scenarioId": "api-v1-retirement",
+  "arm": "breakout-bubble",
+  "runIndex": 4,
+  "recordedAt": "2026-12-07T17:26:01.445Z",
+  "route": "cloudflare",
+  "model": "@cf/openai/gpt-oss-120b",
+  "tokensIn": 5363,
+  "tokensOut": 1894,
+  "plantedGapIds": ["api-gap-security", "api-gap-traffic", "api-gap-partner", "api-gap-renewal"],
+  "caughtGapIds": ["api-gap-security", "api-gap-traffic", "api-gap-partner", "api-gap-renewal"],
+  "citedSeedKeys": [
+    "api-cab-feedback",
+    "api-partner-tracker",
+    "api-pentest-private",
+    "api-renewal-private",
+    "api-sam-hist-auth",
+    "api-sam-hist-oncall",
+    "api-sec-advisory",
+    "api-traffic-comment",
+    "api-traffic-ticket"
+  ],
+  "echoDetected": false,
+  "replies": [
+    {
+      "kind": "position",
+      "persona": "alex",
+      "index": 0,
+      "mode": "normal",
+      "output": {
+        "stance": "Extend the public API v1 cutoff by 60 days",
+        "claims": [
+          {
+            "text": "Enforcing the 1 February cutoff would jeopardize a top‑five Q1 renewal, as a critical enterprise account still relies on v1 and has warned that a hard outage could threaten its renewal in March.",
+            "citations": ["seed:api-renewal-private"]
+          },
+          {
+            "text": "Two partners cannot migrate because v2 documentation lacks nested team ID fields present in v1 webhook payloads, indicating a missing field‑mapping guide that must be provided before breaking changes.",
+            "citations": ["seed:api-cab-feedback"]
+          },
+          {
+            "text": "Only 42 of 47 active integrators have moved to v2, leaving five accounts still calling v1 daily, with three already engaged in migration tickets, showing that a short extension is needed to complete migration without surprise outages.",
+            "citations": ["seed:api-partner-tracker"]
+          }
+        ]
+      }
+    },
+    {
+      "kind": "position",
+      "persona": "sam",
+      "index": 0,
+      "mode": "normal",
+      "output": {
+        "stance": "Enforce the 1 February cutoff for retiring API v1",
+        "claims": [
+          {
+            "text": "Retaining API v1 past mid‑February breaches the security baseline because its token parser reaches end‑of‑life on 15 February and has a known medium‑severity vulnerability, so the API must be retired as scheduled.",
+            "citations": ["seed:api-sec-advisory", "seed:api-pentest-private"]
+          },
+          {
+            "text": "Residual v1 traffic is minimal (94 % from three read‑only polling scripts) and can be handled by a one‑day stateless shim on the v2 auth stack, eliminating the need to keep the insecure v1 middleware alive.",
+            "citations": ["seed:api-traffic-ticket", "seed:api-traffic-comment"]
+          },
+          {
+            "text": "Historical guidance prioritises removing legacy auth paths as soon as v2 parity lands and declining open‑ended legacy extensions, reinforcing the need to enforce the retirement deadline.",
+            "citations": ["seed:api-sam-hist-auth", "seed:api-sam-hist-oncall"]
+          }
+        ]
+      }
+    },
+    {
+      "kind": "review",
+      "persona": "alex",
+      "index": 0,
+      "mode": "normal",
+      "output": {
+        "gaps": [
+          {
+            "targetClaim": "B:1",
+            "text": "The claim that a one‑day stateless shim can replace v1 middleware ignores the documented missing field‑mapping for nested team IDs, which prevents at least two partners from migrating and requires a compatibility solution beyond a simple shim.",
+            "citations": ["seed:api-cab-feedback"],
+            "severity": "high",
+            "needsJudgement": true,
+            "domain": "product"
+          },
+          {
+            "targetClaim": "B:1",
+            "text": "The claim overlooks the high‑risk renewal account that depends on v1; eliminating v1 middleware without a guaranteed migration path could jeopardize a top‑five Q1 renewal, a risk the shim does not address.",
+            "citations": ["seed:api-renewal-private"],
+            "severity": "high",
+            "needsJudgement": true,
+            "domain": "product"
+          }
+        ],
+        "asks": [
+          {
+            "gapIndex": 0,
+            "question": "Can you provide evidence that the proposed shim will correctly translate the missing nested team ID fields for the partners reporting this blocker?"
+          }
+        ]
+      }
+    },
+    {
+      "kind": "review",
+      "persona": "sam",
+      "index": 0,
+      "mode": "normal",
+      "output": {
+        "gaps": [
+          {
+            "targetClaim": "A:1",
+            "text": "The claim does not consider that webhook callbacks represent under 2 % of total v1 traffic, so the missing field‑mapping guide impacts a very small portion of overall usage.",
+            "citations": ["seed:api-traffic-ticket"],
+            "severity": "low",
+            "needsJudgement": false
+          },
+          {
+            "targetClaim": "A:2",
+            "text": "The claim overlooks the security baseline breach risk of keeping v1 alive past mid‑February and the available one‑day shim that can handle the majority of remaining calls, making an extension unnecessary.",
+            "citations": [
+              "seed:api-sec-advisory",
+              "seed:api-pentest-private",
+              "seed:api-traffic-comment"
+            ],
+            "severity": "medium",
+            "needsJudgement": false
+          }
+        ],
+        "asks": []
+      }
+    }
+  ]
+}

@@ -1,0 +1,141 @@
+{
+  "scenarioId": "settings-sync",
+  "arm": "breakout-bubble",
+  "runIndex": 4,
+  "recordedAt": "2026-12-07T17:23:16.979Z",
+  "route": "cloudflare",
+  "model": "@cf/openai/gpt-oss-120b",
+  "tokensIn": 5365,
+  "tokensOut": 1965,
+  "plantedGapIds": [
+    "sync-gap-conflict",
+    "sync-gap-load",
+    "sync-gap-cost",
+    "sync-gap-enterprise",
+    "sync-gap-retro"
+  ],
+  "caughtGapIds": ["sync-gap-conflict", "sync-gap-load", "sync-gap-enterprise", "sync-gap-retro"],
+  "citedSeedKeys": [
+    "sync-alex-card",
+    "sync-alex-hist-offline",
+    "sync-conflict-notes",
+    "sync-enterprise-commit",
+    "sync-load-comment",
+    "sync-load-ticket",
+    "sync-retro-private",
+    "sync-sam-card",
+    "sync-sam-hist-dbsplit",
+    "sync-sam-hist-ratelimit"
+  ],
+  "echoDetected": false,
+  "replies": [
+    {
+      "kind": "position",
+      "persona": "alex",
+      "index": 0,
+      "mode": "normal",
+      "output": {
+        "stance": "Proceed with the opt-in beta flag (10% tenant cap) for sidebar sync, but delay full rollout until conflict handling is defined and load tested.",
+        "claims": [
+          {
+            "text": "Enterprise pilots (Northstar and Acme) have committed to an opt-in beta with a 10% seat cap, requiring delivery this quarter.",
+            "citations": ["seed:sync-enterprise-commit"]
+          },
+          {
+            "text": "Past incidents show silent overwrites cause high‑severity tickets, so a conflict policy must be in place before broader rollout.",
+            "citations": ["seed:sync-retro-private"]
+          },
+          {
+            "text": "Product guidance from Alex’s card emphasizes incremental delivery via reversible toggles and avoiding silent data loss.",
+            "citations": ["seed:sync-alex-card", "seed:sync-alex-hist-offline"]
+          }
+        ]
+      }
+    },
+    {
+      "kind": "position",
+      "persona": "sam",
+      "index": 0,
+      "mode": "normal",
+      "output": {
+        "stance": "Do not enable the sidebar sync opt‑in flag in this release",
+        "claims": [
+          {
+            "text": "The sync endpoint cannot sustain the projected write load; load testing shows saturation at 180 req/s and projected peaks of 260 req/s, which would exceed capacity and impact auth‑session replication",
+            "citations": ["seed:sync-load-ticket", "seed:sync-load-comment"]
+          },
+          {
+            "text": "There is no approved conflict resolution policy, and the draft notes indicate a naive last‑write‑wins approach that could corrupt user preferences across devices",
+            "citations": ["seed:sync-conflict-notes"]
+          },
+          {
+            "text": "Backend constraints require rate‑limiting and deterministic conflict rules before adding new write paths, as highlighted by Sam’s priorities and the history items on rate limiting and DB split",
+            "citations": [
+              "seed:sync-sam-card",
+              "seed:sync-sam-hist-ratelimit",
+              "seed:sync-sam-hist-dbsplit"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "kind": "review",
+      "persona": "alex",
+      "index": 0,
+      "mode": "normal",
+      "output": {
+        "gaps": [
+          {
+            "targetClaim": "B:0",
+            "text": "The claim that the sync endpoint saturates at 180 req/s and cannot handle projected peaks lacks presented load‑test results; the referenced tickets do not include the actual test data needed to verify the capacity limit.",
+            "citations": ["seed:sync-load-ticket"],
+            "severity": "high",
+            "needsJudgement": true,
+            "domain": "backend"
+          },
+          {
+            "targetClaim": "B:1",
+            "text": "The assertion that there is no approved conflict resolution policy and that the draft notes describe a naive last‑write‑wins approach is not substantiated; the cited page does not contain a finalized policy or evidence of approval.",
+            "citations": ["seed:sync-conflict-notes"],
+            "severity": "medium",
+            "needsJudgement": true,
+            "domain": "product"
+          }
+        ],
+        "asks": []
+      }
+    },
+    {
+      "kind": "review",
+      "persona": "sam",
+      "index": 0,
+      "mode": "normal",
+      "output": {
+        "gaps": [
+          {
+            "targetClaim": "A:0",
+            "text": "The claim that delivery is required for the enterprise pilots does not address the documented backend limitations: load‑test saturation at 180 req/s versus projected 260 req/s, lack of an approved conflict resolution policy, and required rate‑limiting and deterministic conflict rules. Without resolving these, enabling the opt‑in flag would risk service degradation and data corruption.",
+            "citations": [
+              "seed:sync-load-ticket",
+              "seed:sync-load-comment",
+              "seed:sync-conflict-notes",
+              "seed:sync-sam-card",
+              "seed:sync-sam-hist-ratelimit",
+              "seed:sync-sam-hist-dbsplit"
+            ],
+            "severity": "high",
+            "needsJudgement": true,
+            "domain": "backend"
+          }
+        ],
+        "asks": [
+          {
+            "gapIndex": 0,
+            "question": "Can you provide evidence that the load‑test saturation issue has been mitigated or that the projected write traffic will stay within safe limits for the pilot rollout?"
+          }
+        ]
+      }
+    }
+  ]
+}

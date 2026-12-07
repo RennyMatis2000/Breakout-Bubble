@@ -284,6 +284,7 @@ export const runBreakoutBubbleTrial = async (
 
   let quotaSpent = false;
   let lastRoute: LiveRoute = 'cloudflare';
+  const modelErrors: string[] = [];
   const recordingModel: ModelAdapter = {
     ping: () => model.ping(),
     call: async (call: ModelCall): Promise<ModelOutcome> => {
@@ -306,6 +307,10 @@ export const runBreakoutBubbleTrial = async (
             seedObjects: call.replay.seedObjects,
           });
         }
+      } else if (outcome.status === 'rate-limited') {
+        modelErrors.push(`${outcome.route}:rate-limited(${String(outcome.retryAfterSeconds)}s)`);
+      } else {
+        modelErrors.push(`${outcome.route}:${outcome.code}`);
       }
       return outcome;
     },
@@ -365,7 +370,18 @@ export const runBreakoutBubbleTrial = async (
     state.collab.phase === 'recording' ||
     state.collab.phase === 'closed';
   if (!reviewReady) {
-    return { status: 'failed', reason: `Breakout stopped in phase ${state.collab.phase}.` };
+    const turnSummary = state.turns
+      .map(
+        (turn) =>
+          `${turn.kind}(${turn.seat ?? '-'}:${turn.status}${turn.errorCode === null ? '' : `:${turn.errorCode}`},att=${String(turn.attempts)})`,
+      )
+      .join(', ');
+    const heldCount = state.holds.filter((hold) => hold.status === 'held').length;
+    const errorSuffix = modelErrors.length > 0 ? ` errors=[${modelErrors.join(', ')}]` : '';
+    return {
+      status: 'failed',
+      reason: `Breakout stopped in phase ${state.collab.phase} (holds=${String(heldCount)}; turns=[${turnSummary}]${errorSuffix}).`,
+    };
   }
 
   const tokensIn = state.turns.reduce((sum, turn) => sum + turn.tokensIn, 0);

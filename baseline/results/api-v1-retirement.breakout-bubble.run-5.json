@@ -1,0 +1,135 @@
+{
+  "scenarioId": "api-v1-retirement",
+  "arm": "breakout-bubble",
+  "runIndex": 5,
+  "recordedAt": "2026-12-07T17:43:54.093Z",
+  "route": "cloudflare",
+  "model": "@cf/openai/gpt-oss-120b",
+  "tokensIn": 4076,
+  "tokensOut": 1384,
+  "plantedGapIds": ["api-gap-security", "api-gap-traffic", "api-gap-partner", "api-gap-renewal"],
+  "caughtGapIds": ["api-gap-security", "api-gap-traffic", "api-gap-partner", "api-gap-renewal"],
+  "citedSeedKeys": [
+    "api-alex-card",
+    "api-alex-hist-sla",
+    "api-cab-feedback",
+    "api-partner-tracker",
+    "api-pentest-private",
+    "api-renewal-private",
+    "api-sec-advisory",
+    "api-traffic-comment",
+    "api-traffic-ticket"
+  ],
+  "echoDetected": false,
+  "replies": [
+    {
+      "kind": "position",
+      "persona": "alex",
+      "index": 0,
+      "mode": "normal",
+      "output": {
+        "stance": "Extend the public API v1 cutoff by 60 days",
+        "claims": [
+          {
+            "text": "Extending the cutoff avoids risking enterprise renewal accounts and respects the need for documented field mappings before breaking changes",
+            "citations": [
+              "seed:api-alex-card",
+              "seed:api-alex-hist-sla",
+              "seed:api-renewal-private"
+            ]
+          },
+          {
+            "text": "Two partners are blocked by missing v2 documentation for nested team IDs, indicating that the migration guide is incomplete and must be delivered before a hard cutoff",
+            "citations": ["seed:api-cab-feedback"]
+          }
+        ]
+      }
+    },
+    {
+      "kind": "position",
+      "persona": "sam",
+      "index": 0,
+      "mode": "normal",
+      "output": {
+        "stance": "Enforce the 1 February cutoff for retiring API v1",
+        "claims": [
+          {
+            "text": "The v1 authentication middleware relies on a token parser that reaches end‑of‑life on 15 February, and keeping it live past that date would breach the security baseline and leaves a known medium‑severity vulnerability.",
+            "citations": ["seed:api-sec-advisory", "seed:api-pentest-private"]
+          },
+          {
+            "text": "94 % of the remaining v1 traffic consists of read‑only GET /v1/projects calls that can be covered by a stateless shim on the v2 auth stack in one day, eliminating the need to maintain the vulnerable v1 parser.",
+            "citations": ["seed:api-traffic-ticket", "seed:api-traffic-comment"]
+          },
+          {
+            "text": "Only five active integrators still use v1, with two not responding and three having open tickets; the remaining blockers are documentation gaps that can be addressed without extending the deadline.",
+            "citations": ["seed:api-partner-tracker", "seed:api-cab-feedback"]
+          }
+        ]
+      }
+    },
+    {
+      "kind": "review",
+      "persona": "alex",
+      "index": 0,
+      "mode": "normal",
+      "output": {
+        "gaps": [
+          {
+            "targetClaim": "B:1",
+            "text": "The claim that a stateless shim covering the GET /v1/projects calls can be built in one day lacks supporting evidence; there is no cited estimate of development effort, testing, or deployment risk, so the feasibility is unproven.",
+            "citations": ["seed:api-traffic-ticket", "seed:api-traffic-comment"],
+            "severity": "medium",
+            "needsJudgement": true,
+            "domain": "backend"
+          },
+          {
+            "targetClaim": "B:2",
+            "text": "The assertion that documentation gaps can be resolved without extending the deadline ignores the renewal risk highlighted for a top‑five commercial contract that could be jeopardized by a hard cutoff; no evidence is provided that the docs can be completed within the existing timeline.",
+            "citations": [
+              "seed:api-partner-tracker",
+              "seed:api-cab-feedback",
+              "seed:api-renewal-private"
+            ],
+            "severity": "high",
+            "needsJudgement": true,
+            "domain": "product"
+          }
+        ],
+        "asks": []
+      }
+    },
+    {
+      "kind": "review",
+      "persona": "sam",
+      "index": 0,
+      "mode": "normal",
+      "output": {
+        "gaps": [
+          {
+            "targetClaim": "A:1",
+            "text": "The claim ignores the security risk of keeping v1 middleware alive past 15 February, which is highlighted in the security advisory and pen‑test comment.",
+            "citations": ["seed:api-sec-advisory", "seed:api-pentest-private"],
+            "severity": "high",
+            "needsJudgement": false
+          },
+          {
+            "targetClaim": "A:1",
+            "text": "It also overlooks the evidence that 94 % of remaining v1 traffic are read‑only calls that can be handled by a one‑day shim on the v2 stack, eliminating the need to keep v1 for those partners.",
+            "citations": ["seed:api-traffic-ticket", "seed:api-traffic-comment"],
+            "severity": "medium",
+            "needsJudgement": false
+          },
+          {
+            "targetClaim": "A:1",
+            "text": "The claim assumes that the missing documentation is an insurmountable blocker, but the partner tracker shows only five active integrators, and the documentation gap can be addressed without extending the deadline.",
+            "citations": ["seed:api-partner-tracker", "seed:api-cab-feedback"],
+            "severity": "low",
+            "needsJudgement": false
+          }
+        ],
+        "asks": []
+      }
+    }
+  ]
+}

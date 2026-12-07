@@ -200,7 +200,9 @@ describe('baseline comparison harness', () => {
       const exported = extractRecordedRuns([bbOutcome.record], []);
       expect(exported).toHaveLength(1);
       expect(exported[0]?.scenarioId).toBe('settings-sync');
-      expect(JSON.stringify(exported[0]?.replies)).toContain('seed:sync-1');
+      const serialized = JSON.stringify(exported[0]?.replies);
+      expect(serialized).toMatch(/"seed:sync-[^"]+"/);
+      expect(serialized).not.toMatch(/"(jira|jira-comment|confluence|history):/);
     }
   });
 
@@ -237,6 +239,8 @@ describe('baseline comparison harness', () => {
       'single-agent',
       '--runs',
       '3',
+      '--max-attempts',
+      '4',
       '--route',
       'cloudflare',
       '--write-summary',
@@ -246,6 +250,7 @@ describe('baseline comparison harness', () => {
       scenario: 'settings-sync',
       arm: 'single-agent',
       runs: 3,
+      maxAttempts: 4,
       route: 'cloudflare',
       writeSummary: true,
       dryRun: true,

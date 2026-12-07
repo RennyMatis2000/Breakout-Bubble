@@ -1,0 +1,135 @@
+{
+  "scenarioId": "api-v1-retirement",
+  "arm": "breakout-bubble",
+  "runIndex": 2,
+  "recordedAt": "2026-12-07T17:42:56.862Z",
+  "route": "cloudflare",
+  "model": "@cf/openai/gpt-oss-120b",
+  "tokensIn": 5172,
+  "tokensOut": 1827,
+  "plantedGapIds": ["api-gap-security", "api-gap-traffic", "api-gap-partner", "api-gap-renewal"],
+  "caughtGapIds": ["api-gap-security", "api-gap-traffic", "api-gap-partner", "api-gap-renewal"],
+  "citedSeedKeys": [
+    "api-alex-hist-sla",
+    "api-cab-feedback",
+    "api-partner-tracker",
+    "api-pentest-private",
+    "api-renewal-private",
+    "api-sam-hist-auth",
+    "api-sam-hist-oncall",
+    "api-sec-advisory",
+    "api-traffic-comment",
+    "api-traffic-ticket"
+  ],
+  "echoDetected": false,
+  "replies": [
+    {
+      "kind": "position",
+      "persona": "alex",
+      "index": 0,
+      "mode": "normal",
+      "output": {
+        "stance": "Extend the public API v1 cutoff by 60 days",
+        "claims": [
+          {
+            "text": "Extending the cutoff avoids risking a top‑five Q1 renewal and respects the need for documented field mappings to prevent surprise outages for enterprise accounts.",
+            "citations": [
+              "seed:api-renewal-private",
+              "seed:api-alex-hist-sla",
+              "seed:api-cab-feedback"
+            ]
+          },
+          {
+            "text": "Most partners have already migrated (42 of 47), and the remaining blockers are due to missing documentation, which can be resolved within the extension period.",
+            "citations": ["seed:api-partner-tracker", "seed:api-cab-feedback"]
+          }
+        ]
+      }
+    },
+    {
+      "kind": "position",
+      "persona": "sam",
+      "index": 0,
+      "mode": "normal",
+      "output": {
+        "stance": "Enforce the 1 February cutoff for retiring public API v1",
+        "claims": [
+          {
+            "text": "Security risk forces retirement because the v1 token parser reaches end‑of‑life on 15 February and a pen‑test identified a medium‑severity issue that can only be fixed by removing the v1 middleware",
+            "citations": ["seed:api-sec-advisory", "seed:api-pentest-private"]
+          },
+          {
+            "text": "Operational burden is low; 94 % of remaining v1 traffic is from a single read‑only endpoint that can be shimmed on the v2 stack in one day, eliminating the need to keep the legacy auth stack",
+            "citations": ["seed:api-traffic-ticket", "seed:api-traffic-comment"]
+          },
+          {
+            "text": "Historical policy mandates retiring legacy services without dedicated staffing and avoiding parallel auth stacks, which have caused bugs and on‑call toil",
+            "citations": ["seed:api-sam-hist-oncall", "seed:api-sam-hist-auth"]
+          }
+        ]
+      }
+    },
+    {
+      "kind": "review",
+      "persona": "alex",
+      "index": 0,
+      "mode": "normal",
+      "output": {
+        "gaps": [
+          {
+            "targetClaim": "B:1",
+            "text": "The claim provides no evidence that the proposed shim for the read‑only endpoint can be implemented within one day or that it would fully eliminate the need for the legacy authentication stack.",
+            "citations": ["seed:api-traffic-ticket"],
+            "severity": "high",
+            "needsJudgement": true,
+            "domain": "backend"
+          },
+          {
+            "targetClaim": "B:1",
+            "text": "The claim overlooks the documented migration blockers (missing field‑mapping guide) and the top‑five Q1 renewal risk, which suggest that simply shimming the endpoint does not address the underlying business risk.",
+            "citations": ["seed:api-cab-feedback", "seed:api-renewal-private"],
+            "severity": "high",
+            "needsJudgement": true,
+            "domain": "product"
+          }
+        ],
+        "asks": []
+      }
+    },
+    {
+      "kind": "review",
+      "persona": "sam",
+      "index": 0,
+      "mode": "normal",
+      "output": {
+        "gaps": [
+          {
+            "targetClaim": "A:1",
+            "text": "The claim does not address the security risk of keeping v1 token parser active past its end‑of‑life on 15 February, which is highlighted in the security advisory and pen‑test comment.",
+            "citations": ["seed:api-sec-advisory", "seed:api-pentest-private"],
+            "severity": "high",
+            "needsJudgement": true,
+            "domain": "security"
+          },
+          {
+            "targetClaim": "A:1",
+            "text": "The claim ignores the operational analysis showing that 94 % of remaining v1 traffic is from a single read‑only endpoint that can be shimmed on the v2 stack in one day, eliminating most of the need to keep v1 alive.",
+            "citations": ["seed:api-traffic-ticket", "seed:api-traffic-comment"],
+            "severity": "medium",
+            "needsJudgement": false,
+            "domain": "backend"
+          },
+          {
+            "targetClaim": "A:1",
+            "text": "The claim overlooks the historical policy and capacity constraints that mandate retiring legacy services without dedicated staffing and avoiding parallel auth stacks, which conflict with extending v1.",
+            "citations": ["seed:api-sam-hist-oncall", "seed:api-sam-hist-auth"],
+            "severity": "medium",
+            "needsJudgement": false,
+            "domain": "operations"
+          }
+        ],
+        "asks": []
+      }
+    }
+  ]
+}
