@@ -494,7 +494,60 @@ const App = () => {
         view.phase === 'escalated' ||
         view.phase === 'recording' ||
         view.phase === 'closed' ? (
-          <RevealedSummary view={view} />
+          <RevealedSummary
+            view={view}
+            busy={busy}
+            onShareHold={(item) =>
+              void runCommand(() =>
+                invoke('share', {
+                  collabId: view.collabId,
+                  actAs: effectiveActAs,
+                  itemKind: item.itemKind,
+                  itemId: item.itemId,
+                }),
+              )
+            }
+            onDeclineHold={(item) =>
+              void runCommand(() =>
+                invoke('decline', {
+                  collabId: view.collabId,
+                  actAs: effectiveActAs,
+                  itemKind: item.itemKind,
+                  itemId: item.itemId,
+                }),
+              )
+            }
+            onDismissGap={(gapId, reason) =>
+              void runCommand(() =>
+                invoke('dismissGap', {
+                  collabId: view.collabId,
+                  actAs: effectiveActAs,
+                  gapId,
+                  reason,
+                }),
+              )
+            }
+            onDecide={(decisionId, choice, ownText) =>
+              void runCommand(() =>
+                invoke('decide', {
+                  collabId: view.collabId,
+                  actAs: effectiveActAs,
+                  decisionId,
+                  choice,
+                  ownText,
+                }),
+              )
+            }
+            onReassign={(decisionId) =>
+              void runCommand(() =>
+                invoke('reassign', {
+                  collabId: view.collabId,
+                  actAs: effectiveActAs,
+                  decisionId,
+                }),
+              )
+            }
+          />
         ) : null}
 
         {view.phase !== 'none' ? (
