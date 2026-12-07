@@ -1543,7 +1543,7 @@ const seedScenario = async (
     created += 1;
   }
 
-  const childOutcomes = await Promise.all(
+  const childOutcomes = await settleAll(
     workItemObjects.map(async (object) => {
       const expectedTag: SeedTag = {
         scenarioId: scenario.id,
@@ -1574,7 +1574,7 @@ const seedScenario = async (
     else unchanged += 1;
   }
 
-  const commentOutcomes = await Promise.all(
+  const commentOutcomes = await settleAll(
     commentObjects.map(async (object) => {
       const parent = issuesBySeedKey.get(object.onIssue);
       if (parent === undefined) throw new SeedError(`missing-comment-parent-${object.onIssue}`);
@@ -1679,7 +1679,7 @@ const seedScenario = async (
       }
     };
 
-    await Promise.all([
+    await settleAll([
       ...pageObjects.map((object) =>
         runPageStep(
           object.seedKey,
@@ -1732,6 +1732,36 @@ const seedScenario = async (
   };
 };
 
+const toError = (reason: unknown): Error =>
+  reason instanceof Error ? reason : new Error(String(reason));
+
+const settleAll = async <T>(tasks: readonly Promise<T>[]): Promise<T[]> => {
+  const settled = await Promise.allSettled(tasks);
+  const results: T[] = [];
+  let firstError: unknown;
+  let hasError = false;
+  for (const entry of settled) {
+    if (entry.status === 'fulfilled') {
+      results.push(entry.value);
+    } else if (!hasError) {
+      hasError = true;
+      firstError = entry.reason;
+    }
+  }
+  if (hasError) throw toError(firstError);
+  return results;
+};
+
+const settlePair = async <A, B>(
+  first: Promise<A>,
+  second: Promise<B>,
+): Promise<readonly [A, B]> => {
+  const [left, right] = await Promise.allSettled([first, second]);
+  if (left.status === 'rejected') throw toError(left.reason);
+  if (right.status === 'rejected') throw toError(right.reason);
+  return [left.value, right.value];
+};
+
 /** Idempotently seeds every scenario's Jira work items, comments, Confluence pages, tags and card labels. */
 export const seedDemo = async (input: SeedDemoInput): Promise<SeedDemoResult> => {
   const registry = registryFor(input);
@@ -1739,7 +1769,7 @@ export const seedDemo = async (input: SeedDemoInput): Promise<SeedDemoResult> =>
     const requiresIssueLink = input.scenarios.some((scenario) =>
       scenario.objects.some((object) => object.kind === 'work_item' && object.linkedToWorkItem),
     );
-    const [target, confluence] = await Promise.all([
+    const [target, confluence] = await settlePair(
       resolveJiraTarget(
         input.request,
         input.preferredProjectKey ?? preferredProject,
@@ -1747,9 +1777,9 @@ export const seedDemo = async (input: SeedDemoInput): Promise<SeedDemoResult> =>
         input.siteUrl,
       ),
       ensureConfluenceSpace(input.request, input.logger),
-    ]);
+    );
     const readAppAccountId = createAppAccountReader(input.request);
-    const outcomes = await Promise.all(
+    const outcomes = await settleAll(
       input.scenarios.map((scenario) =>
         seedScenario(
           input.request,
