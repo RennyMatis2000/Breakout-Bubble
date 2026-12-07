@@ -43,6 +43,13 @@ import {
   resolveDemoSeat,
 } from './components/panel/format';
 import { RevealedSummary } from './components/panel/RevealedSummary';
+import {
+  isBridgeAckTimeout,
+  panelMark,
+  pendingSaveOf,
+  settleSave,
+} from './components/panel/settle';
+import type { PendingSave } from './components/panel/settle';
 import { SeatStatusBar } from './components/panel/SeatStatusBar';
 import { StartBreakoutCard } from './components/panel/StartBreakoutCard';
 import { TurnsAndInputsSection } from './components/panel/TurnsAndInputsSection';
@@ -95,7 +102,11 @@ const App = () => {
   const [busy, setBusy] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [pendingSave, setPendingSave] = useState<PendingSave | null>(null);
+  const [settleTick, setSettleTick] = useState(0);
 
+  const viewRef = useRef<PanelView | null>(view);
+  viewRef.current = view;
   const mountedRef = useRef(true);
   const requestSeqRef = useRef(0);
   const autoSelectedRef = useRef(false);
@@ -141,6 +152,7 @@ const App = () => {
         setError(null);
       } catch (cause: unknown) {
         if (!mountedRef.current || seq !== requestSeqRef.current) return;
+        if (viewRef.current !== null && isBridgeAckTimeout(cause)) return;
         setError(errorTextOf(cause));
       } finally {
         if (mountedRef.current && seq === requestSeqRef.current) {
@@ -212,10 +224,34 @@ const App = () => {
     void loadPanel(collabId, actAs);
   }, [collabId, actAs, loadPanel]);
 
+  useEffect(() => {
+    if (pendingSave === null) return;
+    const outcome = settleSave(pendingSave, view, Date.now());
+    if (outcome === 'waiting') return;
+    setPendingSave(null);
+    setBusy(false);
+    if (outcome === 'failed') setError(pendingSave.message);
+  }, [pendingSave, view, settleTick]);
+
+  useEffect(() => {
+    if (pendingSave === null) return undefined;
+    const timer = setTimeout(
+      () => {
+        void loadPanel(collabIdRef.current, actAsRef.current, { silent: true }).then(() => {
+          if (mountedRef.current) setSettleTick((tick) => tick + 1);
+        });
+      },
+      Math.max(0, pendingSave.deadlineMs - Date.now()),
+    );
+    return () => clearTimeout(timer);
+  }, [pendingSave, loadPanel]);
+
   const runCommand = async (
     execute: () => Promise<CommandResult>,
     options: { readonly selectResult?: boolean; readonly demoSeat?: SeatId | null } = {},
   ): Promise<void> => {
+    const baseline = panelMark(viewRef.current);
+    let settling = false;
     setBusy(true);
     setError(null);
     try {
@@ -242,9 +278,16 @@ const App = () => {
       }
     } catch (cause: unknown) {
       if (!mountedRef.current) return;
+      const pending = pendingSaveOf(cause, baseline, Date.now());
+      if (pending !== null) {
+        settling = true;
+        setPendingSave(pending);
+        triggerRealtimeReload();
+        return;
+      }
       setError(errorTextOf(cause));
     } finally {
-      if (mountedRef.current) setBusy(false);
+      if (mountedRef.current && !settling) setBusy(false);
     }
   };
 
@@ -512,6 +555,13 @@ const App = () => {
             ) : null}
           </Stack>
         </Box>
+
+        {pendingSave !== null ? (
+          <Inline space="space.100" alignBlock="center">
+            <Spinner size="small" label="Saving" />
+            <Text color="color.text.subtle">Saving…</Text>
+          </Inline>
+        ) : null}
 
         {error !== null ? (
           <SectionMessage appearance="error" title="Action failed">
