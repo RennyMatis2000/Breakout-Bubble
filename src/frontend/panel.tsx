@@ -28,6 +28,7 @@ import type {
 } from '../domain';
 import { AsksSection, DecisionAnswersList, GapAnswersList } from './components/asks/AsksAndAnswers';
 import { AuditLogSection } from './components/log/AuditLogSection';
+import { ReopenControl } from './components/reopen/ReopenControl';
 import { BriefSection } from './components/panel/BriefSection';
 import {
   breakoutButtonLabel,
@@ -646,33 +647,49 @@ const App = () => {
                 />
               )}
               renderDecisionFooter={(decision) => (
-                <DecisionAnswersList
-                  decision={decision}
-                  gaps={view.gaps}
-                  asks={view.asks}
-                  seatNames={{ A: view.seats.A.displayName, B: view.seats.B.displayName }}
-                  busy={busy}
-                  onShare={(item) =>
-                    void runCommand(() =>
-                      invoke('share', {
-                        collabId: view.collabId,
-                        actAs: effectiveActAs,
-                        itemKind: item.itemKind,
-                        itemId: item.itemId,
-                      }),
-                    )
-                  }
-                  onDecline={(item) =>
-                    void runCommand(() =>
-                      invoke('decline', {
-                        collabId: view.collabId,
-                        actAs: effectiveActAs,
-                        itemKind: item.itemKind,
-                        itemId: item.itemId,
-                      }),
-                    )
-                  }
-                />
+                <Stack space="space.075">
+                  <DecisionAnswersList
+                    decision={decision}
+                    gaps={view.gaps}
+                    asks={view.asks}
+                    seatNames={{ A: view.seats.A.displayName, B: view.seats.B.displayName }}
+                    busy={busy}
+                    onShare={(item) =>
+                      void runCommand(() =>
+                        invoke('share', {
+                          collabId: view.collabId,
+                          actAs: effectiveActAs,
+                          itemKind: item.itemKind,
+                          itemId: item.itemId,
+                        }),
+                      )
+                    }
+                    onDecline={(item) =>
+                      void runCommand(() =>
+                        invoke('decline', {
+                          collabId: view.collabId,
+                          actAs: effectiveActAs,
+                          itemKind: item.itemKind,
+                          itemId: item.itemId,
+                        }),
+                      )
+                    }
+                  />
+                  <ReopenControl
+                    decision={decision}
+                    busy={busy}
+                    onReopen={(decisionId, reason) =>
+                      void runCommand(() =>
+                        invoke('reopen', {
+                          collabId: view.collabId,
+                          actAs: effectiveActAs,
+                          decisionId,
+                          reason,
+                        }),
+                      )
+                    }
+                  />
+                </Stack>
               )}
             />
             <AsksSection

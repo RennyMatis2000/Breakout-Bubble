@@ -24,6 +24,7 @@ import { measuredComparison, scenarios } from '../seed';
 import { createAskHoldHandlers } from './ask';
 import { createDecisionHandlers } from './decision';
 import { createLogHandlers } from './log';
+import { createReopenHandlers } from './reopen';
 
 /** Optional dependencies for `createPanelHandlers` and `createPanelResolver`, injected in tests. */
 export interface PanelResolverDeps {
@@ -110,6 +111,7 @@ export const createPanelHandlers = (engine: EngineApi, deps: PanelResolverDeps =
   const decisions = createDecisionHandlers(engine);
   const askHolds = createAskHoldHandlers(engine);
   const logs = createLogHandlers(engine);
+  const reopens = createReopenHandlers(engine);
 
   return {
     getPanel: (payload: Parameters<PanelCalls['getPanel']>[0], context: unknown) => {
@@ -305,12 +307,7 @@ export const createPanelHandlers = (engine: EngineApi, deps: PanelResolverDeps =
       const collabId = parseCollabId(payload.collabId);
       if (collabId === null) return Promise.resolve(invalidInput('A breakout id is required.'));
       if (actAs === undefined) return Promise.resolve(invalidInput('Seat must be A, B or null.'));
-      return engine.reopen({
-        collabId,
-        actor: { accountId, actAs },
-        decisionId: payload.decisionId,
-        reason: payload.reason,
-      });
+      return reopens.reopen(collabId, { accountId, actAs }, payload);
     },
 
     retryTurn: (payload: Parameters<PanelCalls['retryTurn']>[0], context: unknown) => {
