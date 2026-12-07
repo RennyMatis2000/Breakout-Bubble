@@ -10,6 +10,7 @@ import type {
   PersonaLens,
   ScenarioId,
   ScenarioPersona,
+  SeedObject,
 } from '../domain';
 import type { Logger } from '../log';
 import { AccountLensSource, workItemObject } from './account';
@@ -22,7 +23,7 @@ import { isPersona, parseSeedTag } from './tags';
 import type { TeamworkGraphDeps } from './teamwork-graph';
 import { TeamworkGraphLensSource } from './teamwork-graph';
 
-/** What the persona lens needs of a scenario: each persona's name, routing domain and card seed key. */
+/** What the persona lens needs of a scenario: each persona's name, routing domain and card seed key, and each seeded object's kind and seed key. */
 export interface LensScenario {
   readonly id: ScenarioId;
   readonly personas: Readonly<
@@ -33,7 +34,15 @@ export interface LensScenario {
       }
     >
   >;
+  readonly objects: readonly Pick<SeedObject, 'kind' | 'seedKey'>[];
 }
+
+const pageSeedKeys = (scenario: LensScenario): readonly string[] => [
+  ...new Set([
+    ...Object.values(scenario.personas).map((persona) => persona.card.seedKey),
+    ...scenario.objects.filter((object) => object.kind === 'page').map((object) => object.seedKey),
+  ]),
+];
 
 /** What the lens reads need: the REST port, the seeded scenarios, the logger and, for a real account's lens, Teamwork Graph when it is set up. */
 export interface LensDeps {
@@ -107,7 +116,7 @@ const openDemo = async (
 
   let snapshot: Promise<ScenarioSnapshot> | null = null;
   const shared = (): Promise<ScenarioSnapshot> =>
-    (snapshot ??= readScenario(rest, workItem, tag.scenarioId));
+    (snapshot ??= readScenario(rest, workItem, tag.scenarioId, pageSeedKeys(scenario)));
   const sourceOf = (persona: PersonaId): PersonaLensSource =>
     new PersonaLensSource(shared, persona, scenario.personas[persona].card.seedKey);
   const [initiatorSource, otherSource] = [sourceOf(initiator), sourceOf(other)];
