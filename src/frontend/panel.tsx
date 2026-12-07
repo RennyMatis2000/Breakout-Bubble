@@ -1,72 +1,75 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import ForgeReconciler, {
+  Box,
   Button,
-  ButtonGroup,
   Heading,
   Inline,
+  LoadingButton,
   Lozenge,
+  ProgressTracker,
   SectionMessage,
   Spinner,
   Stack,
   Text,
+  xcss,
 } from '@forge/react';
 import { makeInvoke } from '@forge/bridge';
-import type { AgentView, CardStatus, CollabId, PanelCalls, PanelView, SeatId } from '../domain';
+import type {
+  AgentView,
+  CollabId,
+  CommandResult,
+  ObjectId,
+  OtherSeat,
+  PanelCalls,
+  PanelView,
+  SeatId,
+  TurnId,
+} from '../domain';
+import { BriefSection } from './components/panel/BriefSection';
+import {
+  breakoutButtonLabel,
+  buildPhaseStages,
+  errorTextOf,
+  formatCommandError,
+  phaseAppearance,
+  phaseGuidance,
+  pickInitialCollabId,
+  resolveDemoSeat,
+} from './components/panel/format';
+import { RevealedSummary } from './components/panel/RevealedSummary';
+import { SeatStatusBar } from './components/panel/SeatStatusBar';
+import { StartBreakoutCard } from './components/panel/StartBreakoutCard';
+import { TurnsAndInputsSection } from './components/panel/TurnsAndInputsSection';
+import { useRealtimeCollab } from './components/panel/useRealtimeCollab';
+import type { RealtimeState } from './components/panel/useRealtimeCollab';
 
 const invoke = makeInvoke<PanelCalls>();
 
-const cardLine = (status: CardStatus | null): string => {
-  switch (status) {
-    case 'present':
-      return 'agent card present.';
-    case 'missing':
-      return 'no agent card.';
-    case 'no_confluence':
-      return 'no agent card, since Confluence is not connected.';
-    case null:
-      return 'agent card not read yet.';
-  }
-};
+const rootStyles = xcss({
+  padding: 'space.150',
+});
 
-const detail = (view: PanelView): readonly string[] => {
-  switch (view.phase) {
-    case 'none':
-      return [
-        view.start.allowed
-          ? 'Start a breakout with Alex, Sam or a teammate.'
-          : 'No breakout can start today.',
-      ];
-    case 'invited':
-      return [`${view.seats.B.displayName} is invited.`];
-    case 'declined':
-      return ['The invitation was declined.'];
-    case 'withdrawn':
-      return ['The breakout was withdrawn.'];
-    case 'briefing':
-      return [
-        `Brief: ${view.brief.length} items, ${view.brief.filter((item) => item.status === 'withheld').length} withheld.`,
-      ];
-    case 'sealing':
-      return [
-        `Sealed: Alex ${view.sealed.A ? 'yes' : 'not yet'}, Sam ${view.sealed.B ? 'yes' : 'not yet'}.`,
-      ];
-    case 'reviewing':
-      return [
-        `Gaps: ${view.gaps.length}. Asks: ${view.asks.length}.`,
-        view.replayed ? 'This is a recorded run.' : '',
-      ];
-    case 'escalated':
-      return [
-        `Decisions: ${view.decisions.length}, ${view.decisions.filter((d) => d.status !== 'decided').length} open.`,
-      ];
-    case 'recording':
-      return ['The decision page is being written.'];
-    case 'closed':
-      return [
-        view.page.status === 'published'
-          ? `Recorded in Confluence, version ${view.page.version}.`
-          : 'Closed.',
-      ];
+const cardStyles = xcss({
+  backgroundColor: 'elevation.surface.raised',
+  borderColor: 'color.border',
+  borderStyle: 'solid',
+  borderWidth: 'border.width',
+  borderRadius: 'radius.medium',
+  padding: 'space.200',
+});
+
+const liveBadgeOf = (
+  state: RealtimeState,
+): { readonly label: string; readonly appearance: 'success' | 'inprogress' | 'warning' } | null => {
+  switch (state) {
+    case 'live':
+      return { label: 'live', appearance: 'success' };
+    case 'connecting':
+      return { label: 'connecting', appearance: 'inprogress' };
+    case 'offline':
+      return { label: 'manual refresh', appearance: 'warning' };
+    case 'idle':
+      return null;
   }
 };
 
@@ -75,93 +78,477 @@ const App = () => {
   const [actAs, setActAs] = useState<SeatId | null>(null);
   const [view, setView] = useState<PanelView | null>(null);
   const [seen, setSeen] = useState<AgentView | null>(null);
+  const [loadingTurnId, setLoadingTurnId] = useState<TurnId | null>(null);
+  const [removedIds, setRemovedIds] = useState<readonly ObjectId[]>([]);
+  const [showStart, setShowStart] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const mountedRef = useRef(true);
+  const requestSeqRef = useRef(0);
+  const autoSelectedRef = useRef(false);
+  const inFlightRefreshRef = useRef(false);
+  const queuedRefreshRef = useRef(false);
+  const collabIdRef = useRef<CollabId | null>(collabId);
+  const actAsRef = useRef<SeatId | null>(actAs);
+  collabIdRef.current = collabId;
+  actAsRef.current = actAs;
+
+  const loadPanel = useCallback(
+    async (
+      targetCollabId: CollabId | null,
+      targetActAs: SeatId | null,
+      options: { readonly silent?: boolean } = {},
+    ): Promise<void> => {
+      const seq = ++requestSeqRef.current;
+      if (!options.silent) setRefreshing(true);
+      try {
+        const next = await invoke('getPanel', { collabId: targetCollabId, actAs: targetActAs });
+        if (!mountedRef.current || seq !== requestSeqRef.current) return;
+
+        if (!autoSelectedRef.current && targetCollabId === null && next.phase === 'none') {
+          autoSelectedRef.current = true;
+          const initial = pickInitialCollabId(next.breakouts);
+          if (initial !== null) {
+            setView(next);
+            setCollabId(initial);
+            return;
+          }
+        }
+
+        if (next.phase !== 'none' && next.kind === 'demo' && targetActAs === null) {
+          const defaultSeat = resolveDemoSeat(next, null);
+          if (defaultSeat !== null) {
+            setView(next);
+            setActAs(defaultSeat);
+            return;
+          }
+        }
+
+        setView(next);
+        setError(null);
+      } catch (cause: unknown) {
+        if (!mountedRef.current || seq !== requestSeqRef.current) return;
+        setError(errorTextOf(cause));
+      } finally {
+        if (mountedRef.current && seq === requestSeqRef.current) {
+          setRefreshing(false);
+        }
+      }
+    },
+    [],
+  );
+
+  const triggerRealtimeReload = useCallback(() => {
+    if (inFlightRefreshRef.current) {
+      queuedRefreshRef.current = true;
+      return;
+    }
+    const run = async (): Promise<void> => {
+      inFlightRefreshRef.current = true;
+      try {
+        await loadPanel(collabIdRef.current, actAsRef.current, { silent: true });
+      } finally {
+        inFlightRefreshRef.current = false;
+        if (queuedRefreshRef.current && mountedRef.current) {
+          queuedRefreshRef.current = false;
+          void run();
+        }
+      }
+    };
+    void run();
+  }, [loadPanel]);
+
+  const fetchSubscription = useCallback(
+    (input: { readonly collabId: CollabId; readonly actAs: SeatId | null }) =>
+      invoke('getSubscription', input),
+    [],
+  );
+
+  const realtimeState = useRealtimeCollab({
+    collabId: view !== null && view.phase !== 'none' ? view.collabId : null,
+    phase: view?.phase ?? 'none',
+    actAs,
+    fetchSubscription,
+    onNotice: triggerRealtimeReload,
+  });
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     setSeen(null);
-    void invoke('getPanel', { collabId, actAs }).then(setView, (cause: unknown) =>
-      setError(String(cause)),
-    );
-  }, [collabId, actAs]);
+    setRemovedIds([]);
+    void loadPanel(collabId, actAs);
+  }, [collabId, actAs, loadPanel]);
 
-  const showInputs = (turnId: string): void => {
-    if (collabId === null) return;
-    void invoke('getAgentView', { collabId, actAs, turnId }).then(
-      (result) => (result.ok ? setSeen(result.value) : setError(result.error.message)),
-      (cause: unknown) => setError(String(cause)),
+  const runCommand = async (
+    execute: () => Promise<CommandResult>,
+    options: { readonly selectResult?: boolean; readonly demoSeat?: SeatId | null } = {},
+  ): Promise<void> => {
+    setBusy(true);
+    setError(null);
+    try {
+      const result = await execute();
+      if (!mountedRef.current) return;
+      if (!result.ok) {
+        setError(formatCommandError(result.error));
+        return;
+      }
+      setRemovedIds([]);
+      setSeen(null);
+      if (options.selectResult) {
+        setShowStart(false);
+        autoSelectedRef.current = true;
+        const nextSeat = options.demoSeat === undefined ? actAs : options.demoSeat;
+        const targetChanged = result.collabId !== collabId || nextSeat !== actAs;
+        setCollabId(result.collabId);
+        if (options.demoSeat !== undefined) setActAs(options.demoSeat);
+        if (!targetChanged) {
+          await loadPanel(result.collabId, nextSeat);
+        }
+      } else {
+        await loadPanel(collabId, actAs);
+      }
+    } catch (cause: unknown) {
+      if (!mountedRef.current) return;
+      setError(errorTextOf(cause));
+    } finally {
+      if (mountedRef.current) setBusy(false);
+    }
+  };
+
+  const handleStart = (other: OtherSeat) => {
+    void runCommand(() => invoke('openCollab', { other }), {
+      selectResult: true,
+      demoSeat: null,
+    });
+  };
+
+  const handleSelectBreakout = (id: CollabId) => {
+    autoSelectedRef.current = true;
+    setShowStart(false);
+    setError(null);
+    setCollabId(id);
+    setActAs(null);
+  };
+
+  const handleInspectTurn = (turnId: TurnId) => {
+    if (view === null || view.phase === 'none') return;
+    if (seen?.turnId === turnId) {
+      setSeen(null);
+      return;
+    }
+    setLoadingTurnId(turnId);
+    setError(null);
+    const activeCollabId = view.collabId;
+    const effectiveSeat = view.kind === 'demo' ? (actAs ?? view.viewer.actingAs) : null;
+    void invoke('getAgentView', { collabId: activeCollabId, actAs: effectiveSeat, turnId }).then(
+      (result) => {
+        if (!mountedRef.current || collabIdRef.current !== activeCollabId) return;
+        if (result.ok) {
+          setSeen(result.value);
+        } else {
+          setError(formatCommandError(result.error));
+        }
+        setLoadingTurnId(null);
+      },
+      (cause: unknown) => {
+        if (!mountedRef.current) return;
+        setError(errorTextOf(cause));
+        setLoadingTurnId(null);
+      },
     );
   };
 
-  if (error !== null) {
+  const handleToggleRemove = (objectId: ObjectId) => {
+    setRemovedIds((current) =>
+      current.includes(objectId)
+        ? current.filter((item) => item !== objectId)
+        : [...current, objectId],
+    );
+  };
+
+  if (view === null && error !== null) {
     return (
-      <SectionMessage appearance="error" title="Breakout Bubble could not load">
-        <Text>{error}</Text>
-      </SectionMessage>
+      <Box xcss={rootStyles}>
+        <SectionMessage appearance="error" title="Breakout Bubble could not load">
+          <Stack space="space.100">
+            <Text>{error}</Text>
+            <Inline>
+              <Button onClick={() => void loadPanel(collabId, actAs)}>Retry loading</Button>
+            </Inline>
+          </Stack>
+        </SectionMessage>
+      </Box>
     );
   }
-  if (view === null) return <Spinner label="Loading Breakout Bubble" />;
+
+  if (view === null) {
+    return (
+      <Box xcss={rootStyles}>
+        <Spinner label="Loading Breakout Bubble" />
+      </Box>
+    );
+  }
+
+  const startAllowed = view.phase === 'none' ? view.start.allowed : view.budget.startsLeft > 0;
+  const personas = view.phase === 'none' ? view.start.personas : undefined;
+  const effectiveActAs =
+    view.phase !== 'none' && view.kind === 'demo' ? (actAs ?? view.viewer.actingAs) : null;
+  const stages = view.phase === 'none' ? null : buildPhaseStages(view.phase);
+  const liveBadge = liveBadgeOf(realtimeState);
+  const showHeaderGuidance = view.phase !== 'briefing' && view.phase !== 'escalated';
 
   return (
-    <Stack space="space.150">
-      <Heading size="small">Breakout Bubble</Heading>
-      <Inline space="space.100" alignBlock="center">
-        <Text>Phase</Text>
-        <Lozenge appearance="inprogress">{view.phase}</Lozenge>
-        <Text>{`${view.budget.startsLeft} of ${view.budget.startsPerDay} starts left today`}</Text>
-      </Inline>
-      {detail(view)
-        .filter((line) => line !== '')
-        .map((line) => (
-          <Text key={line}>{line}</Text>
-        ))}
-      {view.phase === 'none' ? null : (
-        <Stack space="space.050">
-          {(['A', 'B'] as const).map((seat) => (
-            <Text key={seat}>
-              {`${view.seats[seat].displayName}: ${cardLine(view.seats[seat].cardStatus)}`}
+    <Box xcss={rootStyles}>
+      <Stack space="space.200">
+        <Box xcss={cardStyles}>
+          <Stack space="space.150">
+            <Inline spread="space-between" alignBlock="center" shouldWrap>
+              <Inline space="space.100" alignBlock="center" shouldWrap>
+                <Heading size="small">Breakout Bubble</Heading>
+                <Lozenge appearance={phaseAppearance(view.phase)}>{view.phase}</Lozenge>
+                {view.phase !== 'none' && view.replayed ? (
+                  <Lozenge appearance="discovery">recorded run</Lozenge>
+                ) : null}
+                {liveBadge !== null ? (
+                  <Lozenge appearance={liveBadge.appearance}>{liveBadge.label}</Lozenge>
+                ) : null}
+              </Inline>
+
+              <Inline space="space.100" alignBlock="center" shouldWrap>
+                <Button
+                  appearance={view.phase === 'none' ? 'primary' : 'default'}
+                  spacing="compact"
+                  isDisabled={busy}
+                  onClick={() => setShowStart((current) => !current)}
+                >
+                  Start a breakout
+                </Button>
+                <LoadingButton
+                  appearance="subtle"
+                  spacing="compact"
+                  isLoading={refreshing}
+                  isDisabled={busy || refreshing}
+                  onClick={() => void loadPanel(collabId, actAs)}
+                >
+                  Refresh
+                </LoadingButton>
+              </Inline>
+            </Inline>
+
+            <Inline spread="space-between" alignBlock="center" shouldWrap>
+              <Text size="small" color="color.text.subtle">
+                {`${view.budget.startsLeft} of ${view.budget.startsPerDay} starts left today`}
+              </Text>
+              {view.phase !== 'none' ? (
+                <Text size="small" color="color.text.subtle">
+                  {`v${view.version} · ${view.kind === 'demo' ? 'demo breakout' : 'real breakout'}`}
+                </Text>
+              ) : null}
+            </Inline>
+
+            {stages !== null ? (
+              <ProgressTracker items={stages} label="Breakout progress" spacing="compact" />
+            ) : null}
+
+            {showHeaderGuidance ? <Text>{phaseGuidance(view)}</Text> : null}
+
+            {view.phase !== 'none' && view.replayed ? (
+              <SectionMessage appearance="information" title="Recorded replay">
+                <Text>This is a recorded run.</Text>
+              </SectionMessage>
+            ) : null}
+
+            {view.phase === 'invited' && (view.canAccept || view.canDecline) ? (
+              <Inline space="space.100" alignBlock="center" shouldWrap>
+                {view.canAccept ? (
+                  <LoadingButton
+                    appearance="primary"
+                    isLoading={busy}
+                    isDisabled={busy}
+                    onClick={() =>
+                      void runCommand(() =>
+                        invoke('acceptInvite', {
+                          collabId: view.collabId,
+                          actAs: effectiveActAs,
+                        }),
+                      )
+                    }
+                  >
+                    Accept
+                  </LoadingButton>
+                ) : null}
+                {view.canDecline ? (
+                  <LoadingButton
+                    appearance="danger"
+                    isLoading={busy}
+                    isDisabled={busy}
+                    onClick={() =>
+                      void runCommand(() =>
+                        invoke('declineInvite', {
+                          collabId: view.collabId,
+                          actAs: effectiveActAs,
+                        }),
+                      )
+                    }
+                  >
+                    Decline
+                  </LoadingButton>
+                ) : null}
+              </Inline>
+            ) : null}
+
+            {view.phase !== 'none' && view.canWithdraw ? (
+              <Inline>
+                <LoadingButton
+                  appearance="subtle"
+                  spacing="compact"
+                  isLoading={busy}
+                  isDisabled={busy}
+                  onClick={() =>
+                    void runCommand(() =>
+                      invoke('withdraw', {
+                        collabId: view.collabId,
+                        actAs: effectiveActAs,
+                      }),
+                    )
+                  }
+                >
+                  Withdraw
+                </LoadingButton>
+              </Inline>
+            ) : null}
+          </Stack>
+        </Box>
+
+        {error !== null ? (
+          <SectionMessage appearance="error" title="Action failed">
+            <Text>{error}</Text>
+          </SectionMessage>
+        ) : null}
+
+        <StartBreakoutCard
+          isOpen={showStart}
+          allowed={startAllowed}
+          budget={view.budget}
+          busy={busy}
+          personas={personas}
+          onStart={handleStart}
+          onClose={() => setShowStart(false)}
+        />
+
+        {view.phase !== 'none' ? (
+          <SeatStatusBar
+            view={view}
+            actAs={effectiveActAs}
+            busy={busy}
+            onSwitchSeat={(seat) => {
+              setSeen(null);
+              setActAs(seat);
+            }}
+          />
+        ) : null}
+
+        {view.phase === 'briefing' ||
+        view.phase === 'sealing' ||
+        view.phase === 'reviewing' ||
+        view.phase === 'escalated' ||
+        view.phase === 'recording' ||
+        view.phase === 'closed' ? (
+          <BriefSection
+            view={view}
+            canEditBrief={view.phase === 'briefing' && view.canEditBrief}
+            canApprove={view.phase === 'briefing' && view.canApprove}
+            removedIds={removedIds}
+            busy={busy}
+            onToggleRemove={handleToggleRemove}
+            onApprove={() =>
+              void runCommand(() =>
+                invoke('approveBrief', {
+                  collabId: view.collabId,
+                  actAs: effectiveActAs,
+                  removedObjectIds: removedIds,
+                }),
+              )
+            }
+          />
+        ) : null}
+
+        {view.phase === 'sealing' ? (
+          <SectionMessage appearance="information" title="Sealed positions in progress">
+            <Text>
+              Neither side can see the other&apos;s position until both agents finish sealing. This
+              panel updates live when the round reveals.
             </Text>
-          ))}
-          <Inline space="space.100" shouldWrap>
-            {view.turns.flatMap((turn) =>
-              turn.canSeeInputs && turn.seat !== null
-                ? [
-                    <Button key={turn.turnId} onClick={() => showInputs(turn.turnId)}>
-                      {`What ${view.seats[turn.seat].displayName} could see (${turn.kind})`}
-                    </Button>,
-                  ]
-                : [],
+          </SectionMessage>
+        ) : null}
+
+        {view.phase === 'reviewing' ||
+        view.phase === 'escalated' ||
+        view.phase === 'recording' ||
+        view.phase === 'closed' ? (
+          <RevealedSummary view={view} />
+        ) : null}
+
+        {view.phase !== 'none' ? (
+          <TurnsAndInputsSection
+            view={view}
+            seen={seen}
+            loadingTurnId={loadingTurnId}
+            busy={busy}
+            onInspectTurn={handleInspectTurn}
+            onClearSeen={() => setSeen(null)}
+            onRetryTurn={(turnId) =>
+              void runCommand(() =>
+                invoke('retryTurn', {
+                  collabId: view.collabId,
+                  actAs: effectiveActAs,
+                  turnId,
+                }),
+              )
+            }
+            onWatchReplay={() =>
+              void runCommand(
+                () => invoke('openReplay', { collabId: view.collabId, actAs: effectiveActAs }),
+                { selectResult: true, demoSeat: effectiveActAs },
+              )
+            }
+          />
+        ) : null}
+
+        <Box xcss={cardStyles}>
+          <Stack space="space.100">
+            <Heading size="xsmall">Breakouts on this work item</Heading>
+            {view.breakouts.length === 0 ? (
+              <Text size="small" color="color.text.subtle">
+                No breakouts yet on this work item.
+              </Text>
+            ) : (
+              <Inline space="space.100" shouldWrap>
+                {view.breakouts.map((breakout) => (
+                  <Button
+                    key={breakout.collabId}
+                    spacing="compact"
+                    isSelected={view.phase !== 'none' && breakout.collabId === view.collabId}
+                    isDisabled={busy}
+                    onClick={() => handleSelectBreakout(breakout.collabId)}
+                  >
+                    {breakoutButtonLabel(breakout)}
+                  </Button>
+                ))}
+              </Inline>
             )}
-          </Inline>
-          {(seen?.objects ?? []).map((item, index) => (
-            <Text key={`${seen?.turnId ?? ''}:${index}`}>
-              {`${item.kind}: ${item.object.kind === 'object' ? item.object.title : 'private object'}`}
-            </Text>
-          ))}
-        </Stack>
-      )}
-      {view.phase !== 'none' && view.kind === 'demo' ? (
-        <ButtonGroup label="Act as">
-          <Button isSelected={actAs === 'A'} onClick={() => setActAs('A')}>
-            Act as seat A
-          </Button>
-          <Button isSelected={actAs === 'B'} onClick={() => setActAs('B')}>
-            Act as seat B
-          </Button>
-        </ButtonGroup>
-      ) : null}
-      <Heading size="xsmall">Breakouts on this work item</Heading>
-      <Inline space="space.100" shouldWrap>
-        {view.breakouts.map((breakout) => (
-          <Button
-            key={breakout.collabId}
-            isSelected={breakout.collabId === collabId}
-            onClick={() => setCollabId(breakout.collabId)}
-          >
-            {`${breakout.phase}${breakout.replayed ? ' (recorded run)' : ''}`}
-          </Button>
-        ))}
-      </Inline>
-    </Stack>
+          </Stack>
+        </Box>
+      </Stack>
+    </Box>
   );
 };
 
