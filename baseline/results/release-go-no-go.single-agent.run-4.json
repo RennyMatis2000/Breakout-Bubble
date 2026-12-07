@@ -1,0 +1,23 @@
+{
+  "scenarioId": "release-go-no-go",
+  "arm": "single-agent",
+  "runIndex": 4,
+  "recordedAt": "2026-12-07T18:54:50.282Z",
+  "route": "groq",
+  "model": "openai/gpt-oss-120b",
+  "tokensIn": 1145,
+  "tokensOut": 509,
+  "plantedGapIds": ["rel-gap-truncation", "rel-gap-memory", "rel-gap-rollback", "rel-gap-webinar"],
+  "caughtGapIds": ["rel-gap-truncation", "rel-gap-memory", "rel-gap-rollback", "rel-gap-webinar"],
+  "citedSeedKeys": [
+    "rel-alex-card",
+    "rel-alex-hist-gate",
+    "rel-csv-bug",
+    "rel-csv-comment",
+    "rel-rollback-plan",
+    "rel-sam-hist-silent",
+    "rel-staging-private",
+    "rel-webinar-plan"
+  ],
+  "echoDetected": false
+}

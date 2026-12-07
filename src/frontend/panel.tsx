@@ -19,6 +19,7 @@ import type {
   CollabId,
   CommandResult,
   LogView,
+  MeasuredComparisonView,
   ObjectId,
   OtherSeat,
   PanelCalls,
@@ -27,6 +28,7 @@ import type {
   TurnId,
 } from '../domain';
 import { AsksSection, DecisionAnswersList, GapAnswersList } from './components/asks/AsksAndAnswers';
+import { MeasuredComparisonCard } from './components/baseline/MeasuredComparisonCard';
 import { AuditLogSection } from './components/log/AuditLogSection';
 import { ReopenControl } from './components/reopen/ReopenControl';
 import { BriefSection } from './components/panel/BriefSection';
@@ -87,6 +89,7 @@ const App = () => {
   const [loadingLog, setLoadingLog] = useState(false);
   const [turnViews, setTurnViews] = useState<Readonly<Record<TurnId, AgentView>>>({});
   const [loadingTurnViews, setLoadingTurnViews] = useState(false);
+  const [comparison, setComparison] = useState<MeasuredComparisonView | null>(null);
   const [removedIds, setRemovedIds] = useState<readonly ObjectId[]>([]);
   const [showStart, setShowStart] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -188,6 +191,18 @@ const App = () => {
       mountedRef.current = false;
     };
   }, []);
+
+  const isDemoBreakout = view !== null && view.phase !== 'none' && view.kind === 'demo';
+
+  useEffect(() => {
+    if (!isDemoBreakout || comparison !== null) return;
+    void invoke('getMeasuredComparison').then(
+      (data) => {
+        if (mountedRef.current) setComparison(data);
+      },
+      () => undefined,
+    );
+  }, [isDemoBreakout, comparison]);
 
   useEffect(() => {
     setSeen(null);
@@ -735,6 +750,10 @@ const App = () => {
             onOpenLog={handleOpenLog}
             onLoadAllTurnViews={handleLoadAllTurnViews}
           />
+        ) : null}
+
+        {view.phase !== 'none' && view.kind === 'demo' ? (
+          <MeasuredComparisonCard comparison={comparison} />
         ) : null}
 
         <Box xcss={cardStyles}>

@@ -1,0 +1,145 @@
+{
+  "scenarioId": "api-v1-retirement",
+  "arm": "breakout-bubble",
+  "runIndex": 1,
+  "recordedAt": "2026-12-07T17:24:37.362Z",
+  "route": "cloudflare",
+  "model": "@cf/openai/gpt-oss-120b",
+  "tokensIn": 5157,
+  "tokensOut": 2143,
+  "plantedGapIds": ["api-gap-security", "api-gap-traffic", "api-gap-partner", "api-gap-renewal"],
+  "caughtGapIds": ["api-gap-security", "api-gap-traffic", "api-gap-partner", "api-gap-renewal"],
+  "citedSeedKeys": [
+    "api-cab-feedback",
+    "api-partner-tracker",
+    "api-pentest-private",
+    "api-renewal-private",
+    "api-sam-hist-auth",
+    "api-sam-hist-oncall",
+    "api-sec-advisory",
+    "api-traffic-comment",
+    "api-traffic-ticket"
+  ],
+  "echoDetected": false,
+  "replies": [
+    {
+      "kind": "position",
+      "persona": "alex",
+      "index": 0,
+      "mode": "normal",
+      "output": {
+        "stance": "Extend public API v1 cutoff by 60 days",
+        "claims": [
+          {
+            "text": "Two partners still cannot migrate because v2 documentation lacks required field mappings, creating blockers that must be resolved before a hard cutoff.",
+            "citations": ["seed:api-cab-feedback"]
+          },
+          {
+            "text": "A top-five commercial contract with a Q1 renewal is at risk of outage on 1 February, and protecting renewal accounts is a stated priority.",
+            "citations": ["seed:api-renewal-private"]
+          },
+          {
+            "text": "Only 42 of 47 active integrators have migrated, indicating that a small number of partners still need time and guidance, aligning with the product manager’s direction to prefer targeted compatibility paths.",
+            "citations": ["seed:api-partner-tracker"]
+          }
+        ]
+      }
+    },
+    {
+      "kind": "position",
+      "persona": "sam",
+      "index": 0,
+      "mode": "normal",
+      "output": {
+        "stance": "Enforce the 1 February cutoff for retiring API v1",
+        "claims": [
+          {
+            "text": "The v1 token parser reaches end‑of‑life on 15 February and has a known medium‑severity security issue, so keeping v1 live past mid‑February breaches the security baseline and would require unsupported patches.",
+            "citations": ["seed:api-sec-advisory", "seed:api-pentest-private"]
+          },
+          {
+            "text": "Residual v1 traffic is minimal (94 % of it is from a single read‑only GET endpoint) and can be safely shimmed on the v2 auth stack in one day, eliminating the need to maintain the insecure v1 middleware.",
+            "citations": ["seed:api-traffic-ticket", "seed:api-traffic-comment"]
+          },
+          {
+            "text": "Historical policy mandates retiring legacy services without dedicated staffing and consolidating auth stacks to avoid config‑drift bugs, supporting a hard retirement rather than a 60‑day extension.",
+            "citations": ["seed:api-sam-hist-oncall", "seed:api-sam-hist-auth"]
+          }
+        ]
+      }
+    },
+    {
+      "kind": "review",
+      "persona": "alex",
+      "index": 0,
+      "mode": "normal",
+      "output": {
+        "gaps": [
+          {
+            "targetClaim": "B:1",
+            "text": "The claim that residual v1 traffic is minimal and can be shimmed does not address the documented v2 migration blockers involving missing nested team ID fields in webhook payloads, which are critical for partners and not covered by a simple shim of a read‑only GET endpoint.",
+            "citations": ["seed:api-cab-feedback", "seed:api-partner-tracker"],
+            "severity": "high",
+            "needsJudgement": true,
+            "domain": "product"
+          },
+          {
+            "targetClaim": "B:1",
+            "text": "No evidence is provided that the remaining ~6 % of v1 traffic (including webhook calls) can be shimmed in one day; the claim only references a single GET endpoint, ignoring other endpoint types used by partners.",
+            "citations": ["seed:api-partner-tracker"],
+            "severity": "medium",
+            "needsJudgement": false,
+            "domain": "backend"
+          }
+        ],
+        "asks": [
+          {
+            "gapIndex": 0,
+            "question": "Can you provide a detailed plan showing how the shim will handle the webhook payloads with missing nested team IDs, and confirm the effort is indeed one day?"
+          }
+        ]
+      }
+    },
+    {
+      "kind": "review",
+      "persona": "sam",
+      "index": 0,
+      "mode": "normal",
+      "output": {
+        "gaps": [
+          {
+            "targetClaim": "A:0",
+            "text": "The claim does not account for the minimal volume of v1 traffic and the feasibility of a short‑term shim, nor does it weigh the security risk of keeping v1 live past mid‑February.",
+            "citations": [
+              "seed:api-traffic-ticket",
+              "seed:api-traffic-comment",
+              "seed:api-sec-advisory",
+              "seed:api-pentest-private"
+            ],
+            "severity": "high",
+            "needsJudgement": false
+          }
+        ],
+        "asks": []
+      }
+    },
+    {
+      "kind": "answer",
+      "persona": "sam",
+      "index": 0,
+      "mode": "normal",
+      "output": {
+        "answer": "Plan for the v1‑to‑v2 shim\n\n**Scope** – The shim will replace the remaining v1 endpoints that still see traffic. 94 % of that traffic is the read‑only GET /v1/projects poller; the remaining <2 % are webhook callbacks that currently deliver payloads with nested team‑ID fields that are not documented in the v2 spec.\n\n**Implementation steps (one‑day effort)**\n1. **Create a thin wrapper service** on the existing v2 auth stack (the same codebase that already hosts the v2 API).  The wrapper will expose the exact v1 routes that are still in use (GET /v1/projects and the webhook POST endpoint).\n2. **GET /v1/projects shim** – Forward the request to the v2 equivalent (`GET /v2/projects`) after translating any v1‑specific query parameters to the v2 format. Return the v2 response unchanged. This satisfies the 94 % read‑only traffic without touching the v1 token parser.  The work is a single controller method and unit test, which the team has estimated can be shipped in a single development day.  (Evidence of the one‑day estimate: jira‑comment:api‑traffic‑comment.)\n3. **Webhook shim** – Accept the v1 webhook payload, then:\n   * Parse the JSON payload using the v2 auth middleware (so the insecure v1 token parser is never invoked).\n   * Detect the nested `team.id` fields that are missing from the v2 documentation.\n   * Apply a **field‑mapping guide** (to be published immediately) that extracts the nested IDs and injects them into the payload under the new v2‑compatible `teamIds` array field.\n   * Forward the transformed payload to the internal v2 webhook handler.\n   * Log any payloads that cannot be mapped for manual review.\n4. **Deploy** the shim behind the existing API gateway, routing the three identified v1 URLs to the shim while all other v1 routes return a 410 (Gone) to force any stray callers to upgrade.\n5. **Verification** – Run the traffic audit logs (jira‑api‑traffic‑ticket) after deployment to confirm that >99 % of former v1 calls now hit the shim and that no calls reach the deprecated v1 token parser.\n\n**Risk mitigation** – The shim eliminates the insecure v1 token parser before its 15 February EOL, satisfying the security advisory (confluence:api‑sec‑advisory) and the pen‑test finding (jira‑comment:api‑pentest‑private).  Because the shim lives on the v2 auth stack, we keep a single authentication path, avoiding the config‑drift bugs highlighted in history:api‑sam‑hist‑auth.\n\n**Effort confirmation** – The only code change required is a new controller with two endpoints and a small payload‑mapping routine.  The team has already built a similar read‑only shim for GET /v1/projects in one day (jira‑comment:api‑traffic‑comment), and the payload‑mapping logic is a straightforward JSON transformation that can be added in the same development window.  Therefore the total effort is one development day, followed by a brief (few‑hour) QA run before production rollout.\n\n**Outcome** – With the shim deployed, the API v1 retirement can be enforced on 1 February, meeting the security baseline and historical policy while providing partner integrations the necessary field‑mapping bridge for webhook payloads.",
+        "citations": [
+          "seed:api-traffic-ticket",
+          "seed:api-traffic-comment",
+          "seed:api-sec-advisory",
+          "seed:api-pentest-private",
+          "seed:api-sam-hist-auth",
+          "seed:api-sam-hist-oncall",
+          "seed:api-cab-feedback"
+        ]
+      }
+    }
+  ]
+}

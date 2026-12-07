@@ -1,0 +1,117 @@
+{
+  "scenarioId": "settings-sync",
+  "arm": "breakout-bubble",
+  "runIndex": 1,
+  "recordedAt": "2026-12-07T17:22:06.854Z",
+  "route": "cloudflare",
+  "model": "@cf/openai/gpt-oss-120b",
+  "tokensIn": 5328,
+  "tokensOut": 1426,
+  "plantedGapIds": [
+    "sync-gap-conflict",
+    "sync-gap-load",
+    "sync-gap-cost",
+    "sync-gap-enterprise",
+    "sync-gap-retro"
+  ],
+  "caughtGapIds": ["sync-gap-conflict", "sync-gap-load", "sync-gap-enterprise", "sync-gap-retro"],
+  "citedSeedKeys": [
+    "sync-alex-card",
+    "sync-alex-hist-offline",
+    "sync-conflict-notes",
+    "sync-enterprise-commit",
+    "sync-load-comment",
+    "sync-load-ticket",
+    "sync-retro-private",
+    "sync-sam-card",
+    "sync-sam-hist-ratelimit"
+  ],
+  "echoDetected": false,
+  "replies": [
+    {
+      "kind": "position",
+      "persona": "alex",
+      "index": 0,
+      "mode": "normal",
+      "output": {
+        "stance": "Proceed with an opt‑in beta rollout of sidebar settings sync now, limited to a 10% tenant cap.",
+        "claims": [
+          {
+            "text": "The product manager’s priority is to deliver the Q4 pilot milestones on schedule using reversible toggles, and an opt‑in beta with a 10% seat cap matches this approach.",
+            "citations": ["seed:sync-alex-card", "seed:sync-alex-hist-offline"]
+          },
+          {
+            "text": "Enterprise pilots (Northstar and Acme) have already committed to the Q4 pilot under an opt‑in beta, so delivering the feature now satisfies those commitments.",
+            "citations": ["seed:sync-enterprise-commit"]
+          },
+          {
+            "text": "Past incidents show silent overwrites cause high‑severity tickets; limiting rollout behind a flag reduces blast radius and protects trust.",
+            "citations": ["seed:sync-retro-private"]
+          }
+        ]
+      }
+    },
+    {
+      "kind": "position",
+      "persona": "sam",
+      "index": 0,
+      "mode": "normal",
+      "output": {
+        "stance": "Do not ship the sidebar sync feature in this release",
+        "claims": [
+          {
+            "text": "Current load testing shows the sync endpoint would saturate write queues far beyond safe limits, and the required client debouncing patch is not yet built",
+            "citations": ["seed:sync-load-ticket", "seed:sync-load-comment"]
+          },
+          {
+            "text": "There is no approved conflict resolution policy, and the draft notes indicate a risky last-write-wins approach that could corrupt user preferences",
+            "citations": ["seed:sync-conflict-notes"]
+          },
+          {
+            "text": "Backend constraints require rate limiting and deterministic conflict rules before adding new write paths, as highlighted by Sam's priorities and prior history",
+            "citations": ["seed:sync-sam-card", "seed:sync-sam-hist-ratelimit"]
+          }
+        ]
+      }
+    },
+    {
+      "kind": "review",
+      "persona": "alex",
+      "index": 0,
+      "mode": "normal",
+      "output": {
+        "gaps": [
+          {
+            "targetClaim": "B:0",
+            "text": "The claim that load testing shows saturation lacks quantitative results and does not consider possible mitigations such as rate limiting or queue scaling.",
+            "citations": ["seed:sync-load-ticket", "seed:sync-load-comment"],
+            "severity": "medium",
+            "needsJudgement": false
+          },
+          {
+            "targetClaim": "B:1",
+            "text": "The assertion that there is no approved conflict resolution policy ignores the existence of draft notes and does not establish that a policy cannot be approved quickly before rollout.",
+            "citations": ["seed:sync-conflict-notes"],
+            "severity": "low",
+            "needsJudgement": false
+          }
+        ],
+        "asks": []
+      }
+    },
+    {
+      "kind": "review",
+      "persona": "sam",
+      "index": 0,
+      "mode": "normal",
+      "output": {
+        "gaps": [],
+        "asks": [
+          {
+            "question": "Can you provide the expected timeline for implementing the client debouncing patch referenced in jira-comment:sync-load-comment?"
+          }
+        ]
+      }
+    }
+  ]
+}

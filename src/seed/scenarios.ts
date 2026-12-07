@@ -372,7 +372,7 @@ const releaseGoNoGo: Scenario = {
       card: {
         seedKey: 'rel-alex-card',
         title: "Alex's agent card (Release go/no-go)",
-        body: 'Role: Product manager. Priorities: land high-visibility customer launches on schedule, keep release notes honest, and ship healthy core features when an isolated defect can be gated. Constraints: Monday customer webinar demos the new 2.14 dashboard filters. Direction: prefer gating a broken secondary flow over slipping the entire release train.',
+        body: 'Role: Product manager. Priorities: keep committed launch dates dependable, publish clear customer release notes, and preserve momentum on validated core work. Constraints: external broadcast timelines require fixed readiness checkpoints. Direction: isolate non-critical defects behind toggles rather than holding an entire train.',
       },
       history: [
         {
@@ -404,7 +404,7 @@ const releaseGoNoGo: Scenario = {
       card: {
         seedKey: 'rel-sam-card',
         title: "Sam's agent card (Release go/no-go)",
-        body: 'Role: Back-end lead. Priorities: never ship silent data corruption, protect shared worker pools from memory leaks, and keep every production release cleanly reversible. Constraints: 2.14 carries a forward-only database migration with no automatic rollback. Direction: block release whenever a known bug drops rows silently or risks worker outages.',
+        body: 'Role: Back-end lead. Priorities: safeguard output integrity, keep production compute headroom healthy, and require clean recovery paths on every ship. Constraints: high-risk cutovers require proven operational safety before go-live. Direction: pause rollout whenever an unresolved defect threatens correctness or platform stability.',
       },
       history: [
         {
@@ -419,12 +419,12 @@ const releaseGoNoGo: Scenario = {
         },
         {
           seedKey: 'rel-sam-hist-migrations',
-          title: 'Require extra soak time on forward-only schema releases',
+          title: 'Require extra soak time on one-way data upgrades',
           workItemSeedKey: 'rel-csv-bug',
           participants: ['sam', 'Priya'],
           owner: 'sam',
-          outcome: 'Run 24-hour staging soak before irreversible DB migrations',
-          reason: 'Rolling back forward-only migrations required 4 hours of manual DBA work.',
+          outcome: 'Run 24-hour canary validation before non-reversible table changes',
+          reason: 'Recovering a broken billing upgrade took half a day of operator intervention.',
           decidedAt: '2026-11-20T01:10:00.000Z',
         },
       ],

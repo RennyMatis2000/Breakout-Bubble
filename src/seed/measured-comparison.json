@@ -1,0 +1,65 @@
+{
+  "measuredAt": "2026-12-07T19:04:34.120Z",
+  "rows": [
+    {
+      "scenarioId": "settings-sync",
+      "arm": "breakout-bubble",
+      "runs": 5,
+      "plantedGaps": 5,
+      "meanGapsCaught": 4.4,
+      "meanTokens": 6969,
+      "route": "cloudflare",
+      "model": "@cf/openai/gpt-oss-120b"
+    },
+    {
+      "scenarioId": "settings-sync",
+      "arm": "single-agent",
+      "runs": 5,
+      "plantedGaps": 5,
+      "meanGapsCaught": 5,
+      "meanTokens": 1483,
+      "route": "cloudflare",
+      "model": "@cf/openai/gpt-oss-120b"
+    },
+    {
+      "scenarioId": "api-v1-retirement",
+      "arm": "breakout-bubble",
+      "runs": 5,
+      "plantedGaps": 4,
+      "meanGapsCaught": 4,
+      "meanTokens": 6448,
+      "route": "cloudflare",
+      "model": "@cf/openai/gpt-oss-120b"
+    },
+    {
+      "scenarioId": "api-v1-retirement",
+      "arm": "single-agent",
+      "runs": 5,
+      "plantedGaps": 4,
+      "meanGapsCaught": 4,
+      "meanTokens": 1663,
+      "route": "cloudflare",
+      "model": "@cf/openai/gpt-oss-120b"
+    },
+    {
+      "scenarioId": "release-go-no-go",
+      "arm": "breakout-bubble",
+      "runs": 5,
+      "plantedGaps": 4,
+      "meanGapsCaught": 4,
+      "meanTokens": 7248,
+      "route": "groq",
+      "model": "openai/gpt-oss-120b"
+    },
+    {
+      "scenarioId": "release-go-no-go",
+      "arm": "single-agent",
+      "runs": 5,
+      "plantedGaps": 4,
+      "meanGapsCaught": 4,
+      "meanTokens": 1666,
+      "route": "groq",
+      "model": "openai/gpt-oss-120b"
+    }
+  ]
+}

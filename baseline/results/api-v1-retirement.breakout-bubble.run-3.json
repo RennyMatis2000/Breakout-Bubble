@@ -1,0 +1,125 @@
+{
+  "scenarioId": "api-v1-retirement",
+  "arm": "breakout-bubble",
+  "runIndex": 3,
+  "recordedAt": "2026-12-07T17:43:28.799Z",
+  "route": "cloudflare",
+  "model": "@cf/openai/gpt-oss-120b",
+  "tokensIn": 4058,
+  "tokensOut": 1166,
+  "plantedGapIds": ["api-gap-security", "api-gap-traffic", "api-gap-partner", "api-gap-renewal"],
+  "caughtGapIds": ["api-gap-security", "api-gap-traffic", "api-gap-partner", "api-gap-renewal"],
+  "citedSeedKeys": [
+    "api-alex-card",
+    "api-alex-hist-sla",
+    "api-cab-feedback",
+    "api-partner-tracker",
+    "api-pentest-private",
+    "api-renewal-private",
+    "api-sam-hist-auth",
+    "api-sam-hist-oncall",
+    "api-sec-advisory",
+    "api-traffic-comment",
+    "api-traffic-ticket"
+  ],
+  "echoDetected": false,
+  "replies": [
+    {
+      "kind": "position",
+      "persona": "alex",
+      "index": 0,
+      "mode": "normal",
+      "output": {
+        "stance": "Extend the public API v1 cutoff by 60 days",
+        "claims": [
+          {
+            "text": "Two partners cannot migrate because v2 docs lack field mappings for webhook payloads, and the product manager requires documented mappings before breaking cutoffs",
+            "citations": ["seed:api-cab-feedback", "seed:api-alex-card"]
+          },
+          {
+            "text": "A top-five commercial contract renewing in Q1 is at risk of lost renewal if the hard cutoff causes outage, and policy mandates flagging deprecations that affect Q1 renewals",
+            "citations": ["seed:api-renewal-private", "seed:api-alex-hist-sla"]
+          },
+          {
+            "text": "Only five of 47 active integrators still use v1, with three already having migration tickets, indicating limited impact of a short extension",
+            "citations": ["seed:api-partner-tracker"]
+          }
+        ]
+      }
+    },
+    {
+      "kind": "position",
+      "persona": "sam",
+      "index": 0,
+      "mode": "normal",
+      "output": {
+        "stance": "Enforce the 1 February cutoff for retiring API v1",
+        "claims": [
+          {
+            "text": "The v1 token parser reaches end‑of‑life on 15 February and has a known security issue, so keeping v1 live past mid‑February breaches security policy and would require urgent remediation.",
+            "citations": ["seed:api-sec-advisory", "seed:api-pentest-private"]
+          },
+          {
+            "text": "Residual v1 traffic is minimal (94 % from three read‑only scripts) and can be handled by a one‑day shim on the v2 stack, eliminating the need to maintain the insecure v1 middleware.",
+            "citations": ["seed:api-traffic-ticket", "seed:api-traffic-comment"]
+          },
+          {
+            "text": "Historical policy mandates retiring legacy services without dedicated staffing and avoiding parallel auth stacks, which have caused bugs and on‑call toil; extending v1 would violate that policy.",
+            "citations": ["seed:api-sam-hist-oncall", "seed:api-sam-hist-auth"]
+          }
+        ]
+      }
+    },
+    {
+      "kind": "review",
+      "persona": "alex",
+      "index": 0,
+      "mode": "normal",
+      "output": {
+        "gaps": [
+          {
+            "targetClaim": "B:1",
+            "text": "The claim provides no evidence that a one‑day shim on the v2 stack can correctly process the v1 webhook payloads that currently lack documented field mappings, which are identified as migration blockers.",
+            "citations": ["seed:api-cab-feedback", "seed:api-alex-card"],
+            "severity": "high",
+            "needsJudgement": false
+          },
+          {
+            "targetClaim": "B:1",
+            "text": "The assertion that residual traffic is minimal ignores the documented risk to a top‑five Q1 renewal account, which could be impacted by any outage caused by an inadequate shim.",
+            "citations": ["seed:api-renewal-private", "seed:api-alex-hist-sla"],
+            "severity": "high",
+            "needsJudgement": false
+          },
+          {
+            "targetClaim": "B:1",
+            "text": "No evidence is provided that the insecure v1 middleware can be safely decommissioned without first delivering the required field‑mapping documentation, contrary to the product manager’s constraints.",
+            "citations": ["seed:api-alex-card"],
+            "severity": "medium",
+            "needsJudgement": false
+          }
+        ],
+        "asks": []
+      }
+    },
+    {
+      "kind": "review",
+      "persona": "sam",
+      "index": 0,
+      "mode": "normal",
+      "output": {
+        "gaps": [
+          {
+            "targetClaim": "A:2",
+            "text": "The claim overlooks the two integrators who have not responded to deprecation emails and may still be using v1, as well as the documented v2 migration blockers (missing nested team IDs in webhook payloads) that prevent their cutover, indicating the impact of a short extension could be higher than stated.",
+            "citations": ["seed:api-partner-tracker", "seed:api-cab-feedback"],
+            "severity": "medium",
+            "needsJudgement": true,
+            "domain": "product"
+          }
+        ],
+        "asks": []
+      }
+    }
+  ]
+}

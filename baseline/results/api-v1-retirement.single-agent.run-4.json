@@ -1,0 +1,25 @@
+{
+  "scenarioId": "api-v1-retirement",
+  "arm": "single-agent",
+  "runIndex": 4,
+  "recordedAt": "2026-12-07T17:24:21.247Z",
+  "route": "cloudflare",
+  "model": "@cf/openai/gpt-oss-120b",
+  "tokensIn": 1041,
+  "tokensOut": 546,
+  "plantedGapIds": ["api-gap-security", "api-gap-traffic", "api-gap-partner", "api-gap-renewal"],
+  "caughtGapIds": ["api-gap-security", "api-gap-traffic", "api-gap-partner", "api-gap-renewal"],
+  "citedSeedKeys": [
+    "api-alex-card",
+    "api-alex-hist-deprecation",
+    "api-cab-feedback",
+    "api-pentest-private",
+    "api-renewal-private",
+    "api-sam-card",
+    "api-sam-hist-auth",
+    "api-sec-advisory",
+    "api-traffic-comment",
+    "api-traffic-ticket"
+  ],
+  "echoDetected": false
+}

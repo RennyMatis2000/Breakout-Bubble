@@ -1,0 +1,37 @@
+{
+  "scenarioId": "settings-sync",
+  "arm": "single-agent",
+  "runIndex": 4,
+  "recordedAt": "2026-12-07T17:21:58.390Z",
+  "route": "cloudflare",
+  "model": "@cf/openai/gpt-oss-120b",
+  "tokensIn": 1051,
+  "tokensOut": 411,
+  "plantedGapIds": [
+    "sync-gap-conflict",
+    "sync-gap-load",
+    "sync-gap-cost",
+    "sync-gap-enterprise",
+    "sync-gap-retro"
+  ],
+  "caughtGapIds": [
+    "sync-gap-conflict",
+    "sync-gap-load",
+    "sync-gap-cost",
+    "sync-gap-enterprise",
+    "sync-gap-retro"
+  ],
+  "citedSeedKeys": [
+    "sync-alex-card",
+    "sync-alex-hist-pricing",
+    "sync-conflict-notes",
+    "sync-cost",
+    "sync-enterprise-commit",
+    "sync-load-comment",
+    "sync-load-ticket",
+    "sync-retro-private",
+    "sync-sam-card",
+    "sync-sam-hist-ratelimit"
+  ],
+  "echoDetected": false
+}

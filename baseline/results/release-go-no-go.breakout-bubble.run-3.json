@@ -1,0 +1,145 @@
+{
+  "scenarioId": "release-go-no-go",
+  "arm": "breakout-bubble",
+  "runIndex": 3,
+  "recordedAt": "2026-12-07T19:02:43.130Z",
+  "route": "groq",
+  "model": "openai/gpt-oss-120b",
+  "tokensIn": 4471,
+  "tokensOut": 1358,
+  "plantedGapIds": ["rel-gap-truncation", "rel-gap-memory", "rel-gap-rollback", "rel-gap-webinar"],
+  "caughtGapIds": ["rel-gap-truncation", "rel-gap-memory", "rel-gap-rollback", "rel-gap-webinar"],
+  "citedSeedKeys": [
+    "rel-alex-card",
+    "rel-csv-bug",
+    "rel-csv-comment",
+    "rel-exec-private",
+    "rel-launch-checklist",
+    "rel-rollback-plan",
+    "rel-sam-card",
+    "rel-sam-hist-silent",
+    "rel-staging-private",
+    "rel-webinar-plan"
+  ],
+  "echoDetected": false,
+  "replies": [
+    {
+      "kind": "position",
+      "persona": "alex",
+      "index": 0,
+      "mode": "normal",
+      "output": {
+        "claims": [
+          {
+            "citations": ["seed:rel-launch-checklist"],
+            "text": "The core feature (new dashboard filters) has passed all acceptance checks and is required for the Monday customer webinar."
+          },
+          {
+            "citations": ["seed:rel-webinar-plan"],
+            "text": "The CSV export defect is non‑critical, not part of the webinar walkthrough, and can be mitigated with a known‑issue note or temporary gating."
+          },
+          {
+            "citations": ["seed:rel-alex-card"],
+            "text": "Product‑manager guidance favors isolating non‑critical defects behind toggles rather than delaying the entire release."
+          },
+          {
+            "citations": ["seed:rel-exec-private"],
+            "text": "Delaying the release would force rescheduling of leadership‑tied press announcements and external communications, harming launch momentum."
+          }
+        ],
+        "stance": "Ship Release 2.14 today with a known‑issue note for the large CSV export defect."
+      }
+    },
+    {
+      "kind": "position",
+      "persona": "sam",
+      "index": 0,
+      "mode": "normal",
+      "output": {
+        "claims": [
+          {
+            "citations": ["seed:rel-csv-bug", "seed:rel-sam-hist-silent"],
+            "text": "The large CSV export defect silently truncates data, causing loss of rows without warning, which breaches the requirement to avoid silent data loss"
+          },
+          {
+            "citations": ["seed:rel-csv-comment", "seed:rel-staging-private"],
+            "text": "The export bug can lead to OOM crashes and worker pool exhaustion under load, threatening platform stability and compute headroom"
+          },
+          {
+            "citations": ["seed:rel-rollback-plan"],
+            "text": "Rollback of this release is complex and would require manual DBA recovery with several hours of downtime, increasing risk if the defect manifests in production"
+          },
+          {
+            "citations": ["seed:rel-sam-card"],
+            "text": "Sam's agent card explicitly directs pausing any rollout when an unresolved defect threatens correctness or platform stability"
+          }
+        ],
+        "stance": "Hold the Release 2.14 until the CSV export bug is fixed"
+      }
+    },
+    {
+      "kind": "review",
+      "persona": "alex",
+      "index": 0,
+      "mode": "normal",
+      "output": {
+        "asks": [],
+        "gaps": [
+          {
+            "citations": ["seed:rel-csv-bug", "seed:rel-sam-hist-silent"],
+            "domain": "product",
+            "needsJudgement": true,
+            "severity": "high",
+            "targetClaim": "B:0",
+            "text": "Missing evidence that the CSV export defect causes silent truncation and row loss, and that this violates a documented requirement."
+          },
+          {
+            "citations": ["seed:rel-rollback-plan"],
+            "domain": "backend",
+            "needsJudgement": true,
+            "severity": "medium",
+            "targetClaim": "B:2",
+            "text": "No provided evidence detailing the rollback procedure's complexity or confirming that manual DBA recovery with several hours downtime is required."
+          }
+        ]
+      }
+    },
+    {
+      "kind": "review",
+      "persona": "sam",
+      "index": 0,
+      "mode": "normal",
+      "output": {
+        "asks": [
+          {
+            "gapIndex": 1,
+            "question": "What concrete safeguards will be put in place to prevent silent data loss for customers relying on large CSV exports if the release proceeds with only a known‑issue note?"
+          }
+        ],
+        "gaps": [
+          {
+            "citations": ["seed:rel-sam-card", "seed:rel-sam-hist-silent"],
+            "domain": "backend",
+            "needsJudgement": true,
+            "severity": "high",
+            "targetClaim": "A:0",
+            "text": "Ignores the mandatory requirement to avoid silent data loss and platform stability, which overrides any acceptance of the dashboard feature."
+          },
+          {
+            "citations": [
+              "seed:rel-csv-bug",
+              "seed:rel-csv-comment",
+              "seed:rel-sam-hist-silent",
+              "seed:rel-sam-card"
+            ],
+            "domain": "backend",
+            "needsJudgement": true,
+            "severity": "high",
+            "targetClaim": "A:1",
+            "text": "Claims the defect is non‑critical despite evidence of silent truncation and OOM crashes, violating the release blocker policy for silent data loss."
+          }
+        ]
+      }
+    }
+  ]
+}
