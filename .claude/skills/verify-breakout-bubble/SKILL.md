@@ -247,4 +247,9 @@ PR-20 (stretch; PR-21 adds the `rovo:mcp` tools, the external-seat badge and the
 
 #### Track B
 
-Not built yet: PR-21 fills this section (stretch).
+PR-21 (stretch). `src/rovo/mcp.ts` (re-exported by `src/rovo/index.ts` as `createMcpActions`) provides the four `rovo:mcp` tool handlers (`openMcpBreakout`, `acceptMcpInvite`, `getSeatVisibleView`, `submitSeatPosition`), deriving the caller's `accountId` strictly from Forge's request context, rejecting demo personas (`alex`/`sam`), accepting plain object or JSON-stringified `reply`/`claims` shapes without echoing raw input text on errors or logs, and marking `conflict` responses with `alreadySealed: true`. `SeatStatusBar` renders the `external MCP` discovery `Lozenge` plus waiting/sealed status lines (`mcpSeatStatusLine`), and `panel.tsx` displays `mcpSealingNotice` during `sealing`. Track A wiring (`rovo:mcp` module/actions/functions in `manifest.yml` and handler exports in `src/index.ts`) requires Track A review (issue `#49`).
+
+- Unit: `npx vitest run src/rovo/mcp.test.ts src/frontend/components/panel/format.test.ts` (also covered by `npm run ci`).
+- Live (Stretch Join 3, after Track A wires `manifest.yml` + `src/index.ts` and a site/org admin enables Connected Apps MCP):
+  - Set `BB_MCP_ENABLED=1` and run `npx playwright test e2e/mcp-seat.spec.ts` on a work item with an active real MCP breakout, verifying the `external MCP` badge renders on the panel while the external client (connected to `https://mcp.atlassian.com/forge/84ef0db4-1683-48c0-92b9-f91c99262da1`) calls `get-seat-visible-view`, gets `invalid-input` on an out-of-lens citation, seals a valid position, sees the reveal live without reload, and receives `conflict` (`alreadySealed: true`) on repeat submit.
+  - Note for Devpost write-up (`plan.md`): state that an outside agent's local context (code/files) is not in the Jira/Confluence lens, so private local code reworded into a claim crosses the paraphrase check unchecked.

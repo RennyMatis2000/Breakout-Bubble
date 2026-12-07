@@ -3,6 +3,11 @@ import type { EngineApi } from '../engine';
 import { lensReads as defaultLensReads } from '../lens';
 import { createLogger } from '../log';
 import type { Logger } from '../log';
+import { accountOf, field, normalizeWorkItemKey, panelUrlFor, workItemOf } from './context';
+
+export { panelUrlFor } from './context';
+export { createMcpActions } from './mcp';
+export type { McpActionDeps, McpActionReply, McpVisibleObject, McpVisibleViewPayload } from './mcp';
 
 /** Optional dependencies for `createRovoActions`, injected in unit tests. */
 export interface RovoActionDeps {
@@ -17,36 +22,6 @@ export interface ActionReply {
   readonly data?: unknown;
 }
 
-const workItemKeyPattern = /^[A-Z][A-Z0-9_]+-\d+$/;
-const atlassianHostPattern = /^https:\/\/[a-z0-9-]+\.atlassian\.net$/i;
-
-const field = (value: unknown, key: string): unknown =>
-  typeof value === 'object' && value !== null ? (value as Record<string, unknown>)[key] : undefined;
-
-const accountOf = (context: unknown): string => {
-  const fromPrincipal = field(field(context, 'principal'), 'accountId');
-  if (typeof fromPrincipal === 'string' && fromPrincipal.trim() !== '') {
-    return fromPrincipal.trim();
-  }
-  const direct = field(context, 'accountId');
-  if (typeof direct === 'string' && direct.trim() !== '') {
-    return direct.trim();
-  }
-  throw new Error('The action carries no signed-in account.');
-};
-
-const normalizeWorkItemKey = (raw: unknown): string | null => {
-  if (typeof raw !== 'string') return null;
-  const normalized = raw.trim().toUpperCase();
-  return workItemKeyPattern.test(normalized) ? normalized : null;
-};
-
-const workItemOf = (payload: unknown): string | null => {
-  const fromInput = normalizeWorkItemKey(field(payload, 'workItemKey'));
-  if (fromInput !== null) return fromInput;
-  return normalizeWorkItemKey(field(field(field(payload, 'context'), 'jira'), 'issueKey'));
-};
-
 const inviteeOf = (payload: unknown): OtherSeat | null => {
   const invitee = field(payload, 'invitee');
   if (typeof invitee !== 'string') return null;
@@ -56,24 +31,6 @@ const inviteeOf = (payload: unknown): OtherSeat | null => {
   if (lower === 'alex' || lower === 'sam') return { kind: 'persona', persona: lower };
   if (/\s/.test(trimmed)) return null;
   return { kind: 'account', accountId: trimmed };
-};
-
-const trustedSiteOrigin = (context: unknown): string | null => {
-  const raw = field(context, 'siteUrl');
-  if (typeof raw !== 'string' || raw.trim() === '') return null;
-  try {
-    const origin = new URL(raw.trim()).origin;
-    return atlassianHostPattern.test(origin) ? origin : null;
-  } catch {
-    return null;
-  }
-};
-
-/** Builds the work item's Breakout Bubble panel URL from trusted context or as a relative Jira path. */
-export const panelUrlFor = (workItemKey: string, context?: unknown): string => {
-  const origin = trustedSiteOrigin(context);
-  const path = `/browse/${workItemKey}`;
-  return origin === null ? path : `${origin}${path}`;
 };
 
 /** Maps a breakout `Phase` to its plain-language next step for Rovo chat responses. */

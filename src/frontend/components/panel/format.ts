@@ -11,6 +11,7 @@ import type {
   Phase,
   SealingView,
   SeatId,
+  SeatView,
   SeenObjectView,
   Severity,
   TurnStatus,
@@ -151,6 +152,31 @@ export const cardStatusLine = (displayName: string, status: CardStatus | null): 
     case null:
       return `${displayName}: agent card not read yet.`;
   }
+};
+
+/** Status subtitle for an external MCP seat (`null` for persona or built-in account seats). */
+export const mcpSeatStatusLine = (
+  seat: Pick<SeatView, 'kind' | 'displayName'>,
+  sealed: boolean | null,
+): string | null => {
+  if (seat.kind !== 'mcp') return null;
+  if (sealed === false) {
+    return `${seat.displayName}: waiting for external MCP client to submit sealed position.`;
+  }
+  if (sealed === true) {
+    return `${seat.displayName}: external MCP position sealed (review runs on app models).`;
+  }
+  return `${seat.displayName}: external MCP seat (position submitted by outside client; review runs on app models).`;
+};
+
+/** Sealing-phase guidance listing any external MCP seats still waiting to submit a position. */
+export const mcpSealingNotice = (view: Pick<SealingView, 'seats' | 'sealed'>): string | null => {
+  const pending = (['A', 'B'] as const).filter(
+    (seatId) => view.seats[seatId].kind === 'mcp' && !view.sealed[seatId],
+  );
+  if (pending.length === 0) return null;
+  const names = pending.map((seatId) => `${view.seats[seatId].displayName} (Seat ${seatId})`);
+  return `Waiting for external MCP submission from ${names.join(' and ')}. No built-in position turn runs for an MCP seat; connect your MCP client to call get-seat-visible-view and submit-seat-position.`;
 };
 
 /** Semantic lozenge appearance for a turn status. */

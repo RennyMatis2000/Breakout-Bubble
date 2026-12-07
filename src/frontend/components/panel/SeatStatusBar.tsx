@@ -1,7 +1,7 @@
 import React from 'react';
 import { Box, Button, ButtonGroup, Inline, Lozenge, Stack, Text, xcss } from '@forge/react';
 import type { CollabBase, SeatId } from '../../../domain';
-import { cardStatusLine } from './format';
+import { cardStatusLine, mcpSeatStatusLine } from './format';
 
 const seatRowStyles = xcss({
   backgroundColor: 'elevation.surface.sunken',
@@ -16,12 +16,13 @@ const seatRowStyles = xcss({
 export interface SeatStatusBarProps {
   readonly view: CollabBase;
   readonly actAs: SeatId | null;
+  readonly sealed?: Readonly<Record<SeatId, boolean>>;
   readonly busy: boolean;
   readonly onSwitchSeat: (seat: SeatId) => void;
 }
 
-/** Shows both seats, their agent-card statuses, and the demo persona switcher (never shown on real breakouts). */
-export const SeatStatusBar = ({ view, actAs, busy, onSwitchSeat }: SeatStatusBarProps) => {
+/** Shows both seats, their agent-card statuses, external MCP status, and the demo persona switcher (never shown on real breakouts). */
+export const SeatStatusBar = ({ view, actAs, sealed, busy, onSwitchSeat }: SeatStatusBarProps) => {
   const activeSeat = view.kind === 'demo' ? (actAs ?? view.viewer.actingAs) : view.viewer.actingAs;
 
   return (
@@ -30,6 +31,7 @@ export const SeatStatusBar = ({ view, actAs, busy, onSwitchSeat }: SeatStatusBar
         {(['A', 'B'] as const).map((seatId) => {
           const seat = view.seats[seatId];
           const isCurrent = activeSeat === seatId;
+          const mcpLine = mcpSeatStatusLine(seat, sealed === undefined ? null : sealed[seatId]);
           return (
             <Inline key={seatId} spread="space-between" alignBlock="center" shouldWrap>
               <Stack space="space.025">
@@ -51,6 +53,11 @@ export const SeatStatusBar = ({ view, actAs, busy, onSwitchSeat }: SeatStatusBar
                 <Text size="small" color="color.text.subtle">
                   {cardStatusLine(seat.displayName, seat.cardStatus)}
                 </Text>
+                {mcpLine !== null ? (
+                  <Text size="small" color="color.text.subtle">
+                    {mcpLine}
+                  </Text>
+                ) : null}
               </Stack>
             </Inline>
           );
