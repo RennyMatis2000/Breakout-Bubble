@@ -9,7 +9,7 @@ import { createLogger } from './log';
 import { createModelRoutes, forgeIo } from './model';
 import { createNotifier } from './notify';
 import { createAdminResolver, createPanelResolver } from './resolvers';
-import { createRovoActions } from './rovo';
+import { createMcpActions, createRovoActions } from './rovo';
 import { recordedRuns, scenarios } from './seed';
 import {
   createForgeSeedRegistry,
@@ -56,6 +56,7 @@ const engine = createEngine(ports, seededHistory, options);
 const work = createTurnWork(ports, options);
 castLensScenarios(scenarios);
 const actions = createRovoActions(engine);
+const mcpActions = createMcpActions(engine);
 
 /** The issue panel's resolver, on the real engine. */
 export const panelResolver = createPanelResolver(engine);
@@ -97,3 +98,15 @@ export const getBreakoutPhase = actions.getBreakoutPhase;
 
 /** The `list-waiting-decisions` Rovo action. */
 export const listWaitingDecisions = actions.listWaitingDecisions;
+
+/** The `open-mcp-breakout` MCP tool: opens a real breakout with the caller's own seat as an `mcp` seat. */
+export const openMcpBreakout = mcpActions.openMcpBreakout;
+
+/** The `accept-mcp-invite` MCP tool: accepts an invitation with the caller's seat as an `mcp` seat. */
+export const acceptMcpInvite = mcpActions.acceptMcpInvite;
+
+/** The `get-seat-visible-view` MCP tool: what the caller's own `mcp` seat may cite while sealing. */
+export const getSeatVisibleView = mcpActions.getSeatVisibleView;
+
+/** The `submit-seat-position` MCP tool: seals the caller's own `mcp` seat's position. */
+export const submitSeatPosition = mcpActions.submitSeatPosition;

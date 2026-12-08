@@ -37,6 +37,7 @@ import {
   buildPhaseStages,
   errorTextOf,
   formatCommandError,
+  mcpSealingNotice,
   phaseAppearance,
   phaseGuidance,
   pickInitialCollabId,
@@ -621,6 +622,7 @@ const App = () => {
           <SeatStatusBar
             view={view}
             actAs={effectiveActAs}
+            {...(view.phase === 'sealing' ? { sealed: view.sealed } : {})}
             busy={busy}
             onSwitchSeat={(seat) => {
               setSeen(null);
@@ -656,10 +658,16 @@ const App = () => {
 
         {view.phase === 'sealing' ? (
           <SectionMessage appearance="information" title="Sealed positions in progress">
-            <Text>
-              Neither side can see the other&apos;s position until both agents finish sealing. This
-              panel updates live when the round reveals.
-            </Text>
+            <Stack space="space.075">
+              <Text>
+                Neither side can see the other&apos;s position until both agents finish sealing.
+                This panel updates live when the round reveals.
+              </Text>
+              {(() => {
+                const notice = mcpSealingNotice(view);
+                return notice !== null ? <Text>{notice}</Text> : null;
+              })()}
+            </Stack>
           </SectionMessage>
         ) : null}
 

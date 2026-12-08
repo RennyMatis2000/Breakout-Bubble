@@ -8,6 +8,8 @@ import {
   cardStatusLine,
   decisionsSummaryLine,
   formatCommandError,
+  mcpSealingNotice,
+  mcpSeatStatusLine,
   parseRealtimeNotice,
   phaseAppearance,
   phaseGuidance,
@@ -252,5 +254,37 @@ describe('panel formatters and state helpers', () => {
         retryAt: '2026-12-08T00:00:00.000Z',
       }),
     ).toBe('Daily starts spent. Available again at 2026-12-08 00:00 UTC.');
+  });
+
+  it('formats external MCP seat status subtitles and sealing notices', () => {
+    const accountSeat = {
+      seat: 'A' as const,
+      kind: 'account' as const,
+      persona: null,
+      displayName: 'Ana',
+      domain: 'product',
+      cardStatus: 'present' as const,
+      actable: true,
+    };
+    const mcpSeat = {
+      seat: 'B' as const,
+      kind: 'mcp' as const,
+      persona: null,
+      displayName: 'Ben',
+      domain: 'backend',
+      cardStatus: 'missing' as const,
+      actable: false,
+    };
+    expect(mcpSeatStatusLine(accountSeat, false)).toBeNull();
+    expect(mcpSeatStatusLine(mcpSeat, false)).toContain('waiting for external MCP client');
+    expect(mcpSeatStatusLine(mcpSeat, true)).toContain('external MCP position sealed');
+    expect(mcpSeatStatusLine(mcpSeat, null)).toContain('outside client');
+
+    expect(
+      mcpSealingNotice({ seats: { A: accountSeat, B: mcpSeat }, sealed: { A: true, B: false } }),
+    ).toContain('Ben (Seat B)');
+    expect(
+      mcpSealingNotice({ seats: { A: accountSeat, B: mcpSeat }, sealed: { A: true, B: true } }),
+    ).toBeNull();
   });
 });
