@@ -4,8 +4,10 @@ import type {
   LensReads,
   ModelTurnKind,
   ObjectId,
+  PanelView,
   ReviewMode,
   SeatId,
+  SeatKind,
   VisibleView,
 } from '../domain';
 import type { EngineApi } from '../engine';
@@ -96,6 +98,65 @@ const refusalReply = (error: CommandError, extra: Record<string, unknown> = {}):
     message: `${error.message}${retryNote}`,
     data: { ...error, ...extra },
   };
+};
+
+interface ResolvedSeat {
+  readonly workItemKey: string | null;
+  readonly seat: SeatId | null;
+  readonly seatKind: SeatKind | null;
+}
+
+const seatFromPanel = (panel: PanelView): ResolvedSeat => {
+  if (panel.phase === 'none') {
+    return { workItemKey: panel.workItemKey || null, seat: null, seatKind: null };
+  }
+  const seat = panel.viewer.actingAs;
+  const seatKind = seat === null ? null : panel.seats[seat].kind;
+  return { workItemKey: panel.workItemKey, seat, seatKind };
+};
+
+const candidateWorkItemKeysFromLog = async (
+  engine: EngineApi,
+  collabId: string,
+  accountId: string,
+): Promise<readonly string[]> => {
+  const log = await engine.log({ collabId, actor: { accountId, actAs: null } });
+  if (!log.ok) return [];
+  const keys = new Set<string>();
+  for (const entry of log.value.entries) {
+    if (entry.effect !== 'read') continue;
+    for (const object of entry.objects) {
+      if (
+        object.kind === 'object' &&
+        object.objectKind === 'work_item' &&
+        object.objectId.startsWith('jira:')
+      ) {
+        const key = object.objectId.slice('jira:'.length);
+        if (key !== '') keys.add(key);
+      }
+    }
+  }
+  return [...keys];
+};
+
+const verifySeatKind = async (
+  engine: EngineApi,
+  collabId: string,
+  accountId: string,
+  knownWorkItemKey: string | null,
+): Promise<ResolvedSeat> => {
+  const actor = { accountId, actAs: null };
+  if (knownWorkItemKey !== null) {
+    const panel = await engine.panel({ workItemKey: knownWorkItemKey, collabId, actor });
+    if (panel.phase !== 'none') return seatFromPanel(panel);
+  }
+  const candidates = await candidateWorkItemKeysFromLog(engine, collabId, accountId);
+  for (const candidate of candidates) {
+    if (candidate === knownWorkItemKey) continue;
+    const panel = await engine.panel({ workItemKey: candidate, collabId, actor });
+    if (panel.phase !== 'none') return seatFromPanel(panel);
+  }
+  return { workItemKey: knownWorkItemKey, seat: null, seatKind: null };
 };
 
 type ParsedReplyInput =
@@ -195,10 +256,10 @@ export const createMcpActions = (engine: EngineApi, deps: McpActionDeps = {}) =>
         readLenses: reads.readForOpen,
         mcp: true,
       });
-      const durationMs = Math.max(0, now() - started);
       const panelUrl = panelUrlFor(workItemKey, context);
 
       if (!result.ok) {
+        const durationMs = Math.max(0, now() - started);
         logger.info('rovo.action', {
           kind: 'mcp-open-breakout',
           workItemKey,
@@ -206,6 +267,36 @@ export const createMcpActions = (engine: EngineApi, deps: McpActionDeps = {}) =>
           durationMs,
         });
         return refusalReply(result.error, { workItemKey, panelUrl });
+      }
+
+      const resolved = await verifySeatKind(engine, result.collabId, accountId, workItemKey);
+      const durationMs = Math.max(0, now() - started);
+      if (resolved.seat === null || resolved.seatKind !== 'mcp') {
+        logger.info('rovo.action', {
+          kind: 'mcp-open-breakout',
+          collabId: result.collabId,
+          workItemKey,
+          phase: result.phase,
+          version: result.version,
+          status: 'conflict',
+          durationMs,
+        });
+        const seatLabel = resolved.seat === null ? 'your seat' : `Seat ${resolved.seat}`;
+        const kindLabel = resolved.seatKind ?? 'non-MCP';
+        return {
+          ok: false,
+          message: `An active breakout (${result.collabId}) already exists on ${workItemKey} in phase ${result.phase}, and ${seatLabel} is a built-in ${kindLabel} seat rather than an external MCP seat. The app's model writes ${seatLabel}'s position on this breakout; open the panel at ${panelUrl}.`,
+          data: {
+            code: 'conflict',
+            collabId: result.collabId,
+            workItemKey,
+            phase: result.phase,
+            version: result.version,
+            seat: resolved.seat,
+            seatKind: resolved.seatKind,
+            panelUrl,
+          },
+        };
       }
 
       logger.info('rovo.action', {
@@ -219,13 +310,13 @@ export const createMcpActions = (engine: EngineApi, deps: McpActionDeps = {}) =>
       });
       return {
         ok: true,
-        message: `Opened real breakout ${result.collabId} on ${workItemKey} with your seat (A) assigned to external MCP (phase ${result.phase}). Once the teammate accepts and the brief is approved, read get-seat-visible-view and seal with submit-seat-position.`,
+        message: `Opened real breakout ${result.collabId} on ${workItemKey} with your seat (${resolved.seat}) assigned to external MCP (phase ${result.phase}). Once the teammate accepts and the brief is approved, read get-seat-visible-view and seal with submit-seat-position.`,
         data: {
           collabId: result.collabId,
           workItemKey,
           phase: result.phase,
           version: result.version,
-          seat: 'A',
+          seat: resolved.seat,
           seatKind: 'mcp',
           panelUrl,
         },
@@ -239,16 +330,20 @@ export const createMcpActions = (engine: EngineApi, deps: McpActionDeps = {}) =>
         return invalidInput('Give a valid breakout collabId.', 'collabId');
       }
 
+      let capturedWorkItemKey = workItemOf(payload);
       const accountId = accountOf(context);
       const result = await engine.acceptInvite({
         collabId,
         actor: { accountId, actAs: null },
-        readLenses: reads.readForAccept,
+        readLenses: (request) => {
+          capturedWorkItemKey = request.workItemKey;
+          return reads.readForAccept(request);
+        },
         mcp: true,
       });
-      const durationMs = Math.max(0, now() - started);
 
       if (!result.ok) {
+        const durationMs = Math.max(0, now() - started);
         logger.info('rovo.action', {
           kind: 'mcp-accept-invite',
           collabId,
@@ -256,6 +351,43 @@ export const createMcpActions = (engine: EngineApi, deps: McpActionDeps = {}) =>
           durationMs,
         });
         return refusalReply(result.error, { collabId });
+      }
+
+      const resolved = await verifySeatKind(
+        engine,
+        result.collabId,
+        accountId,
+        capturedWorkItemKey,
+      );
+      const durationMs = Math.max(0, now() - started);
+      const panelUrl =
+        resolved.workItemKey === null ? undefined : panelUrlFor(resolved.workItemKey, context);
+
+      if (resolved.seat === null || resolved.seatKind !== 'mcp') {
+        logger.info('rovo.action', {
+          kind: 'mcp-accept-invite',
+          collabId: result.collabId,
+          phase: result.phase,
+          version: result.version,
+          status: 'conflict',
+          durationMs,
+        });
+        const seatLabel = resolved.seat === null ? 'your seat' : `Seat ${resolved.seat}`;
+        const kindLabel = resolved.seatKind ?? 'non-MCP';
+        return {
+          ok: false,
+          message: `Breakout ${result.collabId} was already accepted as a built-in ${kindLabel} seat (${seatLabel}, phase ${result.phase}), not an external MCP seat. The app's model writes this seat's position instead of MCP.`,
+          data: {
+            code: 'conflict',
+            collabId: result.collabId,
+            phase: result.phase,
+            version: result.version,
+            seat: resolved.seat,
+            seatKind: resolved.seatKind,
+            ...(resolved.workItemKey === null ? {} : { workItemKey: resolved.workItemKey }),
+            ...(panelUrl === undefined ? {} : { panelUrl }),
+          },
+        };
       }
 
       logger.info('rovo.action', {
@@ -268,13 +400,15 @@ export const createMcpActions = (engine: EngineApi, deps: McpActionDeps = {}) =>
       });
       return {
         ok: true,
-        message: `Accepted invitation for breakout ${result.collabId} as an external MCP seat (phase ${result.phase}). Once the initiator approves the brief, call get-seat-visible-view during sealing.`,
+        message: `Accepted invitation for breakout ${result.collabId} as an external MCP seat (Seat ${resolved.seat}, phase ${result.phase}). Once the initiator approves the brief, call get-seat-visible-view during sealing.`,
         data: {
           collabId: result.collabId,
           phase: result.phase,
           version: result.version,
-          seat: 'B',
+          seat: resolved.seat,
           seatKind: 'mcp',
+          ...(resolved.workItemKey === null ? {} : { workItemKey: resolved.workItemKey }),
+          ...(panelUrl === undefined ? {} : { panelUrl }),
         },
       };
     },
@@ -300,6 +434,13 @@ export const createMcpActions = (engine: EngineApi, deps: McpActionDeps = {}) =>
           status: result.error.code,
           durationMs,
         });
+        if (result.error.code === 'wrong-phase') {
+          return {
+            ok: false,
+            message: `${result.error.message} If the breakout is not in phase sealing yet, call get-breakout-phase to check its phase and retry once the brief is approved.`,
+            data: { ...result.error, collabId },
+          };
+        }
         return refusalReply(result.error, { collabId });
       }
 

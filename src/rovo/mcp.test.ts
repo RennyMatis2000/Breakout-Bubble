@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { visibleSet } from '../domain';
-import type { CollabState, LensReads } from '../domain';
+import type { CollabState, LensReads, PanelView, SeatId, SeatKind } from '../domain';
 import type { EngineApi } from '../engine';
 import { createLogger } from '../log';
 import { FakeEngine } from '../testing';
-import { createMcpActions } from './index';
+import { createMcpActions, phaseNextStep } from './index';
 import type { McpVisibleViewPayload } from './index';
 
 const overrideEngine = (base: FakeEngine, overrides: Partial<EngineApi>): EngineApi =>
@@ -12,9 +12,69 @@ const overrideEngine = (base: FakeEngine, overrides: Partial<EngineApi>): Engine
 
 const stubReads: LensReads = {
   readForOpen: () => Promise.reject(new Error('not expected')),
-  readForAccept: () => Promise.reject(new Error('not expected')),
+  readForAccept: () =>
+    Promise.resolve({ invitee: { objects: [], cardStatus: 'present' }, initiatorReadable: [] }),
   readForApprove: () => Promise.reject(new Error('not expected')),
 };
+
+const panelViewFor = (
+  collabId: string,
+  workItemKey: string,
+  actingAs: SeatId,
+  seatKinds: Readonly<Record<SeatId, SeatKind>>,
+  phase: 'invited' | 'briefing' = 'invited',
+): PanelView => ({
+  workItemKey,
+  collabId,
+  kind: 'real',
+  replayed: false,
+  scenarioId: null,
+  version: phase === 'invited' ? 1 : 2,
+  initiatorSeat: 'A',
+  createdAt: '2026-12-08T00:00:00.000Z',
+  viewer: { accountId: actingAs === 'A' ? 'acc-1' : 'acc-2', actingAs },
+  breakouts: [],
+  budget: { startsPerDay: 3, startsLeft: 2, resetsAt: '2026-12-09T00:00:00.000Z' },
+  seats: {
+    A: {
+      seat: 'A',
+      kind: seatKinds.A,
+      persona: null,
+      displayName: 'Ana',
+      domain: 'product',
+      cardStatus: 'present',
+      actable: actingAs === 'A',
+    },
+    B: {
+      seat: 'B',
+      kind: seatKinds.B,
+      persona: null,
+      displayName: 'Ben',
+      domain: 'backend',
+      cardStatus: phase === 'invited' ? null : 'present',
+      actable: actingAs === 'B',
+    },
+  },
+  turns: [],
+  canWithdraw: actingAs === 'A',
+  canSeeLog: true,
+  canWatchReplay: false,
+  ...(phase === 'invited'
+    ? { phase: 'invited' as const, canAccept: actingAs === 'B', canDecline: actingAs === 'B' }
+    : {
+        phase: 'briefing' as const,
+        workItem: {
+          kind: 'object' as const,
+          objectId: `jira:${workItemKey}` as const,
+          objectKind: 'work_item' as const,
+          title: 'Migrate billing queue',
+          url: `/browse/${workItemKey}`,
+        },
+        brief: [],
+        canEditBrief: actingAs === 'A',
+        canApprove: actingAs === 'A',
+      }),
+});
 
 const mcpContext = (accountId: string, siteUrl?: string) => ({
   principal: { accountId },
@@ -158,14 +218,28 @@ describe('createMcpActions', () => {
         });
         return Promise.resolve({ ok: true, collabId: 'c-mcp-1', phase: 'invited', version: 1 });
       },
-      acceptInvite: (input) => {
+      acceptInvite: async (input) => {
         acceptCalls.push({
           collabId: input.collabId,
           actor: input.actor,
           mcp: input.mcp,
-          read: input.readLenses,
         });
-        return Promise.resolve({ ok: true, collabId: 'c-mcp-1', phase: 'briefing', version: 2 });
+        await input.readLenses({
+          workItemKey: 'KAN-42',
+          invitee: input.actor.accountId,
+          initiatorObjects: [],
+        });
+        return { ok: true, collabId: 'c-mcp-1', phase: 'briefing', version: 2 };
+      },
+      panel: ({ workItemKey, collabId, actor }) => {
+        if (collabId === 'c-mcp-1' && workItemKey === 'KAN-42') {
+          return Promise.resolve(
+            actor.accountId === 'acc-1'
+              ? panelViewFor('c-mcp-1', 'KAN-42', 'A', { A: 'mcp', B: 'account' }, 'invited')
+              : panelViewFor('c-mcp-1', 'KAN-42', 'B', { A: 'account', B: 'mcp' }, 'briefing'),
+          );
+        }
+        return new FakeEngine().panel({ workItemKey, collabId: null, actor });
       },
     });
     const mcp = createMcpActions(engine, {
@@ -202,14 +276,16 @@ describe('createMcpActions', () => {
 
     const accepted = await mcp.acceptMcpInvite(
       { collabId: ' c-mcp-1 ', accountId: 'spoofed', actAs: 'A' },
-      mcpContext('acc-2'),
+      mcpContext('acc-2', 'https://bb-jim-dev.atlassian.net'),
     );
     expect(accepted.ok).toBe(true);
     expect(accepted.data).toMatchObject({
       collabId: 'c-mcp-1',
+      workItemKey: 'KAN-42',
       phase: 'briefing',
       seat: 'B',
       seatKind: 'mcp',
+      panelUrl: 'https://bb-jim-dev.atlassian.net/browse/KAN-42',
     });
 
     expect(openCalls).toEqual([
@@ -226,12 +302,133 @@ describe('createMcpActions', () => {
         collabId: 'c-mcp-1',
         actor: { accountId: 'acc-2', actAs: null },
         mcp: true,
-        read: stubReads.readForAccept,
       },
     ]);
     await expect(mcp.acceptMcpInvite({ collabId: 'c-mcp-1' }, {})).rejects.toThrow(
       'signed-in account',
     );
+  });
+
+  it('returns conflict with the real seat and kind when openCollab joins an existing non-MCP breakout or acceptInvite settles an already-accepted panel seat', async () => {
+    let existingCallerSeat: SeatId = 'A';
+    const engine = overrideEngine(new FakeEngine(), {
+      openCollab: () =>
+        Promise.resolve({ ok: true, collabId: 'c-existing', phase: 'briefing', version: 2 }),
+      acceptInvite: () =>
+        Promise.resolve({ ok: true, collabId: 'c-panel-accepted', phase: 'briefing', version: 2 }),
+      log: ({ collabId }) =>
+        Promise.resolve({
+          ok: true,
+          value: {
+            collabId,
+            entries: [
+              {
+                id: 1,
+                at: '2026-12-08T00:00:00.000Z',
+                actor: 'acc-1',
+                effect: 'read',
+                objects: [
+                  {
+                    kind: 'object',
+                    objectId: 'jira:KAN-42',
+                    objectKind: 'work_item',
+                    title: 'Migrate billing queue',
+                    url: '/browse/KAN-42',
+                  },
+                ],
+                refId: 'A',
+              },
+            ],
+          },
+        }),
+      panel: ({ workItemKey, collabId, actor }) => {
+        if (collabId === 'c-existing' && workItemKey === 'KAN-42') {
+          return Promise.resolve(
+            panelViewFor(
+              'c-existing',
+              'KAN-42',
+              existingCallerSeat,
+              { A: 'account', B: 'account' },
+              'briefing',
+            ),
+          );
+        }
+        if (collabId === 'c-panel-accepted' && workItemKey === 'KAN-42') {
+          return Promise.resolve(
+            panelViewFor('c-panel-accepted', 'KAN-42', 'B', { A: 'mcp', B: 'account' }, 'briefing'),
+          );
+        }
+        return new FakeEngine().panel({ workItemKey, collabId: null, actor });
+      },
+    });
+    const mcp = createMcpActions(engine, {
+      lensReads: stubReads,
+      logger: createLogger(() => undefined),
+    });
+
+    const joinedAsA = await mcp.openMcpBreakout(
+      { workItemKey: 'KAN-42', invitee: 'acc-2' },
+      mcpContext('acc-1'),
+    );
+    expect(joinedAsA.ok).toBe(false);
+    expect(joinedAsA.data).toMatchObject({
+      code: 'conflict',
+      collabId: 'c-existing',
+      seat: 'A',
+      seatKind: 'account',
+    });
+
+    existingCallerSeat = 'B';
+    const joinedAsB = await mcp.openMcpBreakout(
+      { workItemKey: 'KAN-42', invitee: 'acc-2' },
+      mcpContext('acc-1'),
+    );
+    expect(joinedAsB.ok).toBe(false);
+    expect(joinedAsB.message).toContain('Seat B');
+    expect(joinedAsB.data).toMatchObject({
+      code: 'conflict',
+      collabId: 'c-existing',
+      seat: 'B',
+      seatKind: 'account',
+    });
+
+    const alreadyAcceptedOnPanel = await mcp.acceptMcpInvite(
+      { collabId: 'c-panel-accepted' },
+      mcpContext('acc-2'),
+    );
+    expect(alreadyAcceptedOnPanel.ok).toBe(false);
+    expect(alreadyAcceptedOnPanel.message).toContain('already accepted');
+    expect(alreadyAcceptedOnPanel.data).toMatchObject({
+      code: 'conflict',
+      collabId: 'c-panel-accepted',
+      workItemKey: 'KAN-42',
+      seat: 'B',
+      seatKind: 'account',
+    });
+  });
+
+  it('clarifies wrong-phase on getSeatVisibleView and keeps sealing guidance accurate for MCP seats', async () => {
+    const engine = overrideEngine(new FakeEngine(), {
+      getSeatVisibleView: () =>
+        Promise.resolve({
+          ok: false,
+          error: {
+            code: 'wrong-phase',
+            message: 'This seat has no position left to write.',
+            retryAt: null,
+          },
+        }),
+    });
+    const mcp = createMcpActions(engine, {
+      lensReads: stubReads,
+      logger: createLogger(() => undefined),
+    });
+
+    const early = await mcp.getSeatVisibleView({ collabId: 'c-mcp-1' }, mcpContext('acc-2'));
+    expect(early.ok).toBe(false);
+    expect(early.message).toContain('get-breakout-phase');
+    expect(early.data).toMatchObject({ code: 'wrong-phase', collabId: 'c-mcp-1' });
+    expect(phaseNextStep('sealing').label).toContain('external MCP seat');
   });
 
   it('serializes only the caller seat VisibleView and never leaks peer-only objects or excerpt text to logs', async () => {

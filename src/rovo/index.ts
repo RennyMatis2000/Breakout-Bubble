@@ -53,7 +53,7 @@ export const phaseNextStep = (
       return {
         next: 'agents',
         label:
-          'Agents are writing sealed positions in the background; check the panel for live updates.',
+          'Sealed positions are in progress (built-in agents run in the background; any external MCP seat submits via get-seat-visible-view and submit-seat-position); check the panel for live updates.',
       };
     case 'reviewing':
       return {
