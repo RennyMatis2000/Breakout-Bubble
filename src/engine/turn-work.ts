@@ -49,6 +49,13 @@ import { checkPosition, positionRowOf } from './position';
 /** The prefix of an error code that a rejected reply left, which the second attempt carries back to the model. */
 export const replyErrorPrefix = 'reply:';
 
+/** How many claims a publish turn gets before a Confluence error other than a rate limit fails it; a model turn gets 2. */
+export const publishAttempts = 5;
+
+const maxAttemptsOf = (kind: Turn['kind']): number => (kind === 'publish' ? publishAttempts : 2);
+
+const rateLimited = (code: string): boolean => code.endsWith('-http-429');
+
 const settled: TurnStart = { kind: 'settled' };
 const done: DeliveryOutcome = { status: 'done' };
 
@@ -172,7 +179,7 @@ export const turnWorkOf = (core: Core): TurnWork => {
         id: turn.id,
         status: 'running',
         leaseUntil: { lt: now },
-        attempts: { gte: 2 },
+        attempts: { gte: maxAttemptsOf(turn.kind) },
         noStoredResult: true,
       },
       {
@@ -222,7 +229,7 @@ export const turnWorkOf = (core: Core): TurnWork => {
       'turn',
       {
         id: turn.id,
-        attempts: { lt: 2 },
+        attempts: { lt: maxAttemptsOf(kind) },
         or: [{ status: 'queued' }, { status: 'running', leaseUntil: { lt: now } }],
       },
       {
@@ -242,7 +249,10 @@ export const turnWorkOf = (core: Core): TurnWork => {
       return settled;
     }
     if (kind === 'publish' || seat === null) {
-      return { kind: 'publish', turn: { event, leaseToken, page: decisionPage(current) } };
+      return {
+        kind: 'publish',
+        turn: { event, leaseToken, attempt: mine.attempts, page: decisionPage(current) },
+      };
     }
     if (kind === 'answer' && collabTokens(current) >= answerTokenCeiling) {
       await store.update(
@@ -521,18 +531,39 @@ export const turnWorkOf = (core: Core): TurnWork => {
   ): Promise<DeliveryOutcome> => {
     const { event, leaseToken, page } = turn;
     if (outcome.status === 'error') {
-      const given = await store.update(
-        'turn',
-        { id: event.turnId, status: 'running', leaseToken },
-        {
+      const errorCode = `publish:${codePattern.test(outcome.code) ? outcome.code : 'error'}`;
+      const fence = { id: event.turnId, status: 'running', leaseToken } as const;
+      if (rateLimited(outcome.code)) {
+        const given = await store.update('turn', fence, {
           status: 'queued',
           attempts: { add: -1 },
           leaseUntil: addSeconds(core.now(), outcome.retryAfterSeconds),
           leaseToken: null,
-          errorCode: `publish:${codePattern.test(outcome.code) ? outcome.code : 'error'}`,
-        },
-      );
-      return given === 0 ? done : { status: 'retry', afterSeconds: outcome.retryAfterSeconds };
+          errorCode,
+        });
+        return given === 0 ? done : { status: 'retry', afterSeconds: outcome.retryAfterSeconds };
+      }
+      if (turn.attempt >= publishAttempts) {
+        const failed = await store.update('turn', fence, {
+          status: 'failed',
+          leaseUntil: null,
+          leaseToken: null,
+          errorCode,
+        });
+        logger.warn('publish.failed', { collabId: event.collabId, turnId: event.turnId });
+        if (failed > 0) {
+          const state = await core.ensureFollowUps(event.collabId);
+          if (state !== null) await core.notify(state.collab);
+        }
+        return done;
+      }
+      const queued = await store.update('turn', fence, {
+        status: 'queued',
+        leaseUntil: addSeconds(core.now(), outcome.retryAfterSeconds),
+        leaseToken: null,
+        errorCode,
+      });
+      return queued === 0 ? done : { status: 'retry', afterSeconds: outcome.retryAfterSeconds };
     }
     const closed = await store.update(
       'collab',

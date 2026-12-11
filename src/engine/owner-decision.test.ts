@@ -28,6 +28,7 @@ import type { StatementInfo } from '../testing';
 import { createTurnsWorker } from '../turns';
 import type { Actor } from './api';
 import { createEngine, createTurnWork } from './ports';
+import { publishAttempts } from './turn-work';
 import type {
   DecisionPublisher,
   GuardFor,
@@ -532,12 +533,12 @@ describe('owner decisions', () => {
     expect(publishTurns(state).map((turn) => turn.status)).toEqual(['done']);
   });
 
-  it('gives the attempt back when Confluence answers with an error, then publishes', async () => {
+  it('gives the attempt back when Confluence rate-limits the publish, then publishes', async () => {
     let answers = 0;
     const publisher = new RecordingPublisher((page) => {
       answers += 1;
-      return answers === 1
-        ? { status: 'error', code: 'rate-limited', retryAfterSeconds: 30 }
+      return answers <= publishAttempts
+        ? { status: 'error', code: 'confluence-create-http-429', retryAfterSeconds: 30 }
         : {
             status: 'published',
             pageId: 'page-9',
@@ -552,6 +553,69 @@ describe('owner decisions', () => {
     const state = await h.stateOf();
     expect(state.collab).toMatchObject({ phase: 'closed', pageId: 'page-9' });
     expect(publishTurns(state)).toEqual([expect.objectContaining({ status: 'done', attempts: 1 })]);
+  });
+
+  it('retries a Confluence error that is not a rate limit, spending an attempt each time', async () => {
+    let answers = 0;
+    const publisher = new RecordingPublisher((page) => {
+      answers += 1;
+      return answers === 1
+        ? { status: 'error', code: 'confluence-create-http-500', retryAfterSeconds: 15 }
+        : {
+            status: 'published',
+            pageId: 'page-9',
+            pageVersion: page.collabVersion,
+            url: 'https://example.invalid/wiki/pages/page-9',
+          };
+    });
+    const h = setup({ script: scriptOf(alike, { A: [], B: [agreedGap] }), publisher });
+    await h.seal();
+    await h.queue.drain(h.worker);
+    const state = await h.stateOf();
+    expect(state.collab).toMatchObject({ phase: 'closed', pageId: 'page-9' });
+    expect(publishTurns(state)).toEqual([expect.objectContaining({ status: 'done', attempts: 2 })]);
+  });
+
+  it('fails the publish turn after its last attempt errors, and Retry publishes it', async () => {
+    let failing = true;
+    const publisher = new RecordingPublisher((page) =>
+      failing
+        ? { status: 'error', code: 'confluence-request-rejected', retryAfterSeconds: 15 }
+        : {
+            status: 'published',
+            pageId: 'page-9',
+            pageVersion: page.collabVersion,
+            url: 'https://example.invalid/wiki/pages/page-9',
+          },
+    );
+    const h = setup({ script: scriptOf(alike, { A: [], B: [agreedGap] }), publisher });
+    await h.seal();
+    await h.queue.drain(h.worker);
+    const stuck = await h.stateOf();
+    expect(stuck.collab.phase).toBe('recording');
+    const [turn] = publishTurns(stuck);
+    expect(turn).toMatchObject({
+      status: 'failed',
+      attempts: publishAttempts,
+      leaseToken: null,
+      errorCode: 'publish:confluence-request-rejected',
+    });
+    if (turn === undefined) throw new Error('no publish turn');
+    const view = await h.engine.panel({ workItemKey: 'KAN-1', collabId, actor: asA });
+    expect(view).toMatchObject({ phase: 'recording' });
+    const shown = ('turns' in view ? view.turns : []).find((row) => row.turnId === turn.id);
+    expect(shown).toMatchObject({ status: 'failed', retry: { allowed: true } });
+
+    failing = false;
+    expect(await h.engine.retryTurn({ collabId, actor: asA, turnId: turn.id })).toMatchObject({
+      ok: true,
+    });
+    await h.queue.drain(h.worker);
+    const closed = await h.stateOf();
+    expect(closed.collab).toMatchObject({ phase: 'closed', pageId: 'page-9' });
+    expect(publishTurns(closed)).toEqual([
+      expect.objectContaining({ status: 'done', attempts: 1 }),
+    ]);
   });
 
   it('closes cleanly with no page when Confluence is absent', async () => {

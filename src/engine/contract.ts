@@ -270,6 +270,8 @@ export interface ClaimedTurn {
 export interface ClaimedPublish {
   readonly event: TurnEvent;
   readonly leaseToken: string;
+  /** The attempt this claim spends, 1 to `publishAttempts`. */
+  readonly attempt: number;
   /** The page at the version at which recording began; its title is fixed per collab, so the publisher adopts a page it already made. */
   readonly page: DecisionPage;
 }
@@ -292,13 +294,13 @@ export interface TurnCall {
  * turn table, and every write after a claim carries the claim's lease token.
  */
 export interface TurnWork {
-  /** Loads the turn; a settled turn only runs `ensureFollowUps`. Otherwise claims it, takes over a stored result without an attempt, or marks it failed after its second attempt's lease expired. */
+  /** Loads the turn; a settled turn only runs `ensureFollowUps`. Otherwise claims it, takes over a stored result without an attempt, or marks it failed after its last attempt's lease expired (the second for a model turn, `publishAttempts` for a publish). */
   begin(event: TurnEvent, leaseToken: string): Promise<TurnStart>;
   /** Hands a model call's outcome to the engine: a reply is parsed, checked and stored or fails the attempt; a rate limit or provider error gives the attempt back; a spent quota waits for 00:00 UTC. */
   finish(turn: ClaimedTurn, call: TurnCall): Promise<DeliveryOutcome>;
   /** Fails the turn without a model call, as when its prompt cannot fit the budget; a turn whose result is stored is marked done instead, since no write fails a turn with a stored result. */
   abandon(turn: ClaimedTurn, code: string): Promise<void>;
-  /** Hands a publish's outcome to the engine (`recordPublished`): a page written or skipped closes the collab, still in `recording` at the turn's version with no decision open, and marks the turn done; a Confluence error gives the attempt back. */
+  /** Hands a publish's outcome to the engine (`recordPublished`): a page written or skipped closes the collab, still in `recording` at the turn's version with no decision open, and marks the turn done; a rate limit (an HTTP 429) gives the attempt back, and any other error retries until the turn's last attempt fails it. */
   recordPublished(turn: ClaimedPublish, outcome: PublishOutcome): Promise<DeliveryOutcome>;
   ensureFollowUps(collabId: CollabId): Promise<void>;
   /** Runs `ensureFollowUps` on every breakout whose stored state plans a step, so a push lost while nobody reads the panel is sent again; returns how many it ran. */
