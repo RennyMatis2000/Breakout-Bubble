@@ -23,6 +23,7 @@ import {
   scenarioLenses,
 } from '../testing';
 import type { Actor } from './api';
+import { cut } from './memory';
 import { createEngine } from './ports';
 import type { Ports } from './ports';
 
@@ -254,6 +255,27 @@ const stateOf = async (store: InMemoryStore, collabId: string): Promise<CollabSt
 
 const citing = (state: CollabState, author: SeatId, ...citations: ObjectId[]) =>
   crossing(state, { author, text: 'A neutral claim.', citations }).outcome;
+
+describe('cut', () => {
+  it('keeps a text that fits, including one of exactly the limit', () => {
+    expect(cut('Rollout', 10)).toBe('Rollout');
+    expect(cut('Rollout', 7)).toBe('Rollout');
+    expect(cut('', 0)).toBe('');
+  });
+
+  it('ends a cut text in an ellipsis and stays within the limit', () => {
+    expect(cut('the product manager', 15)).toBe('the product ma\u2026');
+    const title = cut('T'.repeat(500), 100);
+    expect(title).toHaveLength(100);
+    expect(title.endsWith('\u2026')).toBe(true);
+  });
+
+  it('returns only the ellipsis at a limit of one and nothing at zero or below', () => {
+    expect(cut('Rollout', 1)).toBe('\u2026');
+    expect(cut('Rollout', 0)).toBe('');
+    expect(cut('Rollout', -3)).toBe('');
+  });
+});
 
 describe('the memory query', () => {
   it("returns a person's three newest decided decisions in closed, non-replayed real collabs, and none of an open, replayed or demo collab", async () => {
