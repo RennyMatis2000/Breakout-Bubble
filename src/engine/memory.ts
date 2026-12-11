@@ -120,7 +120,12 @@ const fromHistory = (
   otherReads: item.participants.includes(other),
 });
 
-const cut = (text: string, chars: number): string => text.slice(0, Math.max(0, chars));
+/** `text` cut to at most `chars` characters, ending in an ellipsis when anything was dropped. */
+export const cut = (text: string, chars: number): string => {
+  if (text.length <= chars) return text;
+  if (chars <= 0) return '';
+  return `${text.slice(0, chars - 1)}\u2026`;
+};
 
 const titleChars = Math.floor(evidenceLimits.memoryItemChars / 4);
 const outcomeLabel = 'Outcome: ';
