@@ -103,7 +103,7 @@ const settingsSync: Scenario = {
       persona: 'alex',
       readers: ['alex'],
       title: 'Q3 incidents retro (PM notes)',
-      body: 'Two autumn support escalations came from silent browser-tab overwrites; desk staff logged 41 high-severity tickets before a warning banner landed.',
+      body: 'Two autumn support escalations came from silent browser-tab overwrites of synced sidebar settings; desk staff logged 41 high-severity tickets before a warning banner landed.',
       linkedToWorkItem: false,
     },
     {

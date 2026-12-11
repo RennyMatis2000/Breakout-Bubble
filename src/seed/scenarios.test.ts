@@ -219,6 +219,32 @@ describe('seeded demo scenarios', () => {
     expect(cost).toMatchObject({ kind: 'page', persona: 'sam', readers: ['sam'] });
   });
 
+  it('proposes unlinked sync-retro-private as withheld in the settings-sync brief', () => {
+    const sync = scenarios.find((scenario) => scenario.id === 'settings-sync');
+    expect(sync).toBeDefined();
+    if (sync === undefined) return;
+    const retro = sync.objects.find((object) => object.seedKey === 'sync-retro-private');
+    expect(retro).toMatchObject({
+      kind: 'page',
+      persona: 'alex',
+      readers: ['alex'],
+      linkedToWorkItem: false,
+    });
+    const evidence = buildEvidence(sync);
+    const seedObjects = seedObjectsOf(evidence);
+    const retroId = seedObjects['sync-retro-private'];
+    expect(retroId).toBeDefined();
+    const proposed = buildBrief({
+      collab: { ...demoCollab, scenarioId: 'settings-sync', initiatorSeat: 'A' },
+      evidence,
+    });
+    expect(proposed).toContainEqual({
+      collabId: 'c1',
+      objectId: retroId,
+      status: 'withheld',
+    });
+  });
+
   it('declares api-pentest-private as an owner-shareable private comment (restricted: false, readers: sam)', () => {
     const api = scenarios.find((scenario) => scenario.id === 'api-v1-retirement');
     expect(api).toBeDefined();
