@@ -117,20 +117,32 @@ The [architecture document](docs/decisions/architecture.md#system-overview) show
 - Two independent views meet only when both are complete. The agent that did not write a position finds its gaps.
 - Cross-review and the echo check find gaps before the work continues.
 - Each decision has one owner and a Confluence record that links to the work item.
-- No private item crosses without the consent of its owner. The log shows what each agent could see.
+- Within Jira and Confluence, no private item crosses without the consent of its owner. An item crosses only if both people can read it, or if its owner shares it. The log shows what each agent could see. This check covers the objects that the app reads into a seat's lens. An outside MCP client in a seat can also bring its own context, such as local code and files, and the app compares claims only with lens excerpts, so a private detail from those files that is reworded into a claim crosses unchecked.
 - The agents use free open-weight models, so there is no AI bill. The app is designed to stay inside the free Forge allowances.
-- A test harness compares Breakout Bubble with one agent that has the context of both people. It counts the planted gaps that each finds. The write-up gives all results as measured, including the runs where the single agent does as well.
+
+### Measured comparison
+
+A test harness compares Breakout Bubble with one agent that has the context of both people. It counts the planted gaps that each finds. These are the results of 30 runs on 7 December 2026, 5 for each arm of each scenario, with `gpt-oss-120b`:
+
+| Scenario         | Planted gaps | Gaps caught, Breakout Bubble | Gaps caught, single agent | Tokens per run, Breakout Bubble | Tokens per run, single agent | Route      |
+| ---------------- | ------------ | ---------------------------- | ------------------------- | ------------------------------- | ---------------------------- | ---------- |
+| Settings sync    | 5            | 4.4                          | 5                         | 6,969                           | 1,483                        | Cloudflare |
+| Retiring API v1  | 4            | 4                            | 4                         | 6,448                           | 1,663                        | Cloudflare |
+| Release go/no-go | 4            | 4                            | 4                         | 7,248                           | 1,666                        | Groq       |
+
+The single agent found as many gaps or more, with about a quarter of the tokens. Breakout Bubble does not win on recall or cost. It gives what one agent with everyone's context cannot: a separate lens for each person, private items that stay withheld until their owner shares them, each judgement call routed to its owner, and an audit log of what each agent read, shared and decided. The issue panel shows the same table, from `src/seed/measured-comparison.json`.
 
 ## What the app is
 
 Breakout Bubble is one Forge app in TypeScript. One install gives these parts:
 
-| Part             | What people do there                                                                                                                |
-| ---------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| Jira issue panel | Start a breakout, follow it live, approve the brief and make decisions.                                                             |
-| Admin page       | Set up the three demo scenarios with one button and check the connections.                                                          |
-| Rovo agent       | Start a breakout, get its phase and list the decisions that wait for you. Other agents can use the protocol through a `rovo:skill`. |
-| Confluence       | Read one decision page for each breakout. The work item links to it.                                                                |
+| Part             | What people do there                                                                                                                             |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Jira issue panel | Start a breakout, follow it live, approve the brief and make decisions.                                                                          |
+| Admin page       | Set up the three demo scenarios with one button and check the connections.                                                                       |
+| Rovo agent       | Start a breakout, get its phase and list the decisions that wait for you. The manifest also declares a `rovo:skill` with the same three actions. |
+| MCP tools        | An outside agent, such as Claude Code, takes one seat of a real breakout and seals its position through the `rovo:mcp` module.                   |
+| Confluence       | Read one decision page for each breakout. The work item links to it.                                                                             |
 
 The demo has three scenarios with the same two personas:
 
@@ -175,7 +187,7 @@ flowchart LR
     jc[(Jira and Confluence<br/>work items, pages, agent cards)]
   end
   subgraph app[Breakout Bubble on Forge]
-    doors[Resolvers and<br/>Rovo actions]
+    doors[Resolvers, Rovo actions<br/>and MCP tools]
     engine[Engine<br/>domain rules, sharing checks]
     sql[(Forge SQL<br/>breakouts, turns, log)]
     queue[[Queue<br/>one event per turn]]
@@ -197,11 +209,11 @@ flowchart LR
   worker -->|publish turn| page
 ```
 
-- The issue panel and the admin page call resolvers. Rovo chat calls Rovo actions. Each one takes the account from Forge's context and reads the context of that person as that person.
+- The issue panel and the admin page call resolvers. Rovo chat calls Rovo actions, and an outside MCP client calls the app's MCP tools. Each one takes the account from Forge's context and reads the context of that person as that person.
 - All changes to a breakout go through the engine. The engine applies the pure rules of the domain core and writes to Forge SQL. Nothing else writes breakout state.
 - Each model call and the Confluence page run as turns, with one queue event for each turn. An async consumer runs them, with retries and a 900 s limit. Each result goes back to an engine command.
 - A prompt holds only a `VisibleView`. Only `visibleSet()` can make one, so a prompt cannot hold an item that its agent must not see.
-- The engine will send a Realtime notice with no content (planned, PR-6). The panel then reads again through a resolver, which shows each viewer only what the sharing rules allow.
+- When a breakout changes, the engine sends a Forge Realtime notice that holds only the breakout's id, phase and version. An open panel then reads again through a resolver, which shows each viewer only what the sharing rules allow.
 
 ### Physical design
 
@@ -212,12 +224,14 @@ flowchart LR
     adminpage[Jira admin page<br/>UI Kit]
     chat[Rovo chat]
   end
+  mcp[Outside MCP client<br/>for example Claude Code]
   subgraph forge[Forge platform, nodejs24.x]
-    fns[Functions<br/>2 resolvers, 3 Rovo actions]
+    fns[Functions<br/>2 resolvers, 3 Rovo actions, 4 MCP actions]
     triggers[Triggers<br/>install, upgrade, hourly]
     queues[[Async events<br/>turns and migrations queues]]
     consumers[Queue consumers<br/>900 s timeout]
-    sql[(Forge SQL<br/>MySQL engine, 13 tables)]
+    sql[(Forge SQL<br/>MySQL engine, 15 tables)]
+    realtime[Forge Realtime<br/>notices to the panel]
   end
   subgraph products[Atlassian products]
     rest[Jira and Confluence<br/>REST APIs]
@@ -229,26 +243,32 @@ flowchart LR
   panel -->|invoke| fns
   adminpage -->|invoke| fns
   chat -->|action call| fns
+  mcp -->|MCP tool call| fns
   fns -->|push| queues
   triggers -->|push| queues
   queues --> consumers
   fns --> sql
   consumers --> sql
   fns -->|asUser or asApp| rest
+  consumers -->|decision page, asApp| rest
+  fns -->|notice| realtime
+  consumers -->|notice| realtime
+  realtime -->|subscribe| panel
   consumers -->|fetch| cf
   consumers -.->|fallback| groq
 ```
 
-| Tier                | What runs there                                                       | Technology                                                  |
-| ------------------- | --------------------------------------------------------------------- | ----------------------------------------------------------- |
-| Browser             | The Jira issue panel, the admin page and Rovo chat                    | UI Kit, with `@forge/react` 12 and React 18                 |
-| Forge functions     | 2 resolvers, 3 Rovo actions, 2 queue consumers and 2 trigger handlers | Node 24, `@forge/resolver`, `@forge/events`                 |
-| Forge SQL           | All breakout state, in 13 tables                                      | MySQL engine, through `@forge/sql`                          |
-| Jira and Confluence | The reads for each agent, as the person or as the app                 | REST APIs, through `@forge/api`                             |
-| Model providers     | Positions, reviews and answers                                        | `gpt-oss-120b` on Cloudflare Workers AI first, then on Groq |
-| GitHub              | `npm run ci` and the TLC model check on each pull request             | GitHub Actions and Dependabot                               |
+| Tier                | What runs there                                                                                    | Technology                                                  |
+| ------------------- | -------------------------------------------------------------------------------------------------- | ----------------------------------------------------------- |
+| Browser             | The Jira issue panel, the admin page and Rovo chat                                                 | UI Kit, with `@forge/react` 12 and React 18                 |
+| Forge functions     | 13 functions: 2 resolvers, 3 Rovo actions, 4 MCP actions, 2 queue consumers and 2 trigger handlers | Node 24, `@forge/resolver`, `@forge/events`                 |
+| Forge SQL           | All breakout state in 13 tables, and the demo seed registry in 2 more                              | MySQL engine, through `@forge/sql`                          |
+| Forge Realtime      | A notice to the open panel when a breakout changes                                                 | `@forge/realtime`                                           |
+| Jira and Confluence | The reads for each agent, the demo setup and the decision page                                     | REST APIs, through `@forge/api`                             |
+| Model providers     | Positions, reviews and answers                                                                     | `gpt-oss-120b` on Cloudflare Workers AI first, then on Groq |
+| GitHub              | `npm run ci` and the TLC model checks on each pull request                                         | GitHub Actions and Dependabot                               |
 
-The app keeps its state only in Forge SQL. It sends prompts only to the two addresses that `manifest.yml` allows.
+The `rovo:mcp` module `breakout-bubble-mcp` exposes five tools to an outside MCP client: the four MCP actions and the Rovo action `get-breakout-phase`. The app keeps its state only in Forge SQL. It sends prompts only to the two addresses that `manifest.yml` allows.
 
 ### Code structure
 
@@ -260,16 +280,16 @@ In this diagram, a solid arrow is an allowed import. A dotted arrow is a call at
 flowchart TB
   frontend[src/frontend<br/>UI Kit screens, in the browser]
   resolvers[src/resolvers<br/>panel and admin resolvers]
-  rovo[src/rovo<br/>Rovo actions]
+  rovo[src/rovo<br/>Rovo actions and MCP tools]
   testing[src/testing<br/>fakes, tests only]
   lens[src/lens<br/>Jira and Confluence reads]
-  seed[src/seed<br/>scenarios, stub]
+  seed[src/seed<br/>scenarios, seeder, recorded runs]
   engine[src/engine<br/>commands, queries, turn work]
   turns[src/turns<br/>turns worker, queue adapter]
   store[src/store<br/>Forge SQL]
-  notify[src/notify<br/>Realtime, stub]
+  notify[src/notify<br/>Realtime notices]
   model[src/model<br/>model routes]
-  confluence[src/confluence<br/>decision page, stub]
+  confluence[src/confluence<br/>decision page]
   subgraph shared[Imported by every module]
     domain[src/domain<br/>types and pure rules]
     log[src/log<br/>logger]
@@ -293,7 +313,7 @@ flowchart TB
 
 This is how one request moves through the code:
 
-1. The panel calls a resolver in `src/resolvers`. The Rovo actions in `src/rovo` use the same engine.
+1. The panel calls a resolver in `src/resolvers`. The Rovo actions and MCP tools in `src/rovo` use the same engine.
 2. The resolver reads the context of the person from Jira and Confluence, through `src/lens`.
 3. The engine in `src/engine` runs the command. `src/store` writes the result to Forge SQL.
 4. The engine pushes one queue event for each model turn.
@@ -303,28 +323,40 @@ This is how one request moves through the code:
 
 ### What is built on main
 
-This table shows the status on `main` on 6 December 2026. The [plan](docs/decisions/plan.md) gives each pull request.
+This table shows the status on `main` on 11 December 2026. The [plan](docs/decisions/plan.md) gives each pull request.
 
-| Feature                 | What it gives                                                                             | Status on `main`                                                                         |
-| ----------------------- | ----------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
-| Contract and guardrails | Domain types, ports, fakes, manifest, CI and the guardrail checks                         | Built (PR-0)                                                                             |
-| `model-adapter`         | Free model routes with fallback, the prompt budget, the prompt guard and the recorded run | Built (PR-1, PR-25, PR-23)                                                               |
-| `brief`                 | The brief, the visible set and the sharing checks                                         | Built (PR-2)                                                                             |
-| `personal-lens`         | The context of each seat, read as its person, with the agent card and decision memory     | Built (PR-3, PR-24)                                                                      |
-| `sealed-round`          | SQL store, phase machine, turns worker and the formal check                               | Built (PR-5)                                                                             |
-| `cross-review`          | Review turns and the sharing check for gaps                                               | Built (PR-7)                                                                             |
-| `owner-decision`        | Routing, resolution, the publish turn and the real engine wiring                          | Engine built (PR-8). The decision page and screens are planned (PR-9).                   |
-| `site-setup`            | Demo seeder and admin page                                                                | Planned (PR-4)                                                                           |
-| `collab-panel`          | Live issue panel                                                                          | Planned (PR-6)                                                                           |
-| `ask-agent`             | Questions, answers and held answers                                                       | Engine built (PR-10). The screens are planned (PR-15).                                   |
-| `echo-check`            | Echo flag and the devil's-advocate round                                                  | Built (PR-11)                                                                            |
-| `collab-log`            | Audit log and the view of what each agent could see                                       | Engine built (PR-12). The screens are planned (PR-16).                                   |
-| `review-reopen`         | "I disagree" and reopen                                                                   | Engine built (PR-13). The screens are planned (PR-17).                                   |
-| `rovo-front-door`       | Rovo agent, actions and skill                                                             | Planned (PR-14)                                                                          |
-| `baseline`              | The measured comparison                                                                   | Planned (PR-18)                                                                          |
-| `teamwork-graph-lens`   | Teamwork Graph objects added to a real account's lens                                     | Built (PR-19, stretch). Off until the owner sets it up (see Deploy).                     |
-| `mcp-seat`              | An outside agent in a seat, over MCP                                                      | Stretch, in progress: engine (PR-20), tool handlers and badge (PR-21, Track B issue #49) |
-| `assignable-agent`      | A Jira assignable agent                                                                   | Skipped (PR-22)                                                                          |
+| Feature                 | What it gives                                                                             | Status on `main`                                                         |
+| ----------------------- | ----------------------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
+| Contract and guardrails | Domain types, ports, fakes, manifest, CI and the guardrail checks                         | Built (PR-0)                                                             |
+| `model-adapter`         | Free model routes with fallback, the prompt budget, the prompt guard and the recorded run | Built (PR-1, PR-25, PR-23)                                               |
+| `brief`                 | The brief, the visible set and the sharing checks                                         | Built (PR-2)                                                             |
+| `personal-lens`         | The context of each seat, read as its person, with the agent card and decision memory     | Built (PR-3, PR-24)                                                      |
+| `sealed-round`          | SQL store, phase machine, turns worker and the formal check                               | Built (PR-5)                                                             |
+| `cross-review`          | Review turns and the sharing check for gaps                                               | Built (PR-7)                                                             |
+| `owner-decision`        | Routing, resolution, the publish turn, the decision page and its screens                  | Built (PR-8, PR-9)                                                       |
+| `site-setup`            | Demo seeder and admin page                                                                | Built (PR-4)                                                             |
+| `collab-panel`          | Live issue panel                                                                          | Built (PR-6)                                                             |
+| `ask-agent`             | Questions, answers and held answers                                                       | Built (PR-10, PR-15)                                                     |
+| `echo-check`            | Echo flag and the devil's-advocate round                                                  | Built (PR-11)                                                            |
+| `collab-log`            | Audit log and the view of what each agent could see                                       | Built (PR-12, PR-16)                                                     |
+| `review-reopen`         | "I disagree" and reopen                                                                   | Built (PR-13, PR-17)                                                     |
+| `rovo-front-door`       | Rovo agent, actions and skill                                                             | Built (PR-14). Not checked live (see Known limitations).                 |
+| `baseline`              | The measured comparison                                                                   | Built (PR-18)                                                            |
+| `teamwork-graph-lens`   | Teamwork Graph objects added to a real account's lens                                     | Built (PR-19, stretch). Off until the owner sets it up (see Deploy).     |
+| `mcp-seat`              | An outside agent in a seat, over MCP                                                      | Built (PR-20, PR-21, stretch). Not checked live (see Known limitations). |
+| `assignable-agent`      | A Jira assignable agent                                                                   | Skipped (PR-22)                                                          |
+
+## Try it on a test site
+
+These steps are for judges and anyone else who wants to run the demo without building the app. You need a Jira and Confluence Cloud site where you are an org admin.
+
+1. Open the sharing link and install the app: `[TBD: production sharing link]`. Select both Jira and Confluence. Confluence is optional in the manifest, but the demo needs it: Alex's seeded pages and the decision pages are in Confluence. Install as an org admin.
+2. In Jira, open Settings, then Apps, then **Breakout Bubble setup**. Click **Set up demo**. The setup report shows `Confluence: connected` and the work item key of each of the three scenarios. It must show `Active check set: none`.
+3. Click **Set up demo** again. Each scenario now shows 0 created and 10 existing. This confirms the seed is complete and that a second run makes no duplicates.
+4. Open the Settings sync work item from the setup report. If the Breakout Bubble panel is not on the work item, open **View app actions** in the work item's title row and select **Breakout Bubble**.
+5. Click **Start a breakout**, then **With Sam**. Approve the brief as Alex, then follow the breakout. Use **Act as seat A** and **Act as seat B** to play Alex and Sam with one account: share or decline held items, and decide each decision as its owner. The breakout ends with a Confluence decision page that the work item links to.
+
+Each site can start 3 breakouts per UTC day, and a Retry of a failed breakout takes one of them. The count resets at 00:00 UTC. When the free model quota runs out during a demo breakout, the panel offers **Watch a recorded run**.
 
 ## Install and run
 
@@ -376,11 +408,12 @@ This table shows the status on `main` on 6 December 2026. The [plan](docs/decisi
 
    Without `GROQ_API_KEY`, the app uses Cloudflare only. `BREAKOUT_STARTS_PER_DAY` sets the number of breakouts that a site can start each UTC day. The default is 3.
 
-3. Deploy the app and install it on your Jira site.
+3. Deploy the app and install it on your Jira and Confluence site. The demo needs Confluence for Alex's pages and the decision pages.
 
    ```sh
    forge deploy
    forge install --site <your-site>.atlassian.net --product jira
+   forge install --site <your-site>.atlassian.net --product confluence
    ```
 
    If the scopes or the egress change, run `forge install --upgrade`.
@@ -402,13 +435,31 @@ Do not set `REPLAY_SET` on a site that judges use. It is only for live checks on
 
 ### Commands
 
-| Command            | What it does                                                 |
-| ------------------ | ------------------------------------------------------------ |
-| `npm run ci`       | Runs all the checks in order and stops at the first failure. |
-| `npm run test`     | Runs the Vitest tests.                                       |
-| `npm run e2e`      | Runs the Playwright specs against the deployed app.          |
-| `npm run format`   | Formats the files with Prettier.                             |
-| `npm run baseline` | Runs the comparison harness (planned, PR-18).                |
+| Command            | What it does                                                                                      |
+| ------------------ | ------------------------------------------------------------------------------------------------- |
+| `npm run ci`       | Runs all the checks in order and stops at the first failure.                                      |
+| `npm run test`     | Runs the Vitest tests.                                                                            |
+| `npm run e2e`      | Runs the Playwright specs against the deployed app.                                               |
+| `npm run format`   | Formats the files with Prettier.                                                                  |
+| `npm run baseline` | Runs the comparison harness on the live model routes and saves each run under `baseline/results`. |
+
+## Known limitations
+
+These are known and not fixed for the Codegeist submission.
+
+- Privacy across seats covers Jira and Confluence only. An outside MCP client in a seat can bring local code and files that the app never reads, so a private detail from them that the client rewords into a claim crosses to the other seat unchecked.
+- An item removed from the brief can come back through decision memory. Removal drops the item's id from the prompts, but a memory item carries an earlier decision's own id and text. If that text quotes the removed item, the agent still sees the quote. A new site sees this only from the second breakout on a scenario, after an earlier decision exists.
+- Two memory items can share the title "Which stance to take", because every stance decision has that title.
+- **Watch a recorded run** is offered only while a demo breakout waits for the free model quota. It is not offered when the site's 3 starts for the day are spent: new breakouts wait until 00:00 UTC.
+- A recorded run keeps the brief of the breakout it replays, including the items removed from it. If a removed page is one that the recorded run cites, the replay's turns fail their citation check. This needs both a removal and a spent quota.
+- The collab store does not run the SQL migrations on demand. The install trigger runs them, and so do **Set up demo** and the hourly trigger. A panel opened in the moments after install, before the first migration has run, shows a load error until the page is reloaded.
+- Answers can name objects by their raw ids in the text, as in `jira:KAN-7` or `jira-comment:10002`. The panel shows the answer text as the model wrote it.
+- The audit log shows times to the minute, so entries within one minute can look out of order. The log is ordered by time and then by entry id.
+- Citation links sit next to each other with no separator.
+- The lines of what an agent could see repeat the object kind: the kind label, then a prefix such as `work_item:`.
+- The list of breakouts on a work item labels each button with its phase only, so several closed breakouts show identical `closed` buttons with no date or partner.
+- The Rovo agent, its actions and the `rovo:skill` were not checked live: the development site has no Rovo chat in Jira. The MCP seat and its panel badge were not checked live either: that needs an org admin to turn on the app's tools for the site.
+- The app sends prompts to Cloudflare Workers AI and Groq, so it is not eligible for the Runs on Atlassian badge.
 
 ## Documents
 
