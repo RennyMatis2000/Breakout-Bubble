@@ -242,10 +242,13 @@ const App = () => {
   }, [isDemoBreakout, comparison]);
 
   useEffect(() => {
+    setRemovedIds([]);
+  }, [collabId]);
+
+  useEffect(() => {
     setSeen(null);
     setLog(null);
     setTurnViews({});
-    setRemovedIds([]);
     void loadPanel(collabId, actAs);
   }, [collabId, actAs, loadPanel]);
 
