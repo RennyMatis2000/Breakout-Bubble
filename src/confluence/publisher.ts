@@ -12,7 +12,7 @@ import {
   retryDelayOf,
   writeDecisionProperty,
 } from './http';
-import type { PublisherRequest, StoredConfluencePage } from './http';
+import type { PublisherRequest, PublisherResponse, StoredConfluencePage } from './http';
 import { renderDecisionPage } from './render';
 import { updateDecisionPage } from './update';
 
@@ -79,6 +79,8 @@ const resolveJiraOrigin = async (
 const findTargetSpace = async (
   request: PublisherRequest,
   preferredKeys: readonly string[],
+  page: DecisionPage,
+  logger: Logger,
 ): Promise<
   | { readonly kind: 'ok'; readonly spaceId: string; readonly baseUrl: string | null }
   | { readonly kind: 'unavailable' }
@@ -89,7 +91,17 @@ const findTargetSpace = async (
   let baseUrl: string | null = null;
 
   for (let pageIndex = 0; pageIndex < maxSpacePages; pageIndex += 1) {
-    const response = await request({ product: 'confluence', method: 'GET', route: targetRoute });
+    let response: PublisherResponse;
+    try {
+      response = await request({ product: 'confluence', method: 'GET', route: targetRoute });
+    } catch {
+      logger.warn('confluence.spaces.rejected', {
+        collabId: page.collabId,
+        workItemKey: page.workItemKey,
+        errorCode: 'request-rejected',
+      });
+      return { kind: 'unavailable' };
+    }
     if (isUnavailableStatus(response.status)) return { kind: 'unavailable' };
     if (!isOk(response.status)) {
       return {
@@ -246,7 +258,13 @@ export const createDecisionPublisher = (
             };
           }
           if (updated.kind === 'updated') {
-            return ensureLinkAndReturn(request, page, updated.page, updated.page.baseUrl, logger);
+            return await ensureLinkAndReturn(
+              request,
+              page,
+              updated.page,
+              updated.page.baseUrl,
+              logger,
+            );
           }
         }
 
@@ -255,7 +273,7 @@ export const createDecisionPublisher = (
           ...(deps.preferredSpaceKey === undefined ? [] : [deps.preferredSpaceKey]),
           ...(projectKey === '' ? [] : [projectKey]),
         ];
-        const space = await findTargetSpace(request, preferred);
+        const space = await findTargetSpace(request, preferred, page, logger);
         if (space.kind === 'unavailable') {
           return { status: 'skipped', reason: 'confluence-unavailable' };
         }
@@ -351,7 +369,7 @@ export const createDecisionPublisher = (
           }
         }
 
-        return ensureLinkAndReturn(request, page, stored, space.baseUrl, logger);
+        return await ensureLinkAndReturn(request, page, stored, space.baseUrl, logger);
       } catch {
         logger.warn('confluence.publish.rejected', {
           collabId: page.collabId,

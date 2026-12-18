@@ -291,4 +291,106 @@ describe('src/confluence', () => {
       retryAfterSeconds: 45,
     });
   });
+
+  it('reports skipped with a warn log when the Confluence space probe rejects', async () => {
+    const logs: { readonly level: string; readonly line: string }[] = [];
+    const publisher = createDecisionPublisher({
+      request: () => Promise.reject(new Error('confluence product unavailable')),
+      logger: createLogger((level, line) => {
+        logs.push({ level, line });
+      }),
+    });
+    expect(await publisher.publish(samplePage())).toEqual({
+      status: 'skipped',
+      reason: 'confluence-unavailable',
+    });
+    expect(logs).toContainEqual(
+      expect.objectContaining({
+        level: 'warn',
+        line: expect.stringContaining('"event":"confluence.spaces.rejected"') as string,
+      }),
+    );
+  });
+
+  it('returns retryable error when the Jira remote link write rejects after page creation', async () => {
+    const logs: { readonly level: string; readonly line: string }[] = [];
+    const request: PublisherRequest = (call) => {
+      const path = String(call.route.value).split('?')[0] ?? '';
+      if (
+        call.product === 'confluence' &&
+        call.method === 'GET' &&
+        path === '/wiki/api/v2/spaces'
+      ) {
+        return Promise.resolve({
+          status: 200,
+          body: {
+            results: [{ id: '2', key: 'KAN', type: 'global', status: 'current' }],
+            _links: { base: 'https://bb-jim-dev.atlassian.net/wiki' },
+          },
+        });
+      }
+      if (
+        call.product === 'confluence' &&
+        call.method === 'GET' &&
+        path === '/wiki/api/v2/spaces/2/pages'
+      ) {
+        return Promise.resolve({ status: 200, body: { results: [] } });
+      }
+      if (
+        call.product === 'confluence' &&
+        call.method === 'POST' &&
+        path === '/wiki/api/v2/pages'
+      ) {
+        return Promise.resolve({
+          status: 200,
+          body: {
+            id: '777',
+            title: samplePage().title,
+            version: { number: 1 },
+            _links: { webui: '/spaces/KAN/pages/777' },
+          },
+        });
+      }
+      if (
+        call.product === 'confluence' &&
+        call.method === 'GET' &&
+        path === '/wiki/api/v2/pages/777/properties'
+      ) {
+        return Promise.resolve({ status: 200, body: { results: [] } });
+      }
+      if (
+        call.product === 'confluence' &&
+        call.method === 'POST' &&
+        path === '/wiki/api/v2/pages/777/properties'
+      ) {
+        return Promise.resolve({ status: 200, body: { id: 'p-1' } });
+      }
+      if (
+        call.product === 'jira' &&
+        call.method === 'POST' &&
+        path === '/rest/api/3/issue/KAN-1/remotelink'
+      ) {
+        return Promise.reject(new Error('jira remotelink failed'));
+      }
+      return Promise.resolve({ status: 404, body: null });
+    };
+
+    const publisher = createDecisionPublisher({
+      request,
+      logger: createLogger((level, line) => {
+        logs.push({ level, line });
+      }),
+    });
+    expect(await publisher.publish(samplePage())).toEqual({
+      status: 'error',
+      code: 'confluence-request-rejected',
+      retryAfterSeconds: 15,
+    });
+    expect(logs).toContainEqual(
+      expect.objectContaining({
+        level: 'warn',
+        line: expect.stringContaining('"event":"confluence.publish.rejected"') as string,
+      }),
+    );
+  });
 });
