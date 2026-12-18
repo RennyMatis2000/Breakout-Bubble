@@ -1,6 +1,6 @@
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
-import { checkCitations } from './citations';
+import { checkCitations, checkTargets, noTargetsReason } from './citations';
 import type { CollabState, EvidenceObject, ObjectId, Readers, SeatId } from './types';
 import { visibleSet } from './visible';
 import type { VisibleView } from './visible';
@@ -144,5 +144,18 @@ describe('checkCitations', () => {
         },
       ),
     );
+  });
+});
+
+describe('checkTargets', () => {
+  it('tells a review that its view shows no claim of the other side to return no gaps, naming no path, and accepts no gaps', () => {
+    const view = viewOf(stateOf([], [], []));
+    expect(view.otherClaims).toEqual([]);
+    fc.assert(
+      fc.property(fc.array(fc.string(), { minLength: 1, maxLength: 20 }), (targets) => {
+        expect(checkTargets(view, targets)).toEqual({ ok: false, reason: noTargetsReason });
+      }),
+    );
+    expect(checkTargets(view, [])).toEqual({ ok: true });
   });
 });
