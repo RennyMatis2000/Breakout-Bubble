@@ -109,9 +109,12 @@ describe('plainText', () => {
     );
   });
 
-  it('leaves plain text as it is', () => {
+  it('leaves plain text as it is, operators and identifiers included', () => {
     expect(plainText('Yes, the shim covers 94% of reads.')).toBe(
       'Yes, the shim covers 94% of reads.',
+    );
+    expect(plainText('Use enabled || fallback, and keep __init__ and 2 ** 3.')).toBe(
+      'Use enabled || fallback, and keep __init__ and 2 ** 3.',
     );
   });
 });
