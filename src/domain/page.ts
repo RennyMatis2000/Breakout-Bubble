@@ -57,6 +57,8 @@ export interface DecisionPage {
   /** The page from an earlier publish, updated as a new version after a reopen. */
   readonly pageId: string | null;
   readonly replayed: boolean;
+  /** Whether the breakout is a demo: its page goes to the demo space (`demoSpaceKeys`) first, and a real breakout's to the configured or project space. */
+  readonly demo: boolean;
   readonly positions: Readonly<Record<SeatId, PagePosition>>;
   readonly gaps: readonly PageGap[];
   readonly decisions: readonly PageDecision[];

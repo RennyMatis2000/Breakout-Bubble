@@ -286,11 +286,11 @@ export const createDecisionPublisher = (
         }
 
         const projectKey = page.workItemKey.split('-')[0] ?? '';
-        const preferred = [
-          ...demoSpaceKeys,
+        const configured = [
           ...(deps.preferredSpaceKey === undefined ? [] : [deps.preferredSpaceKey]),
           ...(projectKey === '' ? [] : [projectKey]),
         ];
+        const preferred = page.demo ? [...demoSpaceKeys, ...configured] : configured;
         const space = await findTargetSpace(request, preferred, page, logger);
         if (space.kind === 'unavailable') {
           return { status: 'skipped', reason: 'confluence-unavailable' };

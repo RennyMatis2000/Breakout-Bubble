@@ -14,6 +14,7 @@ const makePage = (collabVersion: number, pageId: string | null = '777'): Decisio
   collabVersion,
   pageId,
   replayed: false,
+  demo: false,
   positions: {
     A: { seatName: 'Alex', stance: 'Ship now', claims: [] },
     B: { seatName: 'Sam', stance: 'Wait for load test', claims: [] },
