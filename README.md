@@ -348,7 +348,7 @@ This table shows the status on `main` on 11 December 2026. The [plan](docs/decis
 
 ## Try it on a test site
 
-These steps are for judges and anyone else who wants to run the demo without building the app. You need a Jira and Confluence Cloud site where you are an org admin. Use a new site, such as a free developer site, with a Jira software project. On a fresh site the setup creates its own Breakout Bubble space. On a site that already has Confluence spaces, the setup may put the demo pages in a space your account can't read, and the brief then comes up empty. A Forge demo site made with `forge site provision` is such a site.
+These steps are for judges and anyone else who wants to run the demo without building the app. You need a Jira and Confluence Cloud site where you are an org admin. The site needs a Jira software project. The setup puts the demo work items in a project with key KAN if there is one, and otherwise in the first project it finds. It puts the demo pages in its own Confluence space, Breakout Bubble (key BBDEMO), which it creates when the site has none.
 
 1. Open the sharing link and install the app: `[TBD: production sharing link]`. Select both Jira and Confluence. Confluence is optional in the manifest, but the demo needs it: Alex's seeded pages and the decision pages are in Confluence. Install as an org admin.
 2. In Jira, open Settings, then Apps, then **Breakout Bubble setup**. Click **Set up demo**. If the page shows an error after about 25 seconds, click **Set up demo** again: the first run may outlast Forge's time limit, and a second run picks up where it stopped. The setup report shows `Confluence: connected` and the work item key of each of the three scenarios. It must show `Active check set: none`.
