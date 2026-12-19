@@ -1,5 +1,6 @@
 import { assumeTrustedRoute, route } from '@forge/api';
 import type { Route } from '@forge/api';
+import { demoSpaceKeys } from '../domain';
 import type { DecisionPage, PublishOutcome } from '../domain';
 import { createLogger } from '../log';
 import type { Logger } from '../log';
@@ -86,9 +87,15 @@ const findTargetSpace = async (
   | { readonly kind: 'unavailable' }
   | { readonly kind: 'error'; readonly code: string; readonly retryAfterSeconds: number }
 > => {
-  let targetRoute: Route = route`/wiki/api/v2/spaces?type=global&status=current&limit=100`;
+  const byKeyQuery = new URLSearchParams({
+    keys: preferredKeys.join(','),
+    status: 'current',
+    limit: String(preferredKeys.length),
+  });
+  let targetRoute: Route = route`/wiki/api/v2/spaces?${byKeyQuery}`;
   const spaces: { readonly id: string; readonly key: string }[] = [];
   let baseUrl: string | null = null;
+  let listingAll = false;
 
   for (let pageIndex = 0; pageIndex < maxSpacePages; pageIndex += 1) {
     let response: PublisherResponse;
@@ -122,6 +129,16 @@ const findTargetSpace = async (
       const key = asString(space['key']);
       if (type === 'personal' || (status !== null && status !== 'current')) continue;
       if (id !== null && id !== '' && key !== null) spaces.push({ id, key });
+    }
+    if (!listingAll) {
+      const byKey = preferredKeys
+        .map((key) => spaces.find((space) => space.key.toUpperCase() === key.toUpperCase()))
+        .find((space) => space !== undefined);
+      if (byKey !== undefined) return { kind: 'ok', spaceId: byKey.id, baseUrl };
+      spaces.length = 0;
+      listingAll = true;
+      targetRoute = route`/wiki/api/v2/spaces?type=global&status=current&limit=100`;
+      continue;
     }
     const next = nextCursorPath(response.body);
     if (next === null) break;
@@ -270,6 +287,7 @@ export const createDecisionPublisher = (
 
         const projectKey = page.workItemKey.split('-')[0] ?? '';
         const preferred = [
+          ...demoSpaceKeys,
           ...(deps.preferredSpaceKey === undefined ? [] : [deps.preferredSpaceKey]),
           ...(projectKey === '' ? [] : [projectKey]),
         ];

@@ -75,7 +75,7 @@ export {
   replyParsers,
 } from './schemas';
 export { cardLabel, scenarioLimits, scenarioProblems } from './scenario';
-export { seedTagAliases, seedTagKey, seedTags } from './seed-tag';
+export { demoSpaceKeys, seedTagAliases, seedTagKey, seedTags } from './seed-tag';
 export {
   crosses,
   crossing,

@@ -256,6 +256,59 @@ describe('src/confluence', () => {
     });
   });
 
+  it('writes the decision page into the demo space, found by key whatever its type, before the project space', async () => {
+    const spaceQueries: string[] = [];
+    const request: PublisherRequest = (call) => {
+      const [path = '', query = ''] = String(call.route.value).split('?');
+      if (call.product === 'confluence' && path === '/wiki/api/v2/spaces') {
+        spaceQueries.push(query);
+        const all = [
+          { id: '2', key: 'KAN', type: 'global', status: 'current' },
+          { id: '9', key: 'BB', type: 'collaboration', status: 'current' },
+        ];
+        const keys = new URLSearchParams(query).get('keys')?.split(',');
+        return Promise.resolve({
+          status: 200,
+          body: {
+            results: all.filter((space) => keys === undefined || keys.includes(space.key)),
+          },
+        });
+      }
+      if (call.product === 'confluence' && path === '/wiki/api/v2/spaces/9/pages') {
+        return Promise.resolve({
+          status: 200,
+          body: {
+            results: [
+              {
+                id: '909',
+                title: samplePage().title,
+                version: { number: 1 },
+                _links: { webui: '/spaces/BB/pages/909' },
+              },
+            ],
+          },
+        });
+      }
+      if (call.product === 'jira' && call.method === 'GET' && path === '/rest/api/3/issue/KAN-1') {
+        return Promise.resolve({
+          status: 200,
+          body: { self: 'https://bb-jim-dev.atlassian.net/rest/api/3/issue/10001' },
+        });
+      }
+      if (call.product === 'jira' && path === '/rest/api/3/issue/KAN-1/remotelink') {
+        return Promise.resolve({ status: 200, body: { id: 1 } });
+      }
+      return Promise.resolve({ status: 404, body: null });
+    };
+
+    const outcome = await createDecisionPublisher({ request, logger: silentLogger() }).publish(
+      samplePage(),
+    );
+    expect(outcome).toMatchObject({ status: 'published', pageId: '909' });
+    expect(spaceQueries).toHaveLength(1);
+    expect(new URLSearchParams(spaceQueries[0]).get('keys')).toBe('BBDEMO,BB,KAN');
+  });
+
   it('reports skipped when Confluence is absent or has only personal spaces', async () => {
     const absent = createDecisionPublisher({
       request: () => Promise.resolve({ status: 404, body: null }),
