@@ -1,6 +1,7 @@
 import { Queue } from '@forge/events';
 import { migrationRunner } from '@forge/sql';
-import { forgeSql } from './forge';
+import { forgeSql, isRefusedForLimits } from './forge';
+import { retryRefused } from './retry';
 import { createTable, tables } from './schema';
 import { createSeedLockTable, createSeedObjectTable, createSqlSeedRegistry } from './seed-registry';
 import type { SqlSeedRegistry, SqlSeedRegistryOptions } from './seed-registry';
@@ -52,10 +53,20 @@ export const requestMigration = async (reason: 'lifecycle' | 'hourly'): Promise<
   await new Queue({ key: migrationQueue }).push({ body: { reason } });
 };
 
-/** The collab store on the app's Forge SQL database. */
-export const createForgeStore = (): SqlCollabStore => new SqlCollabStore(forgeSql);
+const limitedSql = retryRefused(forgeSql, {
+  isRefused: isRefusedForLimits,
+  delaysMs: [250, 1000, 3000],
+  sleep: (ms) =>
+    new Promise((resolve) => {
+      setTimeout(resolve, ms);
+    }),
+});
+
+/** The collab store on the app's Forge SQL database. A statement refused for the install's limits is repeated after 0.25, 1 and 3 s. */
+export const createForgeStore = (): SqlCollabStore => new SqlCollabStore(limitedSql);
 
 /** The seed registry on the app's Forge SQL database. Each `runExclusive` call whose first lock statement throws runs the pending migrations once and retries that statement, since a fresh deploy may not have run them yet; a call whose tables exist sends no DDL, and nothing is remembered across calls, since one warm process can serve several installations, each with its own database. */
 export const createForgeSeedRegistry = (
   options: Omit<SqlSeedRegistryOptions, 'ensureSchema'> = {},
-): SqlSeedRegistry => createSqlSeedRegistry(forgeSql, { ...options, ensureSchema: runMigrations });
+): SqlSeedRegistry =>
+  createSqlSeedRegistry(limitedSql, { ...options, ensureSchema: runMigrations });
