@@ -452,6 +452,32 @@ describe('visibleSet', () => {
     );
   });
 
+  it('cuts a full brief of long objects so that budgetPrompt counts it within the brief cap', () => {
+    const long = { title: 't'.repeat(visibleLimits.titleChars + 50), excerpt: 'e'.repeat(1_000) };
+    const ids = Array.from(
+      { length: evidenceLimits.briefItems },
+      (_, at): ObjectId => `jira-comment:${String(100_000 + at)}`,
+    );
+    const state = stateOf({
+      evidence: [
+        row('A', 'jira:KAN-1', { kind: 'work_item', ...long }),
+        row('B', 'jira:KAN-1', { kind: 'work_item', ...long }),
+        ...ids.map((id) => row('A', id, { kind: 'comment', linkedToWorkItem: true, ...long })),
+      ],
+      briefItems: ids.map((id) => brief(id, 'approved')),
+    });
+    for (const seat of ['A', 'B'] as const) {
+      const view = viewOf(state, { kind: 'position', seat });
+      expect(view.brief).toHaveLength(evidenceLimits.briefItems);
+      const budgeted = budgetPrompt(view, {
+        rules: 'Answer.',
+        tool: { name: 'answer', description: '', parameters: {} },
+      });
+      expect(budgeted.tokens.brief).toBeLessThanOrEqual(promptBudget.brief);
+      expect(view.brief[0]?.excerpt.length).toBeGreaterThan(100);
+    }
+  });
+
   it('refuses an unknown seat, an unreadable or removed work item, and a review before the reveal', () => {
     const state = stateOf({});
     expect(visibleSet(state, { kind: 'position', seat: 'C' as SeatId })).toEqual({

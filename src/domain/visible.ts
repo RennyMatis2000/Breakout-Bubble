@@ -65,7 +65,7 @@ export type VisibleResult =
   | { readonly ok: true; readonly view: VisibleView }
   | { readonly ok: false; readonly reason: VisibleRefusal };
 
-/** The longest title a view carries; excerpts are cut to `evidenceLimits` (the brief and work item to `briefExcerptChars`, the card to `cardChars` and short enough that its id, title and excerpt fit the card's share of `promptBudget`, which `budgetPrompt` never trims, a memory item's title and excerpt, which hold one to `memoryItems` decisions, only so far that its id, title and excerpt fit memory's share, the rest of the lens to `lensExcerptChars`). */
+/** The longest title a view carries; excerpts are cut to `evidenceLimits` (the brief and work item to `briefExcerptChars`, or to an even share of what their ids and titles leave of the brief's share of `promptBudget`, which `budgetPrompt` never trims, when that is less, the card to `cardChars` and short enough that its id, title and excerpt fit the card's share of `promptBudget`, which `budgetPrompt` never trims, a memory item's title and excerpt, which hold one to `memoryItems` decisions, only so far that its id, title and excerpt fit memory's share, the rest of the lens to `lensExcerptChars`). */
 export const visibleLimits = { titleChars: 200 } as const;
 
 const keptStatuses: readonly BriefItemStatus[] = ['proposed', 'approved', 'withheld'];
@@ -97,6 +97,23 @@ const cardExcerptChars = (row: EvidenceObject): number =>
   );
 
 const memoryChars = promptBudget.memory * promptBudget.charsPerToken;
+
+const briefShareChars = promptBudget.brief * promptBudget.charsPerToken;
+
+const briefExcerptChars = (rows: readonly EvidenceObject[]): number => {
+  const fixed = rows.reduce(
+    (total, row) =>
+      total + row.objectId.length + Math.min(row.title.length, visibleLimits.titleChars),
+    0,
+  );
+  return Math.max(
+    0,
+    Math.min(
+      evidenceLimits.briefExcerptChars,
+      Math.floor((briefShareChars - fixed) / Math.max(1, rows.length)),
+    ),
+  );
+};
 
 const memoryTitleChars = (row: EvidenceObject): number =>
   Math.max(0, Math.min(row.title.length, memoryChars - row.objectId.length));
@@ -307,6 +324,7 @@ export const visibleSet = (state: CollabState, step: VisibleStep): VisibleResult
     evidenceLimits.briefItems,
   );
   const inBrief = new Set(brief.map((row) => row.objectId));
+  const briefCut = briefExcerptChars([ownTarget.row, ...brief]);
 
   const own = firstPerObject(
     evidence.filter(
@@ -332,8 +350,8 @@ export const visibleSet = (state: CollabState, step: VisibleStep): VisibleResult
     seat,
     kind: step.kind,
     mode: step.kind === 'review' && collab.echo === true ? 'devils-advocate' : 'normal',
-    workItem: toVisible(ownTarget.row, evidenceLimits.briefExcerptChars),
-    brief: Object.freeze(brief.map((row) => toVisible(row, evidenceLimits.briefExcerptChars))),
+    workItem: toVisible(ownTarget.row, briefCut),
+    brief: Object.freeze(brief.map((row) => toVisible(row, briefCut))),
     lens: Object.freeze(lens),
     ...fitRevealed(
       position === undefined ? null : { stance: position.stance, claims: position.claims },
