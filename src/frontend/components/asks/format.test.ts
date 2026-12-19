@@ -5,6 +5,7 @@ import {
   answersForDecision,
   answersForGap,
   askStatusAppearance,
+  plainText,
 } from './format';
 
 describe('ask-agent UI helpers', () => {
@@ -89,5 +90,28 @@ describe('ask-agent UI helpers', () => {
     expect(attached[0]?.ask?.id).toBe('ask-1');
     expect(answersForDecision({ gapIds: ['other-gap'] }, gaps, asks)).toEqual([]);
     expect(actionableHeldAnswers(gaps)).toBe(1);
+  });
+});
+
+describe('plainText', () => {
+  it('shows a markdown answer as plain sentences', () => {
+    const answer = [
+      '### Plan',
+      '**Scope**: a one-day shim for `GET /v1/projects`.',
+      '',
+      '| Step | Owner |',
+      '|---|:---:|',
+      '| Deploy shim | Sam |',
+      'Ready by 1 February.<br>No v1 writes.',
+    ].join('\n');
+    expect(plainText(answer)).toBe(
+      'Plan Scope: a one-day shim for GET /v1/projects. Step; Owner Deploy shim; Sam Ready by 1 February. No v1 writes.',
+    );
+  });
+
+  it('leaves plain text as it is', () => {
+    expect(plainText('Yes, the shim covers 94% of reads.')).toBe(
+      'Yes, the shim covers 94% of reads.',
+    );
   });
 });

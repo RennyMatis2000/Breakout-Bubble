@@ -26,6 +26,7 @@ const taskRules: Readonly<Record<ModelTurnKind, readonly string[]>> = {
   ],
   answer: [
     'The other side asked the question at the end of this prompt: answer it from your own evidence and your sealed position, citing every object your answer relies on, or none.',
+    'Answer in at most four plain sentences, with no markdown, headings, lists or tables.',
   ],
 };
 

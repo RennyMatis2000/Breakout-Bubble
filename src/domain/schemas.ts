@@ -146,7 +146,7 @@ export const modelTools: { readonly [K in ModelTurnKind]: ModelTool } = {
     parameters: {
       type: 'object',
       properties: {
-        answer: textSchema('Your answer.'),
+        answer: textSchema('Your answer, in at most four plain sentences.'),
         citations: citationsSchema('The objects the answer relies on.', 0),
       },
       required: ['answer', 'citations'],
