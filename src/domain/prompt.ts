@@ -1,4 +1,4 @@
-import { claimChars, evidenceLimits, promptBudget, trimOrder } from './budget';
+import { claimChars, evidenceLimits, noOtherClaims, promptBudget, trimOrder } from './budget';
 import type { TrimmedPart } from './budget';
 import type { Claim, ObjectId } from './types';
 import type { VisibleContent, VisibleObject, VisibleView } from './visible';
@@ -75,7 +75,7 @@ export interface BudgetedPrompt {
 
 type PromptParts = Pick<
   VisibleContent,
-  'workItem' | 'brief' | 'lens' | 'ownPosition' | 'otherClaims' | 'question'
+  'kind' | 'workItem' | 'brief' | 'lens' | 'ownPosition' | 'otherClaims' | 'question'
 > & { readonly protocol: PromptProtocol };
 
 const capChars = (tokens: number): number => tokens * promptBudget.charsPerToken;
@@ -104,6 +104,7 @@ const budgetParts = (parts: PromptParts): Budget => {
       ? 0
       : parts.ownPosition.stance.length + sum(parts.ownPosition.claims, claimChars)) +
     sum(parts.otherClaims, claimChars) +
+    (parts.kind === 'review' && parts.otherClaims.length === 0 ? noOtherClaims.length : 0) +
     (parts.question === null ? 0 : parts.question.askId.length + parts.question.text.length);
   const fixedChars = protocolChars + briefChars + revealedChars;
 
@@ -160,6 +161,11 @@ const objectLine = (object: VisibleObject): string =>
 const claimLine = (claim: Claim): string =>
   `- ${claim.id}: ${claim.text}${claim.citations.length === 0 ? '' : ` [${claim.citations.join(', ')}]`}`;
 
+const otherClaimLines = (parts: Pick<VisibleContent, 'kind' | 'otherClaims'>): readonly string[] =>
+  parts.kind === 'review' && parts.otherClaims.length === 0
+    ? [noOtherClaims]
+    : parts.otherClaims.map(claimLine);
+
 const section = (heading: string, lines: readonly string[]): readonly string[] =>
   lines.length === 0 ? [] : [[heading, ...lines].join('\n')];
 
@@ -176,7 +182,7 @@ const render = (view: VisibleView, lens: readonly VisibleObject[]): string =>
             ...view.ownPosition.claims.map(claimLine),
           ].join('\n'),
         ]),
-    ...section("The other side's claims:", view.otherClaims.map(claimLine)),
+    ...section("The other side's claims:", otherClaimLines(view)),
     ...(view.question === null ? [] : [`Question: ${view.question.text}`]),
   ].join('\n\n');
 
@@ -193,7 +199,9 @@ const render = (view: VisibleView, lens: readonly VisibleObject[]): string =>
  * The prompt's `system` is `protocol.rules`. Its `user` renders the view with the kept lens in
  * sections (the work item, the brief, the own lens, the own sealed position, the other side's
  * claims, the question), each object on one line as `<id> (<kind>) <title>: <excerpt>` and each
- * claim as `- <id>: <text> [<citations>]`, so every id appears exactly as a reply must cite it.
+ * claim as `- <id>: <text> [<citations>]`, so every id appears exactly as a reply must cite it. A
+ * review whose view shows none of the other side's claims gets `noOtherClaims` under that heading
+ * instead, so its model returns no gaps rather than guessing ids.
  *
  * `Prompt` is a frozen instance of a class this file exports as a type only, so no other module
  * can construct one, and a copy such as `{ ...prompt, user }` lacks the private member `#brand` and

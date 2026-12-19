@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { openIssuePanel, required, watchAppErrors } from './site';
+import { inPhase, openIssuePanel, required, watchAppErrors } from './site';
 
 test.beforeAll(() => {
   required('BB_SITE_URL');
@@ -23,13 +23,9 @@ test('held answer stays withheld from asker until its owner shares it from the p
   await openIssuePanel(page);
   await page.getByRole('button', { name: 'Start a breakout', exact: true }).click();
   await page.getByRole('button', { name: 'With Sam', exact: true }).click();
-  await expect(page.getByText('briefing', { exact: true }).first()).toBeVisible({
-    timeout: 60_000,
-  });
+  await expect(inPhase(page, 'briefing')).toBeVisible({ timeout: 60_000 });
   await page.getByRole('button', { name: 'Approve brief', exact: true }).click();
-  await expect(page.getByText('escalated', { exact: true }).first()).toBeVisible({
-    timeout: 240_000,
-  });
+  await expect(inPhase(page, 'escalated')).toBeVisible({ timeout: 240_000 });
 
   await page.getByRole('button', { name: 'Act as seat A', exact: true }).click();
   await expect(page.getByText('withheld', { exact: true }).first()).toBeVisible();

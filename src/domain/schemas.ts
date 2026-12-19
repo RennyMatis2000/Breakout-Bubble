@@ -52,8 +52,7 @@ const citationsSchema = (description: string, minItems: number) => ({
   items: {
     type: 'string',
     pattern: objectIdPattern.source,
-    description:
-      'An object id exactly as the prompt gives it, prefix included: jira-comment:10001, not 10001.',
+    description: 'An object id with its prefix, as jira-comment:10001, never 10001.',
   },
 });
 
@@ -114,7 +113,7 @@ export const modelTools: { readonly [K in ModelTurnKind]: ModelTool } = {
                 type: ['string', 'null'],
                 pattern: nonBlank,
                 description:
-                  'The area the judgement belongs to, as in product or backend; null or left out when none fits.',
+                  "The judgement's area, as product or backend; null or left out if none fits.",
               },
             },
             required: ['targetClaim', 'text', 'citations', 'severity', 'needsJudgement'],
@@ -130,8 +129,7 @@ export const modelTools: { readonly [K in ModelTurnKind]: ModelTool } = {
               gapIndex: {
                 type: ['integer', 'null'],
                 minimum: 0,
-                description:
-                  'The index in gaps of the gap the question is about; null or left out for a general question.',
+                description: 'Index in gaps of the gap it asks about; null or left out if none.',
               },
               question: textSchema('The question.'),
             },

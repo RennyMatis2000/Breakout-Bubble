@@ -1,6 +1,6 @@
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
-import { claimChars, evidenceLimits, promptBudget } from './budget';
+import { claimChars, evidenceLimits, noOtherClaims, promptBudget } from './budget';
 import type { PromptProtocol } from './prompt';
 import { budgetPrompt } from './prompt';
 import { modelTools } from './schemas';
@@ -216,6 +216,7 @@ const fixedChars = ({ view, protocol }: Case): number =>
     : view.ownPosition.stance.length +
       view.ownPosition.claims.reduce((sum, claim) => sum + claimChars(claim), 0)) +
   view.otherClaims.reduce((sum, claim) => sum + claimChars(claim), 0) +
+  (view.kind === 'review' && view.otherClaims.length === 0 ? noOtherClaims.length : 0) +
   (view.question === null ? 0 : view.question.askId.length + view.question.text.length);
 
 const ofKind = (lens: readonly VisibleObject[], ...kinds: EvidenceKind[]) =>
@@ -398,6 +399,44 @@ describe('budgetPrompt', () => {
       ].join('\n\n'),
     });
     expect(prompt.user).not.toContain('B-PRIVATE');
+  });
+
+  it('tells a review whose other side has no claim shown that there is nothing to target, and keeps the held claim out', () => {
+    const state = stateOf({
+      evidence: [
+        ...workItemRows('Sync settings.'),
+        row('B', 'confluence:91', 'page', 'B-PRIVATE plan', 'B-PRIVATE text', {
+          A: false,
+          B: true,
+        }),
+      ],
+      positions: [
+        positionOf('A', 'Ship it.', [
+          { id: 'A:0', text: 'Users asked.', citations: ['jira:KAN-1'] },
+        ]),
+        positionOf('B', 'Wait.', [
+          { id: 'B:0', text: 'The plan says wait.', citations: ['confluence:91'] },
+        ]),
+      ],
+    });
+    const review = viewOf(state, { kind: 'review', seat: 'A' });
+    expect(review.otherClaims).toEqual([]);
+    const { prompt, tokens } = budgetPrompt(review, { rules: 'RULES', tool: modelTools.review });
+    expect(prompt.user.split('\n\n').at(-1)).toBe(`The other side's claims:\n${noOtherClaims}`);
+    expect(prompt.user).not.toContain('B:0');
+    expect(prompt.user).not.toContain('The plan says wait.');
+    expect(tokens.revealed).toBe(
+      Math.ceil(
+        ('Ship it.'.length +
+          claimChars({ id: 'A:0', text: 'Users asked.', citations: ['jira:KAN-1'] }) +
+          noOtherClaims.length) /
+          promptBudget.charsPerToken,
+      ),
+    );
+    const position = viewOf(state, { kind: 'position', seat: 'A' });
+    expect(
+      budgetPrompt(position, { rules: 'RULES', tool: modelTools.position }).prompt.user,
+    ).not.toContain("The other side's claims:");
   });
 
   it('renders the question of an answer turn', () => {

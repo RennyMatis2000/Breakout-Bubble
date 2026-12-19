@@ -456,6 +456,38 @@ describe('the cross-review', () => {
     expect(JSON.stringify(view)).not.toContain('on call next week');
   });
 
+  it('tells a review whose prompt shows none of the other side’s claims to return no gaps, and stores the empty review that follows', async () => {
+    const heldA = outputOf({
+      stance: 'Ship it behind a flag',
+      claims: [{ text: 'Spend fits the quarter', citations: ['confluence:101'] }],
+    });
+    const guessed: ReviewBody = { gaps: [loadTestGap], asks: [] };
+    const empty: ReviewBody = { gaps: [], asks: [] };
+    const h = setup({
+      [turnIdOf('position', 'A')]: [heldA],
+      [turnIdOf('position', 'B')]: [positions.B],
+      [turnIdOf('review', 'A')]: [outputOf(reviewA)],
+      [turnIdOf('review', 'B')]: [outputOf(guessed), outputOf(empty)],
+    });
+    await h.seal();
+    await h.queue.drain(h.worker);
+    const state = await h.stateOf();
+    const [first, second] = h.model.calls.filter((call) => call.turnId === turnIdOf('review', 'B'));
+    expect(first?.prompt.user).toContain(
+      "The other side's claims:\nNone shown: no claim of theirs reached you, so there is no claim to target and gaps must be empty.",
+    );
+    expect(first?.prompt.user).not.toContain('Spend fits the quarter');
+    expect(first?.prompt.system).toContain('When none is listed, return no gaps.');
+    expect(second?.prompt.system).toContain(
+      'Your previous reply was rejected: gaps must be empty: this prompt shows no claim of the other side to target',
+    );
+    expect(state.turns.find((turn) => turn.id === turnIdOf('review', 'B'))).toMatchObject({
+      status: 'done',
+      attempts: 2,
+    });
+    expect(state.reviews.find((row) => row.seat === 'B')?.body).toEqual(empty);
+  });
+
   it('withholds from the other seat a stored gap whose target is not one of that seat’s claims', async () => {
     const h = setup();
     await h.seal();

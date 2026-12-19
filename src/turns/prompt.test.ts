@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import type { ReviewMode } from '../domain';
-import { modelTools, parsePosition, parseReview } from '../domain';
-import { turnProtocol } from './prompt';
+import type { ModelTurnKind, ReviewMode } from '../domain';
+import { modelTools, parsePosition, parseReview, promptBudget } from '../domain';
+import { previousErrorChars, turnProtocol } from './prompt';
 
 const modes: readonly ReviewMode[] = ['normal', 'devils-advocate'];
 
@@ -27,7 +27,44 @@ const gap = {
   domain: null,
 };
 
+const kinds: readonly ModelTurnKind[] = ['position', 'review', 'answer'];
+
+describe('every protocol', () => {
+  it.each(kinds.flatMap((kind) => modes.map((mode) => [kind, mode] as const)))(
+    'fits the protocol cap for a %s turn in %s mode with the longest rejection a retry carries, so the worker never drops a second attempt as over budget',
+    (kind, mode) => {
+      const { rules, tool } = turnProtocol({
+        kind,
+        seat: 'A',
+        mode,
+        tool: modelTools[kind],
+        previousError: 'x'.repeat(previousErrorChars + 50),
+      });
+      const chars =
+        rules.length +
+        tool.name.length +
+        tool.description.length +
+        JSON.stringify(tool.parameters).length;
+      expect(Math.ceil(chars / promptBudget.charsPerToken)).toBeLessThanOrEqual(
+        promptBudget.protocol,
+      );
+    },
+  );
+});
+
 describe('the review protocol', () => {
+  it.each(modes)(
+    'states in %s mode that a gap targets a listed claim id and that no listed claim means no gaps',
+    (mode) => {
+      const rules = rulesOf('review', mode, null);
+      expect(rules).toContain(
+        'Each gap\'s targetClaim is one claim id listed under "The other side\'s claims", exactly as shown',
+      );
+      expect(rules).toContain('their stance and your own claims included, is rejected');
+      expect(rules).toContain('When none is listed, return no gaps.');
+    },
+  );
+
   it.each(modes)('states in %s mode that every gap cites at least one object id', (mode) => {
     const rules = rulesOf('review', mode, null);
     expect(rules).toContain(

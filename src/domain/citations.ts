@@ -23,12 +23,17 @@ export const visibleObjectIds = (view: VisibleView): ReadonlySet<ObjectId> =>
     ...view.otherClaims.flatMap((claim) => claim.citations),
   ]);
 
-/** Whether every gap of a review targets a claim of the other side that the review's view shows; the reason names each failing path, never the reply's text. */
+/** Why a review with gaps fails when its view shows no claim of the other side: every gap must go, so the reason names no path and stays short enough for a retry's prompt. */
+export const noTargetsReason =
+  'gaps must be empty: this prompt shows no claim of the other side to target';
+
+/** Whether every gap of a review targets a claim of the other side that the review's view shows; the reason names each failing path, never the reply's text; when the view shows none at all, the reason is `noTargetsReason`. */
 export const checkTargets = (
   view: VisibleView,
   targets: readonly string[],
 ): { readonly ok: true } | { readonly ok: false; readonly reason: string } => {
   const shown = new Set(view.otherClaims.map((claim) => claim.id));
+  if (shown.size === 0 && targets.length > 0) return { ok: false, reason: noTargetsReason };
   const paths = targets.flatMap((target, at) =>
     shown.has(target) ? [] : [`gaps[${String(at)}].targetClaim`],
   );

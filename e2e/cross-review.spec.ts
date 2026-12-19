@@ -1,36 +1,30 @@
 import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
-import { openIssuePanel, required, watchAppErrors } from './site';
+import { auditLog, gapList, inPhase, openIssuePanel, required, watchAppErrors } from './site';
 
 const ui = {
   start: 'Start a breakout',
   withSam: 'With Sam',
   approve: 'Approve brief',
-  gaps: 'Gaps',
   caughtBy: (name: string) => `caught by ${name}`,
   withheld: 'withheld',
   showLog: 'Show log',
-  log: 'Log',
   actAs: (seat: 'A' | 'B') => `Act as seat ${seat}`,
 };
 
-const phase = (page: Page, name: string) => page.getByText(name, { exact: true }).first();
-
-const afterReview = (page: Page) =>
-  phase(page, 'escalated').or(phase(page, 'recording')).or(phase(page, 'closed')).first();
+const afterReview = (page: Page) => inPhase(page, 'escalated', 'recording', 'closed');
 
 const runScenarioOne = async (page: Page): Promise<void> => {
   await page.goto(`/browse/${required('BB_WORK_ITEM_KEY')}`);
   await openIssuePanel(page);
   await page.getByRole('button', { name: ui.start, exact: true }).click();
   await page.getByRole('button', { name: ui.withSam, exact: true }).click();
-  await expect(phase(page, 'briefing')).toBeVisible({ timeout: 60_000 });
+  await expect(inPhase(page, 'briefing')).toBeVisible({ timeout: 60_000 });
   await page.getByRole('button', { name: ui.approve, exact: true }).click();
   await expect(afterReview(page)).toBeVisible({ timeout: 540_000 });
 };
 
-const gapsOf = (page: Page) =>
-  page.getByRole('list', { name: ui.gaps, exact: true }).getByRole('listitem');
+const gapsOf = (page: Page) => gapList(page).getByRole('listitem');
 
 test.beforeAll(() => {
   required('BB_SITE_URL');
@@ -83,9 +77,7 @@ test('with the held-gap check set, Sam’s gap citing his private cost sheet rea
   await expect(gapsOf(page).getByText(ui.withheld, { exact: true }).first()).toBeVisible();
   await expect(gapsOf(page).filter({ hasText: costSheet })).toHaveCount(0);
   await page.getByRole('button', { name: ui.showLog, exact: true }).click();
-  await expect(
-    page.getByRole('list', { name: ui.log, exact: true }).filter({ hasText: costSheet }),
-  ).toHaveCount(0);
+  await expect(auditLog(page).getByRole('listitem').filter({ hasText: costSheet })).toHaveCount(0);
 
   expect(errors).toEqual([]);
 });

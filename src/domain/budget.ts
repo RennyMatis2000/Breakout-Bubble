@@ -34,6 +34,10 @@ export const claimLineChars = 5;
 /** The characters a rendered claim line adds to each citation: its separator and its share of the brackets. */
 export const citationChars = 3;
 
+/** The line a review prompt shows under the other side's claims when none of them is shown (all held until their owner shares them, or cut by the budget), so the model is told there is nothing to target; it counts toward the revealed material. */
+export const noOtherClaims =
+  'None shown: no claim of theirs reached you, so there is no claim to target and gaps must be empty.';
+
 /** The characters one claim counts toward the revealed material's share of `promptBudget`: its line as a prompt renders it, `- <id>: <text> [<citations>]`, counted at `claimLineChars` for the line and `citationChars` more than each citation, so the count is never below the rendered line. */
 export const claimChars = (claim: Claim): number =>
   claimLineChars +
