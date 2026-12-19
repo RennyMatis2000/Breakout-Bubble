@@ -25,6 +25,7 @@ import type {
   ClaimView,
   CollabBase,
   CollabId,
+  Collab,
   CollabState,
   CrossingDecision,
   DecisionView,
@@ -47,6 +48,7 @@ import type {
   WaitingDecisionSummary,
 } from '../domain';
 import type { Actor } from './api';
+import type { CollabNarrowing } from './contract';
 import type { Core, DayBudget } from './core';
 import { decisionOfGap, deciderName, ownerName } from './decision';
 import { objectsFor, seenBy } from './log';
@@ -58,6 +60,9 @@ import {
   lensesComplete,
   ownsDecisionAsAccount,
 } from './seats';
+
+/** How many collabs a read loads at once; each load is a dozen SELECTs, and Forge SQL refuses a burst past its connection queue. */
+export const loadsAtOnce = 4;
 
 const personas: readonly { readonly persona: PersonaId; readonly displayName: string }[] = [
   { persona: 'alex', displayName: 'Alex' },
@@ -316,23 +321,23 @@ const decisionsOf = (state: CollabState, actor: Actor): readonly DecisionView[] 
 export const createQueries = (core: Core): Queries => {
   const { store } = core;
 
-  const participantStates = async (accountId: AccountId): Promise<readonly CollabState[]> => {
-    const collabs = await store.findCollabs({ participant: accountId });
-    const states = await Promise.all(collabs.map((collab) => store.load(collab.id)));
+  const loadAll = async (collabs: readonly Collab[]): Promise<readonly CollabState[]> => {
+    const states: (CollabState | null)[] = [];
+    for (let at = 0; at < collabs.length; at += loadsAtOnce) {
+      const batch = collabs.slice(at, at + loadsAtOnce);
+      states.push(...(await Promise.all(batch.map((collab) => store.load(collab.id)))));
+    }
     return states.filter((state): state is CollabState => state !== null);
   };
 
-  const viewerStates = async (accountId: AccountId): Promise<readonly CollabState[]> => {
-    const owned = await store.findCollabs({ decisionOwner: accountId });
-    const participating = await participantStates(accountId);
-    const known = new Set(participating.map((state) => state.collab.id));
-    const extra = await Promise.all(
-      owned.filter((collab) => !known.has(collab.id)).map((collab) => store.load(collab.id)),
-    );
-    return [
-      ...participating,
-      ...extra.filter((state): state is CollabState => state !== null),
-    ].toSorted((left, right) => left.collab.createdAt.localeCompare(right.collab.createdAt));
+  const viewerCollabs = async (
+    accountId: AccountId,
+    narrowing: CollabNarrowing,
+  ): Promise<readonly Collab[]> => {
+    const participating = await store.findCollabs({ participant: accountId, ...narrowing });
+    const owned = await store.findCollabs({ decisionOwner: accountId, ...narrowing });
+    const known = new Set(participating.map((collab) => collab.id));
+    return [...participating, ...owned.filter((collab) => !known.has(collab.id))];
   };
 
   const collabView = (
@@ -445,8 +450,8 @@ export const createQueries = (core: Core): Queries => {
 
   const panel: Queries['panel'] = async ({ workItemKey, collabId, actor }) => {
     const budget = await core.budget();
-    const states = (await viewerStates(actor.accountId)).filter(
-      (state) => state.collab.workItemKey === workItemKey,
+    const states = (await loadAll(await viewerCollabs(actor.accountId, { workItemKey }))).toSorted(
+      (left, right) => left.collab.createdAt.localeCompare(right.collab.createdAt),
     );
     const base: PanelBase = {
       workItemKey,
@@ -483,9 +488,8 @@ export const createQueries = (core: Core): Queries => {
   };
 
   const phase: Queries['phase'] = async ({ workItemKey, accountId }) =>
-    (await participantStates(accountId))
-      .filter((state) => state.collab.workItemKey === workItemKey)
-      .map((state) => ({
+    (await loadAll(await store.findCollabs({ participant: accountId, workItemKey }))).map(
+      (state) => ({
         collabId: state.collab.id,
         workItemKey,
         phase: state.collab.phase,
@@ -494,16 +498,11 @@ export const createQueries = (core: Core): Queries => {
         replayed: state.collab.replayed,
         seatNames: seatNamesOf(state),
         next: phaseTable[state.collab.phase].next,
-      }));
+      }),
+    );
 
   const waitingDecisions: Queries['waitingDecisions'] = async ({ accountId }) => {
-    const owned = await store.findCollabs({ decisionOwner: accountId });
-    const states = [
-      ...(await participantStates(accountId)),
-      ...(await Promise.all(owned.map((collab) => store.load(collab.id)))).filter(
-        (state): state is CollabState => state !== null,
-      ),
-    ];
+    const states = await loadAll(await viewerCollabs(accountId, { phases: ['escalated'] }));
     const seen = new Set<string>();
     return states.flatMap((state) =>
       state.decisions

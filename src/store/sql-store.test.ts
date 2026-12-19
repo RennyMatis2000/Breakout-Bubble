@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { externalPosition, positionWhileLeased, updateStatement } from './sql-store';
+import {
+  externalPosition,
+  findCollabsStatement,
+  positionWhileLeased,
+  updateStatement,
+} from './sql-store';
 
 describe('externalPosition', () => {
   it('inserts an outside MCP client’s position only while its seat is mcp and its collab is sealing, in one statement', () => {
@@ -86,5 +91,66 @@ describe('updateStatement', () => {
     expect(() =>
       updateStatement('collab', { id: 'c1', noStoredResult: true }, { phase: 'closed' }),
     ).toThrow('noStoredResult guards only a turn');
+  });
+});
+
+describe('findCollabsStatement', () => {
+  it('builds one WHERE clause, its one parameter, and ORDER BY created_at for each single filter', () => {
+    expect(findCollabsStatement({ workItemKey: 'KAN-1' })).toEqual({
+      query: 'SELECT * FROM `collab` WHERE `collab`.`work_item_key` = ? ORDER BY `created_at`',
+      params: ['KAN-1'],
+    });
+    expect(findCollabsStatement({ activeKey: 'KAN-1:real' })).toEqual({
+      query: 'SELECT * FROM `collab` WHERE `collab`.`active_key` = ? ORDER BY `created_at`',
+      params: ['KAN-1:real'],
+    });
+    expect(findCollabsStatement({ participant: 'acc-1' })).toEqual({
+      query:
+        'SELECT * FROM `collab` WHERE EXISTS (SELECT 1 FROM `seat` WHERE `seat`.`collab_id` = `collab`.`id` AND `seat`.`account_id` = ?) ORDER BY `created_at`',
+      params: ['acc-1'],
+    });
+    expect(findCollabsStatement({ decisionOwner: 'acc-1' })).toEqual({
+      query:
+        "SELECT * FROM `collab` WHERE EXISTS (SELECT 1 FROM `decision` WHERE `decision`.`collab_id` = `collab`.`id` AND JSON_UNQUOTE(JSON_EXTRACT(`decision`.`owner`, '$.accountId')) = ?) ORDER BY `created_at`",
+      params: ['acc-1'],
+    });
+    expect(findCollabsStatement({ phases: ['sealing'] })).toEqual({
+      query: 'SELECT * FROM `collab` WHERE `collab`.`phase` IN (?) ORDER BY `created_at`',
+      params: ['sealing'],
+    });
+  });
+
+  it('narrows a participant filter by workItemKey with both parameters in order', () => {
+    const { query, params } = findCollabsStatement({
+      participant: 'acc-1',
+      workItemKey: 'KAN-1',
+    });
+    expect(query).toBe(
+      'SELECT * FROM `collab` WHERE EXISTS (SELECT 1 FROM `seat` WHERE `seat`.`collab_id` = `collab`.`id` AND `seat`.`account_id` = ?) AND `collab`.`work_item_key` = ? ORDER BY `created_at`',
+    );
+    expect(params).toEqual(['acc-1', 'KAN-1']);
+  });
+
+  it('narrows a decisionOwner filter by phases with an IN (?) clause', () => {
+    const { query, params } = findCollabsStatement({
+      decisionOwner: 'acc-1',
+      phases: ['escalated'],
+    });
+    expect(query).toBe(
+      "SELECT * FROM `collab` WHERE EXISTS (SELECT 1 FROM `decision` WHERE `decision`.`collab_id` = `collab`.`id` AND JSON_UNQUOTE(JSON_EXTRACT(`decision`.`owner`, '$.accountId')) = ?) AND `collab`.`phase` IN (?) ORDER BY `created_at`",
+    );
+    expect(params).toEqual(['acc-1', 'escalated']);
+  });
+
+  it('adds FALSE for an empty phases list, standalone or narrowing another filter', () => {
+    expect(findCollabsStatement({ phases: [] })).toEqual({
+      query: 'SELECT * FROM `collab` WHERE FALSE ORDER BY `created_at`',
+      params: [],
+    });
+    expect(findCollabsStatement({ participant: 'acc-1', phases: [] })).toEqual({
+      query:
+        'SELECT * FROM `collab` WHERE EXISTS (SELECT 1 FROM `seat` WHERE `seat`.`collab_id` = `collab`.`id` AND `seat`.`account_id` = ?) AND FALSE ORDER BY `created_at`',
+      params: ['acc-1'],
+    });
   });
 });

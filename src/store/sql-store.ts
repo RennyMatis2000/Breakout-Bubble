@@ -271,6 +271,55 @@ export const externalPosition = (row: Position): Statement => {
   );
 };
 
+/** Which collabs `findCollabs` reads: one key, or the account's seats or owned decisions, optionally narrowed to one work item and to some phases. */
+export type CollabQuery =
+  | { readonly workItemKey: string }
+  | { readonly activeKey: string }
+  | ({ readonly participant: string } & CollabQueryNarrowing)
+  | ({ readonly decisionOwner: string } & CollabQueryNarrowing)
+  | { readonly phases: readonly Phase[] };
+
+/** The narrowing a `participant` or `decisionOwner` query takes; an empty `phases` finds nothing. */
+export interface CollabQueryNarrowing {
+  readonly workItemKey?: string;
+  readonly phases?: readonly Phase[];
+}
+
+/** Selects the collabs a query finds, oldest first, with every narrowing in the one statement. */
+export const findCollabsStatement = (filter: CollabQuery): Statement => {
+  const c = quote('collab');
+  const clauses: string[] = [];
+  const params: SqlValue[] = [];
+  const where = (clause: string, values: readonly SqlValue[]): void => {
+    clauses.push(clause);
+    params.push(...values);
+  };
+  if ('activeKey' in filter) where(`${c}.${quote('active_key')} = ?`, [filter.activeKey]);
+  if ('participant' in filter) {
+    where(
+      `EXISTS (SELECT 1 FROM ${quote('seat')} WHERE ${quote('seat')}.${quote('collab_id')} = ${c}.${quote('id')} AND ${quote('seat')}.${quote('account_id')} = ?)`,
+      [filter.participant],
+    );
+  }
+  if ('decisionOwner' in filter) {
+    where(
+      `EXISTS (SELECT 1 FROM ${quote('decision')} WHERE ${quote('decision')}.${quote('collab_id')} = ${c}.${quote('id')} AND JSON_UNQUOTE(JSON_EXTRACT(${quote('decision')}.${quote('owner')}, '$.accountId')) = ?)`,
+      [filter.decisionOwner],
+    );
+  }
+  const workItemKey = 'workItemKey' in filter ? filter.workItemKey : undefined;
+  if (workItemKey !== undefined) where(`${c}.${quote('work_item_key')} = ?`, [workItemKey]);
+  const phases = 'phases' in filter ? filter.phases : undefined;
+  if (phases !== undefined) {
+    if (phases.length === 0) where('FALSE', []);
+    else where(`${c}.${quote('phase')} IN (${phases.map(() => '?').join(', ')})`, phases);
+  }
+  return {
+    query: `SELECT * FROM ${c} WHERE ${clauses.join(' AND ')} ORDER BY ${quote('created_at')}`,
+    params,
+  };
+};
+
 /** Inserts a review only while its turn is `running` under the lease token, in one statement. */
 export const reviewWhileLeased = (row: Review, leaseToken: string): Statement =>
   insertWhere(
@@ -359,40 +408,9 @@ export class SqlCollabStore {
     } as unknown as CollabState;
   }
 
-  async findCollabs(
-    filter:
-      | { readonly workItemKey: string }
-      | { readonly activeKey: string }
-      | { readonly participant: string }
-      | { readonly decisionOwner: string }
-      | { readonly phases: readonly Phase[] },
-  ): Promise<readonly Collab[]> {
-    const c = quote('collab');
-    const [where, values]: readonly [string, readonly SqlValue[]] =
-      'workItemKey' in filter
-        ? [`${c}.${quote('work_item_key')} = ?`, [filter.workItemKey]]
-        : 'activeKey' in filter
-          ? [`${c}.${quote('active_key')} = ?`, [filter.activeKey]]
-          : 'participant' in filter
-            ? [
-                `EXISTS (SELECT 1 FROM ${quote('seat')} WHERE ${quote('seat')}.${quote('collab_id')} = ${c}.${quote('id')} AND ${quote('seat')}.${quote('account_id')} = ?)`,
-                [filter.participant],
-              ]
-            : 'decisionOwner' in filter
-              ? [
-                  `EXISTS (SELECT 1 FROM ${quote('decision')} WHERE ${quote('decision')}.${quote('collab_id')} = ${c}.${quote('id')} AND JSON_UNQUOTE(JSON_EXTRACT(${quote('decision')}.${quote('owner')}, '$.accountId')) = ?)`,
-                  [filter.decisionOwner],
-                ]
-              : filter.phases.length === 0
-                ? ['FALSE', []]
-                : [
-                    `${c}.${quote('phase')} IN (${filter.phases.map(() => '?').join(', ')})`,
-                    filter.phases,
-                  ];
-    const rows = await this.sql.select(
-      `SELECT * FROM ${c} WHERE ${where} ORDER BY ${quote('created_at')}`,
-      values,
-    );
+  async findCollabs(filter: CollabQuery): Promise<readonly Collab[]> {
+    const { query, params } = findCollabsStatement(filter);
+    const rows = await this.sql.select(query, params);
     return rows.map((row) => fromRow('collab', row) as unknown as Collab);
   }
 

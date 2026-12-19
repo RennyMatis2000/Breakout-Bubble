@@ -114,12 +114,18 @@ export type Patch<R> = {
   readonly [K in keyof R]?: R[K] | (R[K] extends number ? { readonly add: number } : never);
 };
 
-/** Which collabs to find: `participant`, where the account holds a seat; `decisionOwner`, where a decision is owned by the account itself, not by a seat, as when `routeOwner` falls back to the assignee or a decision is reassigned to a teammate. `waitingDecisions` reads both. `phases`, the collabs in any of those phases, which the lost-push sweep reads. */
+/** Narrows a `participant` or `decisionOwner` filter in the same query: to one work item, and to collabs in any of the listed phases (none listed finds none). */
+export interface CollabNarrowing {
+  readonly workItemKey?: string;
+  readonly phases?: readonly Phase[];
+}
+
+/** Which collabs to find, oldest first by `createdAt`: `participant`, where the account holds a seat; `decisionOwner`, where a decision is owned by the account itself, not by a seat, as when `routeOwner` falls back to the assignee or a decision is reassigned to a teammate. The panel reads both narrowed to its work item, and `waitingDecisions` both narrowed to `escalated`. `phases`, the collabs in any of those phases, which the lost-push sweep reads. */
 export type CollabFilter =
   | { readonly workItemKey: string }
   | { readonly activeKey: string }
-  | { readonly participant: AccountId }
-  | { readonly decisionOwner: AccountId }
+  | ({ readonly participant: AccountId } & CollabNarrowing)
+  | ({ readonly decisionOwner: AccountId } & CollabNarrowing)
   | { readonly phases: readonly Phase[] };
 
 /**
