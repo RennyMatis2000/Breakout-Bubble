@@ -348,12 +348,12 @@ This table shows the status on `main` on 11 December 2026. The [plan](docs/decis
 
 ## Try it on a test site
 
-These steps are for judges and anyone else who wants to run the demo without building the app. You need a Jira and Confluence Cloud site where you are an org admin.
+These steps are for judges and anyone else who wants to run the demo without building the app. You need a Jira and Confluence Cloud site where you are an org admin. Use a new site, such as a free developer site, with a Jira software project. On a fresh site the setup creates its own Breakout Bubble space. On a site that already has Confluence spaces, the setup may put the demo pages in a space your account can't read, and the brief then comes up empty. A Forge demo site made with `forge site provision` is such a site.
 
 1. Open the sharing link and install the app: `[TBD: production sharing link]`. Select both Jira and Confluence. Confluence is optional in the manifest, but the demo needs it: Alex's seeded pages and the decision pages are in Confluence. Install as an org admin.
-2. In Jira, open Settings, then Apps, then **Breakout Bubble setup**. Click **Set up demo**. The setup report shows `Confluence: connected` and the work item key of each of the three scenarios. It must show `Active check set: none`.
+2. In Jira, open Settings, then Apps, then **Breakout Bubble setup**. Click **Set up demo**. If the page shows an error after about 25 seconds, click **Set up demo** again: the first run may outlast Forge's time limit, and a second run picks up where it stopped. The setup report shows `Confluence: connected` and the work item key of each of the three scenarios. It must show `Active check set: none`.
 3. Click **Set up demo** again. Each scenario now shows 0 created and 10 existing. This confirms the seed is complete and that a second run makes no duplicates.
-4. Open the Settings sync work item from the setup report. If the Breakout Bubble panel is not on the work item, open **View app actions** in the work item's title row and select **Breakout Bubble**.
+4. Open the Settings sync work item from the setup report. If the Breakout Bubble panel is not on the work item, open **View app actions** in the work item's title row and select **Breakout Bubble**. In a service project, click the **Breakout Bubble** button under the title.
 5. Click **Start a breakout**, then **With Sam**. Approve the brief as Alex, then follow the breakout. Use **Act as seat A** and **Act as seat B** to play Alex and Sam with one account: share or decline held items, and decide each decision as its owner. The breakout ends with a Confluence decision page that the work item links to.
 
 Each site can start 3 breakouts per UTC day, and a Retry of a failed breakout takes one of them. The count resets at 00:00 UTC. When the free model quota runs out during a demo breakout, the panel offers **Watch a recorded run**.
