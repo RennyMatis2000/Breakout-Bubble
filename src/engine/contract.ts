@@ -147,6 +147,8 @@ export type MemoryOwner =
 export interface CollabStore {
   load(collabId: CollabId): Promise<CollabState | null>;
   findCollabs(filter: CollabFilter): Promise<readonly Collab[]>;
+  /** The seats of the given collabs in one statement, so a list of breakouts needs no full `load` of each; an empty list reads nothing. */
+  findSeats(collabIds: readonly CollabId[]): Promise<readonly Seat[]>;
   readUsage(day: UtcDay): Promise<SiteUsage | null>;
   /** The memory query: the owner's `evidenceLimits.memoryItems` most recent `decided` decisions in `closed`, non-replayed collabs of the owner's kind, newest first by `decidedAt`, then by id. */
   recentDecisions(owner: MemoryOwner): Promise<readonly Decision[]>;

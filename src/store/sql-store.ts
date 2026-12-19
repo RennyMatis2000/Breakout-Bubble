@@ -9,6 +9,7 @@ import type {
   Position,
   Review,
   Route,
+  Seat,
   SiteUsage,
   UtcDay,
 } from '../domain';
@@ -271,6 +272,15 @@ export const externalPosition = (row: Position): Statement => {
   );
 };
 
+/** The one `SELECT` of `findSeats`: every seat of the given collabs, or null for an empty list, which reads nothing. */
+export const findSeatsStatement = (collabIds: readonly CollabId[]): Statement | null =>
+  collabIds.length === 0
+    ? null
+    : {
+        query: `SELECT * FROM ${quote('seat')} WHERE ${quote('collab_id')} IN (${collabIds.map(() => '?').join(', ')})`,
+        params: [...collabIds],
+      };
+
 /** Which collabs `findCollabs` reads: one key, or the account's seats or owned decisions, optionally narrowed to one work item and to some phases. */
 export type CollabQuery =
   | { readonly workItemKey: string }
@@ -412,6 +422,13 @@ export class SqlCollabStore {
     const { query, params } = findCollabsStatement(filter);
     const rows = await this.sql.select(query, params);
     return rows.map((row) => fromRow('collab', row) as unknown as Collab);
+  }
+
+  async findSeats(collabIds: readonly CollabId[]): Promise<readonly Seat[]> {
+    const statement = findSeatsStatement(collabIds);
+    if (statement === null) return [];
+    const rows = await this.sql.select(statement.query, statement.params);
+    return rows.map((row) => fromRow('seat', row) as unknown as Seat);
   }
 
   async recentDecisions(owner: MemoryOwner): Promise<readonly Decision[]> {

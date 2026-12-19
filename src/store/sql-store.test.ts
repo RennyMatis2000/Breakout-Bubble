@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   externalPosition,
   findCollabsStatement,
+  findSeatsStatement,
   positionWhileLeased,
   updateStatement,
 } from './sql-store';
@@ -91,6 +92,19 @@ describe('updateStatement', () => {
     expect(() =>
       updateStatement('collab', { id: 'c1', noStoredResult: true }, { phase: 'closed' }),
     ).toThrow('noStoredResult guards only a turn');
+  });
+});
+
+describe('findSeatsStatement', () => {
+  it('reads the seats of every given collab in one SELECT, one parameter each', () => {
+    expect(findSeatsStatement(['c1', 'c2', 'c3'])).toEqual({
+      query: 'SELECT * FROM `seat` WHERE `collab_id` IN (?, ?, ?)',
+      params: ['c1', 'c2', 'c3'],
+    });
+  });
+
+  it('reads nothing for an empty list', () => {
+    expect(findSeatsStatement([])).toBeNull();
   });
 });
 

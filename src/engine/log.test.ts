@@ -415,6 +415,7 @@ describe('the append-only log', () => {
     expectTypeOf<keyof CollabStore>().toEqualTypeOf<
       | 'load'
       | 'findCollabs'
+      | 'findSeats'
       | 'readUsage'
       | 'recentDecisions'
       | 'insert'

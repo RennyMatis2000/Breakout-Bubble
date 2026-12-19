@@ -16,6 +16,12 @@ class LoadCountingStore extends InMemoryStore {
   readonly loaded: CollabId[] = [];
   private inFlight = 0;
   maxInFlight = 0;
+  seatReads = 0;
+
+  override findSeats(collabIds: readonly CollabId[]): Promise<readonly Seat[]> {
+    this.seatReads += 1;
+    return super.findSeats(collabIds);
+  }
 
   override async load(collabId: CollabId): Promise<CollabState | null> {
     this.loaded.push(collabId);
@@ -124,7 +130,7 @@ const setup = async () => {
 };
 
 describe('panel reads', () => {
-  it('loads only the breakouts on the work item that the account sits in or owns a decision in, oldest first', async () => {
+  it('lists the breakouts on the work item that the account sits in or owns a decision in, oldest first, without loading any', async () => {
     const { store, engine } = await setup();
     const view = await engine.panel({
       workItemKey: 'KAN-1',
@@ -136,17 +142,40 @@ describe('panel reads', () => {
       'here-both',
       'here-owned',
     ]);
-    expect(store.loaded.toSorted()).toEqual(['here-both', 'here-owned', 'here-seat']);
+    expect(view.breakouts.map((breakout) => breakout.seatNames)).toEqual([
+      { A: viewer, B: 'acc-2' },
+      { A: viewer, B: 'acc-2' },
+      { A: 'acc-2', B: 'acc-3' },
+    ]);
+    expect(store.loaded).toEqual([]);
+    expect(store.seatReads).toBe(1);
   });
 
-  it('lists the phase of the work item’s breakouts the account sits in, loading no other work item’s', async () => {
+  it('loads only the breakout the viewer opened', async () => {
+    const { store, engine } = await setup();
+    const view = await engine.panel({
+      workItemKey: 'KAN-1',
+      collabId: 'here-owned',
+      actor: { accountId: viewer, actAs: null },
+    });
+    expect(view.phase).toBe('escalated');
+    expect(view.breakouts).toHaveLength(3);
+    expect([...new Set(store.loaded)]).toEqual(['here-owned']);
+  });
+
+  it('lists the phase of the work item’s breakouts the account sits in without loading any', async () => {
     const { store, engine } = await setup();
     const phases = await engine.phase({ workItemKey: 'KAN-1', accountId: viewer });
     expect(phases.map(({ collabId, phase }) => [collabId, phase])).toEqual([
       ['here-seat', 'sealing'],
       ['here-both', 'escalated'],
     ]);
-    expect(store.loaded.toSorted()).toEqual(['here-both', 'here-seat']);
+    expect(phases.map(({ seatNames }) => seatNames)).toEqual([
+      { A: viewer, B: 'acc-2' },
+      { A: viewer, B: 'acc-2' },
+    ]);
+    expect(store.loaded).toEqual([]);
+    expect(store.seatReads).toBe(1);
   });
 
   it('loads only escalated breakouts for the waiting decisions, a few at a time', async () => {
