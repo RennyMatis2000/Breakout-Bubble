@@ -97,6 +97,10 @@ export const useRealtimeCollab = ({
         }
         activeUnsubscribe = () => subscription.unsubscribe();
         setState('live');
+        // GOTCHA(@forge/bridge realtime): publishGlobal drops a notice sent while the channel
+        // has no subscriber, and replaySeconds does not bring it back, so a notice sent while
+        // this panel switched seat or refreshed its token is lost. Re-read once per subscribe.
+        onNoticeRef.current();
         refreshTimer = setTimeout(
           () => {
             void connect();
