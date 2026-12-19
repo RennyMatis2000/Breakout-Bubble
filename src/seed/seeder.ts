@@ -446,6 +446,7 @@ const ensureConfluenceSpace = async (
   const probe = await checkConfluence(request, logger);
   if (probe.status !== 'connected' || probe.spaceId !== null) return probe;
   let errorCode: string;
+  let refused = false;
   try {
     const response = await request({
       product: 'confluence',
@@ -463,10 +464,12 @@ const ensureConfluenceSpace = async (
         : { status: 'connected', spaceId, baseUrl };
     }
     errorCode = `http-${String(response.status)}`;
+    refused =
+      response.status >= 400 && response.status < 500 && ![408, 429].includes(response.status);
   } catch {
     errorCode = 'request-rejected';
   }
-  const fallback = await firstSharedSpace(request).catch(() => null);
+  const fallback = refused ? await firstSharedSpace(request).catch(() => null) : null;
   if (fallback !== null) {
     logger.warn('seed.confluence-space-fallback', { errorCode });
     return { status: 'connected', spaceId: fallback, baseUrl: probe.baseUrl };

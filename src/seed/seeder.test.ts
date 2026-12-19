@@ -1422,6 +1422,22 @@ describe('seedDemo', () => {
     expect([...site.pages.values()].every((page) => page.spaceId === '2')).toBe(true);
   });
 
+  it.each([429, 503])(
+    'reports an error and writes no page when the demo space create fails with %i, so a second click retries it',
+    async (status) => {
+      const team = { id: '2', key: 'TEAM', name: 'Team Space', type: 'global', status: 'current' };
+      const site = createFakeSite({ spaces: [team], spaceCreateStatus: status });
+      const result = await seedDemo({
+        request: site.request,
+        scenarios: [syncScenario],
+        logger: silentLogger(),
+        now: '2026-12-06T03:00:00.000Z',
+      });
+      expect(result.confluence).toBe('error');
+      expect([...site.pages.values()]).toEqual([]);
+    },
+  );
+
   it('waits for in-flight sibling scenario writes before releasing the lock on failure', async () => {
     const site = createFakeSite();
     const first = scenarios[0];
