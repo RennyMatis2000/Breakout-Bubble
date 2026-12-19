@@ -1,12 +1,11 @@
 import { expect, test } from '@playwright/test';
 import type { Locator, Page } from '@playwright/test';
-import { openIssuePanel, required, watchAppErrors } from './site';
+import { auditLog, inPhase, openIssuePanel, required, watchAppErrors } from './site';
 
 const ui = {
   start: 'Start a breakout',
   withSam: 'With Sam',
   approve: 'Approve brief',
-  heading: 'Breakout Bubble',
   checkSet: 'Active check set: echo',
   echoWarning: 'Echo warning: agents converged early',
   showLog: 'Show log',
@@ -17,18 +16,6 @@ const ui = {
 const modelTurns = ['Alex · position', 'Sam · position', 'Alex · review', 'Sam · review'] as const;
 const modelTurnLabel = /^(Alex|Sam) · (position|review|answer)$/;
 
-const header = (page: Page): Locator =>
-  page
-    .locator('div')
-    .filter({ has: page.getByRole('heading', { name: ui.heading, exact: true }) })
-    .last();
-
-const inPhase = (page: Page, ...phases: readonly string[]): Locator => {
-  const [first, ...rest] = phases.map((name) => header(page).getByText(name, { exact: true }));
-  if (first === undefined) throw new Error('inPhase needs a phase');
-  return rest.reduce((either, next) => either.or(next), first).first();
-};
-
 const turnRow = (page: Page, label: string): Locator =>
   page
     .locator('div')
@@ -37,7 +24,9 @@ const turnRow = (page: Page, label: string): Locator =>
     .last();
 
 const logEntries = (page: Page, effect: string): Locator =>
-  page.getByRole('listitem').filter({ has: page.getByText(effect, { exact: true }) });
+  auditLog(page)
+    .getByRole('listitem')
+    .filter({ has: page.getByText(effect, { exact: true }) });
 
 test.beforeAll(() => {
   required('BB_SITE_URL');

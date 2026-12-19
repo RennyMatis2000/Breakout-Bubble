@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { openIssuePanel, required, watchAppErrors } from './site';
+import { breakoutButtons, inPhase, openIssuePanel, required, watchAppErrors } from './site';
 
 test.beforeAll(() => {
   required('BB_SITE_URL');
@@ -16,6 +16,8 @@ test('audit log shows ordered entries and What each agent could see tab with pri
 
   await page.goto(`/browse/${workItemKey}`);
   await openIssuePanel(page);
+  await breakoutButtons(page, 'closed').first().click();
+  await expect(inPhase(page, 'closed')).toBeVisible({ timeout: 60_000 });
 
   await page.getByRole('button', { name: 'Show log', exact: true }).click();
   await expect(page.getByRole('tab', { name: 'Audit log', exact: true })).toBeVisible({

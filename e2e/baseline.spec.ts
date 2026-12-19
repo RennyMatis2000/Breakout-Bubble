@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { openIssuePanel, required, watchAppErrors } from './site';
+import { breakoutButtons, inPhase, openIssuePanel, required, watchAppErrors } from './site';
 
 test.beforeAll(() => {
   required('BB_SITE_URL');
@@ -17,6 +17,8 @@ test('demo breakout panel displays the Measured comparison card with honest run 
 
   await page.goto(`/browse/${workItemKey}`);
   await openIssuePanel(page);
+  await breakoutButtons(page, 'closed').first().click();
+  await expect(inPhase(page, 'closed')).toBeVisible({ timeout: 60_000 });
 
   await expect(page.getByRole('heading', { name: 'Measured comparison', exact: true })).toBeVisible(
     { timeout: 60_000 },

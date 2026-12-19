@@ -1,5 +1,13 @@
 import { expect, test } from '@playwright/test';
-import { openIssuePanel, required, watchAppErrors } from './site';
+import {
+  inPhase,
+  openIssuePanel,
+  panelHeader,
+  required,
+  teammateField,
+  teammateOption,
+  watchAppErrors,
+} from './site';
 
 test.beforeAll(() => {
   required('BB_SITE_URL');
@@ -20,10 +28,10 @@ test('demo breakout switches between Alex and Sam and advances live via Realtime
 
   await page.getByRole('button', { name: 'Start a breakout', exact: true }).click();
   await page.getByRole('button', { name: 'With Sam', exact: true }).click();
-  await expect(page.getByText('briefing', { exact: true }).first()).toBeVisible({
-    timeout: 60_000,
+  await expect(inPhase(page, 'briefing')).toBeVisible({ timeout: 60_000 });
+  await expect(panelHeader(page).getByText('live', { exact: true })).toBeVisible({
+    timeout: 30_000,
   });
-  await expect(page.getByText('live', { exact: true }).first()).toBeVisible({ timeout: 30_000 });
   await expect(page.getByText('Alex: agent card present.', { exact: true })).toBeVisible();
   await expect(page.getByText('Sam: agent card present.', { exact: true })).toBeVisible();
 
@@ -37,22 +45,14 @@ test('demo breakout switches between Alex and Sam and advances live via Realtime
   try {
     await watcher.goto(`/browse/${workItemKey}`);
     await openIssuePanel(watcher);
-    await expect(watcher.getByText('briefing', { exact: true }).first()).toBeVisible({
-      timeout: 60_000,
-    });
-    await expect(watcher.getByText('live', { exact: true }).first()).toBeVisible({
+    await expect(inPhase(watcher, 'briefing')).toBeVisible({ timeout: 60_000 });
+    await expect(panelHeader(watcher).getByText('live', { exact: true })).toBeVisible({
       timeout: 30_000,
     });
 
     await page.getByRole('button', { name: 'Approve brief', exact: true }).click();
     const afterBriefing = (target: typeof page) =>
-      target
-        .getByText('sealing', { exact: true })
-        .or(target.getByText('reviewing', { exact: true }))
-        .or(target.getByText('escalated', { exact: true }))
-        .or(target.getByText('recording', { exact: true }))
-        .or(target.getByText('closed', { exact: true }))
-        .first();
+      inPhase(target, 'sealing', 'reviewing', 'escalated', 'recording', 'closed');
 
     await expect(afterBriefing(page)).toBeVisible({ timeout: 60_000 });
     await expect(afterBriefing(watcher)).toBeVisible({ timeout: 60_000 });
@@ -87,10 +87,10 @@ test('two real accounts see only their own seat actions with no persona switcher
 
   await page.getByRole('button', { name: 'Start a breakout', exact: true }).click();
   await page.getByRole('button', { name: 'With a teammate', exact: true }).click();
-  await page.getByRole('textbox', { name: 'Teammate', exact: true }).fill(nameB);
-  await page.getByRole('option', { name: nameB, exact: true }).click();
+  await teammateField(page).fill(nameB);
+  await teammateOption(page, nameB).click();
   await page.getByRole('button', { name: 'Invite', exact: true }).click();
-  await expect(page.getByText('invited', { exact: true }).first()).toBeVisible({ timeout: 60_000 });
+  await expect(inPhase(page, 'invited')).toBeVisible({ timeout: 60_000 });
   await expect(page.getByRole('button', { name: 'Act as seat A', exact: true })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Accept', exact: true })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Withdraw', exact: true })).toBeVisible();
@@ -101,17 +101,13 @@ test('two real accounts see only their own seat actions with no persona switcher
     const errorsB = watchAppErrors(pageB);
     await pageB.goto(`/browse/${workItemKey}`);
     await openIssuePanel(pageB);
-    await expect(pageB.getByText('invited', { exact: true }).first()).toBeVisible({
-      timeout: 60_000,
-    });
+    await expect(inPhase(pageB, 'invited')).toBeVisible({ timeout: 60_000 });
     await expect(pageB.getByRole('button', { name: 'Act as seat B', exact: true })).toHaveCount(0);
     await expect(pageB.getByRole('button', { name: 'Withdraw', exact: true })).toHaveCount(0);
     await expect(pageB.getByRole('button', { name: 'Accept', exact: true })).toBeVisible();
     await expect(pageB.getByRole('button', { name: 'Decline', exact: true })).toBeVisible();
     await pageB.getByRole('button', { name: 'Accept', exact: true }).click();
-    await expect(page.getByText('briefing', { exact: true }).first()).toBeVisible({
-      timeout: 60_000,
-    });
+    await expect(inPhase(page, 'briefing')).toBeVisible({ timeout: 60_000 });
     expect(errorsB).toEqual([]);
   } finally {
     await asB.close();

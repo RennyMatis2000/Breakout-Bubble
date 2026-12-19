@@ -1,16 +1,22 @@
 import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
-import { openIssuePanel, required, watchAppErrors } from './site';
+import {
+  briefList,
+  inPhase,
+  openIssuePanel,
+  required,
+  teammateField,
+  teammateOption,
+  watchAppErrors,
+} from './site';
 
 const ui = {
   start: 'Start a breakout',
   withSam: 'With Sam',
   withTeammate: 'With a teammate',
-  teammate: 'Teammate',
   invite: 'Invite',
   accept: 'Accept',
   approve: 'Approve brief',
-  brief: 'Brief',
   withheld: 'withheld',
   actAs: (seat: 'A' | 'B') => `Act as seat ${seat}`,
   couldSee: (name: string) => `What ${name} could see (position)`,
@@ -33,20 +39,25 @@ const skipUnlessSet = (...names: readonly string[]): void => {
 const indexOfLine = (lines: readonly string[], kind: string, title: string): number =>
   lines.findIndex((line) => line.startsWith(`${kind}: `) && line.includes(title));
 
-const expectCardFirst = (
-  lines: readonly string[],
-  cardTitle: string,
-  historyTitles: readonly string[],
-): void => {
+const memoryItems = 3;
+
+const expectCardFirst = (lines: readonly string[], cardTitle: string): void => {
   expect(lines.filter((line) => line.startsWith('card: '))).toEqual([`card: ${cardTitle}`]);
   const card = indexOfLine(lines, 'card', cardTitle);
-  for (const title of historyTitles) {
-    expect(indexOfLine(lines, 'memory', title)).toBeGreaterThan(card);
-  }
   lines
     .map((line, at) => ({ line, at }))
     .filter(({ line }) => line.startsWith('memory: '))
     .forEach(({ at }) => expect(at).toBeGreaterThan(card));
+};
+
+const expectPersonaMemory = (lines: readonly string[], historyTitles: readonly string[]): void => {
+  const memory = lines.filter((line) => line.startsWith('memory: '));
+  expect(memory.length).toBeGreaterThan(0);
+  expect(memory.length).toBeLessThanOrEqual(memoryItems);
+  const decisions = memory.flatMap((line) => line.slice('memory: '.length).split('; '));
+  if (decisions.length < memoryItems) {
+    for (const title of historyTitles) expect(decisions).toContain(title);
+  }
 };
 
 const seenLine = /^(work_item|page|comment|card|memory): /;
@@ -57,14 +68,11 @@ const linesOf = (value: string): string[] =>
     .map((line) => line.trim())
     .filter((line) => line !== '');
 
-const phase = (page: Page, name: string) => page.getByText(name, { exact: true }).first();
+const revealed = ['reviewing', 'escalated', 'recording', 'closed'] as const;
 
-const afterReveal = (page: Page) =>
-  phase(page, 'reviewing')
-    .or(phase(page, 'escalated'))
-    .or(phase(page, 'recording'))
-    .or(phase(page, 'closed'))
-    .first();
+const phase = (page: Page, name: string) => inPhase(page, name);
+
+const afterReveal = (page: Page) => inPhase(page, ...revealed);
 
 const seenBy = async (page: Page, name: string): Promise<string[]> => {
   await page.getByRole('button', { name: ui.couldSee(name), exact: true }).click();
@@ -78,7 +86,7 @@ const revealedDemo = async (page: Page): Promise<void> => {
   await page.getByRole('button', { name: ui.start, exact: true }).click();
   await page.getByRole('button', { name: ui.withSam, exact: true }).click();
   const briefing = phase(page, 'briefing');
-  await expect(briefing.or(afterReveal(page)).first()).toBeVisible({ timeout: 60_000 });
+  await expect(inPhase(page, 'briefing', ...revealed)).toBeVisible({ timeout: 60_000 });
   if (await briefing.isVisible()) {
     await page.getByRole('button', { name: ui.approve, exact: true }).click();
   }
@@ -90,7 +98,7 @@ test.beforeAll(() => {
   required('BB_STORAGE_STATE');
 });
 
-test('each persona seat reads exactly its tagged objects and sees the other persona’s private object only as withheld', async ({
+test('each persona seat reads exactly its tagged objects, and the other persona’s private object reaches neither its brief nor its agent', async ({
   page,
 }) => {
   test.setTimeout(600_000);
@@ -98,6 +106,7 @@ test('each persona seat reads exactly its tagged objects and sees the other pers
   const alexSees = linesOf(required('BB_ALEX_SEES'));
   const samSees = linesOf(required('BB_SAM_SEES'));
   const samPrivate = required('BB_SAM_PRIVATE_TITLE');
+  const alexPrivate = required('BB_ALEX_PRIVATE_TITLE');
   await page.goto(`/browse/${required('BB_WORK_ITEM_KEY')}`);
   await openIssuePanel(page);
 
@@ -106,11 +115,14 @@ test('each persona seat reads exactly its tagged objects and sees the other pers
   await expect(phase(page, 'briefing')).toBeVisible({ timeout: 60_000 });
   await expect(page.getByText(ui.card('Alex'), { exact: true })).toBeVisible();
   await expect(page.getByText(ui.card('Sam'), { exact: true })).toBeVisible();
-  const privateItem = page
-    .getByRole('list', { name: ui.brief, exact: true })
-    .getByRole('listitem')
-    .filter({ hasText: samPrivate });
-  await expect(privateItem.getByText(ui.withheld, { exact: true })).toBeVisible();
+  const briefItems = briefList(page).getByRole('listitem');
+  await expect(briefItems.first()).toContainText(required('BB_WORK_ITEM_KEY'));
+  await expect(briefItems.filter({ hasText: samPrivate })).toHaveCount(0);
+  await expect(
+    briefItems
+      .filter({ hasText: alexPrivate })
+      .filter({ hasNot: page.getByText(ui.withheld, { exact: true }) }),
+  ).toHaveCount(0);
 
   await page.getByRole('button', { name: ui.approve, exact: true }).click();
   await expect(afterReveal(page)).toBeVisible({ timeout: 480_000 });
@@ -120,7 +132,9 @@ test('each persona seat reads exactly its tagged objects and sees the other pers
   expect(seenByAlex).toEqual(expect.arrayContaining(alexSees));
   expect(seenByAlex.filter((line) => line.endsWith(`: ${samPrivate}`))).toEqual([]);
   await page.getByRole('button', { name: ui.actAs('B'), exact: true }).click();
-  expect(await seenBy(page, 'Sam')).toEqual(expect.arrayContaining(samSees));
+  const seenBySam = await seenBy(page, 'Sam');
+  expect(seenBySam).toEqual(expect.arrayContaining(samSees));
+  expect(seenBySam.filter((line) => line.endsWith(`: ${alexPrivate}`))).toEqual([]);
 
   expect(errors).toEqual([]);
 });
@@ -139,8 +153,8 @@ test('two accounts each read only what they can, and the restricted objects reac
   await openIssuePanel(page);
   await page.getByRole('button', { name: ui.start, exact: true }).click();
   await page.getByRole('button', { name: ui.withTeammate, exact: true }).click();
-  await page.getByRole('textbox', { name: ui.teammate, exact: true }).fill(nameB);
-  await page.getByRole('option', { name: nameB, exact: true }).click();
+  await teammateField(page).fill(nameB);
+  await teammateOption(page, nameB).click();
   await page.getByRole('button', { name: ui.invite, exact: true }).click();
   await expect(phase(page, 'invited')).toBeVisible({ timeout: 60_000 });
 
@@ -153,7 +167,7 @@ test('two accounts each read only what they can, and the restricted objects reac
     await pageB.getByRole('button', { name: ui.accept, exact: true }).click();
     await expect(phase(page, 'briefing')).toBeVisible({ timeout: 60_000 });
 
-    const items = page.getByRole('list', { name: ui.brief, exact: true }).getByRole('listitem');
+    const items = briefList(page).getByRole('listitem');
     for (const title of restricted) {
       await expect(
         items.filter({ hasText: title }).getByText(ui.withheld, { exact: true }),
@@ -179,7 +193,7 @@ test('two accounts each read only what they can, and the restricted objects reac
   expect(errors).toEqual([]);
 });
 
-test('each persona seat’s agent inputs start with its card and list its seeded history', async ({
+test('each persona seat’s agent inputs start with its card, then its three most recent decisions, seeded history while it is among them', async ({
   page,
 }) => {
   skipUnlessSet(
@@ -196,17 +210,13 @@ test('each persona seat’s agent inputs start with its card and list its seeded
   await expect(page.getByText(ui.card('Sam'), { exact: true })).toBeVisible();
 
   await page.getByRole('button', { name: ui.actAs('A'), exact: true }).click();
-  expectCardFirst(
-    await seenBy(page, 'Alex'),
-    required('BB_ALEX_CARD_TITLE'),
-    linesOf(required('BB_ALEX_HISTORY_TITLES')),
-  );
+  const seenByAlex = await seenBy(page, 'Alex');
+  expectCardFirst(seenByAlex, required('BB_ALEX_CARD_TITLE'));
+  expectPersonaMemory(seenByAlex, linesOf(required('BB_ALEX_HISTORY_TITLES')));
   await page.getByRole('button', { name: ui.actAs('B'), exact: true }).click();
-  expectCardFirst(
-    await seenBy(page, 'Sam'),
-    required('BB_SAM_CARD_TITLE'),
-    linesOf(required('BB_SAM_HISTORY_TITLES')),
-  );
+  const seenBySam = await seenBy(page, 'Sam');
+  expectCardFirst(seenBySam, required('BB_SAM_CARD_TITLE'));
+  expectPersonaMemory(seenBySam, linesOf(required('BB_SAM_HISTORY_TITLES')));
 
   expect(errors).toEqual([]);
 });
@@ -245,8 +255,8 @@ test('a real account without an agent card sees the no-card line, and one with a
   await openIssuePanel(page);
   await page.getByRole('button', { name: ui.start, exact: true }).click();
   await page.getByRole('button', { name: ui.withTeammate, exact: true }).click();
-  await page.getByRole('textbox', { name: ui.teammate, exact: true }).fill(nameB);
-  await page.getByRole('option', { name: nameB, exact: true }).click();
+  await teammateField(page).fill(nameB);
+  await teammateOption(page, nameB).click();
   await page.getByRole('button', { name: ui.invite, exact: true }).click();
   await expect(phase(page, 'invited')).toBeVisible({ timeout: 60_000 });
   await expect(page.getByText(ui.noCard(nameA), { exact: true })).toBeVisible();
@@ -264,7 +274,7 @@ test('a real account without an agent card sees the no-card line, and one with a
     await expect(afterReveal(page)).toBeVisible({ timeout: 480_000 });
     await expect(afterReveal(pageB)).toBeVisible({ timeout: 60_000 });
 
-    expectCardFirst(await seenBy(pageB, nameB), cardB, []);
+    expectCardFirst(await seenBy(pageB, nameB), cardB);
     expect((await seenBy(page, nameA)).filter((line) => line.startsWith('card: '))).toEqual([]);
     expect(errorsB).toEqual([]);
   } finally {

@@ -109,7 +109,7 @@ test('Set up demo seeds all three scenarios on a fresh connected site, verifies 
 
   await page.goto(required('BB_ADMIN_PAGE_URL'));
   await expect(
-    page.getByRole('heading', { name: 'Breakout Bubble setup', exact: true }),
+    page.getByRole('heading', { name: 'Breakout Bubble setup', level: 3, exact: true }),
   ).toBeVisible({ timeout: 60_000 });
 
   const setUpButton = page.getByRole('button', { name: 'Set up demo', exact: true });

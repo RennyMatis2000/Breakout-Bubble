@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { openIssuePanel, required, watchAppErrors } from './site';
+import { decideOpenAs, inPhase, openIssuePanel, required, watchAppErrors } from './site';
 
 test.beforeAll(() => {
   required('BB_SITE_URL');
@@ -19,29 +19,15 @@ test('owner resolves escalated decisions and publishes a linked Confluence decis
 
   await page.getByRole('button', { name: 'Start a breakout', exact: true }).click();
   await page.getByRole('button', { name: 'With Sam', exact: true }).click();
-  await expect(page.getByText('briefing', { exact: true }).first()).toBeVisible({
-    timeout: 60_000,
-  });
+  await expect(inPhase(page, 'briefing')).toBeVisible({ timeout: 60_000 });
   await page.getByRole('button', { name: 'Approve brief', exact: true }).click();
 
-  const escalatedOrClosed = page
-    .getByText('escalated', { exact: true })
-    .or(page.getByText('recording', { exact: true }))
-    .or(page.getByText('closed', { exact: true }))
-    .first();
+  const escalatedOrClosed = inPhase(page, 'escalated', 'recording', 'closed');
   await expect(escalatedOrClosed).toBeVisible({ timeout: 540_000 });
 
-  for (const seat of ['A', 'B'] as const) {
-    await page.getByRole('button', { name: `Act as seat ${seat}`, exact: true }).click();
-    const pickButtons = page.getByRole('button', { name: /^Pick .+ \(A\)$/ });
-    while ((await pickButtons.count()) > 0) {
-      await pickButtons.first().click();
-      await page.getByRole('button', { name: 'Confirm decision', exact: true }).first().click();
-      await expect(page.getByText('Action failed', { exact: true })).toHaveCount(0);
-    }
-  }
+  for (const seat of ['A', 'B'] as const) await decideOpenAs(page, seat, 'A');
 
-  await expect(page.getByText('closed', { exact: true }).first()).toBeVisible({ timeout: 120_000 });
+  await expect(inPhase(page, 'closed')).toBeVisible({ timeout: 120_000 });
   const pageLink = page.getByRole('link', { name: /^Open Confluence decision page \(v\d+\)$/ });
   const skipped = page.getByText(
     'Confluence decision page skipped because Confluence is not connected.',

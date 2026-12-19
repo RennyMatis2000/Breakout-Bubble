@@ -1,12 +1,18 @@
 import { expect, test } from '@playwright/test';
 import type { Locator, Page } from '@playwright/test';
-import { openIssuePanel, required, watchAppErrors } from './site';
+import {
+  decideOpenAs,
+  inPhase,
+  openIssuePanel,
+  panelHeader,
+  required,
+  watchAppErrors,
+} from './site';
 
 const ui = {
   start: 'Start a breakout',
   withSam: 'With Sam',
   approve: 'Approve brief',
-  heading: 'Breakout Bubble',
   checkConnectivity: 'Check connectivity',
   routesTable: 'Model route connectivity',
   noCheckSet: 'Active check set: none',
@@ -22,18 +28,6 @@ const ui = {
 const freeRoutes = ['cloudflare', 'groq'] as const;
 const modelTurnLabel = /^(Alex|Sam) · (position|review|answer)$/;
 const attemptText = /^attempt \d+$/;
-
-const header = (page: Page): Locator =>
-  page
-    .locator('div')
-    .filter({ has: page.getByRole('heading', { name: ui.heading, exact: true }) })
-    .last();
-
-const inPhase = (page: Page, ...phases: readonly string[]): Locator => {
-  const [first, ...rest] = phases.map((name) => header(page).getByText(name, { exact: true }));
-  if (first === undefined) throw new Error('inPhase needs a phase');
-  return rest.reduce((either, next) => either.or(next), first).first();
-};
 
 const turnRow = (page: Page, label: string): Locator =>
   page
@@ -55,16 +49,7 @@ const openScenarioOne = async (page: Page): Promise<void> => {
 };
 
 const decideEverything = async (page: Page): Promise<void> => {
-  for (const seat of ['A', 'B'] as const) {
-    await page.getByRole('button', { name: ui.actAs(seat), exact: true }).click();
-    const pick = page.getByRole('button', { name: /^Pick .+ \(A\)$/ });
-    for (let open = await pick.count(); open > 0; open = await pick.count()) {
-      await pick.first().click();
-      await page.getByRole('button', { name: ui.confirm, exact: true }).first().click();
-      await expect(page.getByText(ui.actionFailed, { exact: true })).toHaveCount(0);
-      await expect(pick).toHaveCount(open - 1, { timeout: 30_000 });
-    }
-  }
+  for (const seat of ['A', 'B'] as const) await decideOpenAs(page, seat, 'A');
 };
 
 const screenshot = async (page: Page, name: string): Promise<void> => {
@@ -171,7 +156,7 @@ test('with today’s free quota spent, a recorded run closes the breakout on the
   });
   await page.getByRole('button', { name: ui.watchReplay, exact: true }).click();
   await expect(page.getByText(ui.recordedRun, { exact: true })).toBeVisible({ timeout: 60_000 });
-  await expect(header(page).getByText('recorded run', { exact: true })).toBeVisible();
+  await expect(panelHeader(page).getByText('recorded run', { exact: true })).toBeVisible();
 
   await expect(inPhase(page, 'escalated', 'recording', 'closed')).toBeVisible({
     timeout: 300_000,

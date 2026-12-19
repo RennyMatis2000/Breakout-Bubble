@@ -1,19 +1,15 @@
 import { expect, test } from '@playwright/test';
-import type { Page } from '@playwright/test';
-import { openIssuePanel, required, watchAppErrors } from './site';
+import { briefList, inPhase, openIssuePanel, required, watchAppErrors } from './site';
 
 const ui = {
   start: 'Start a breakout',
   withSam: 'With Sam',
-  brief: 'Brief',
   remove: (title: string) => `Remove ${title}`,
   approve: 'Approve brief',
   withheld: 'withheld',
   actAs: (seat: 'A' | 'B') => `Act as seat ${seat}`,
   couldSee: (name: string) => `What ${name} could see (position)`,
 };
-
-const phase = (page: Page, name: string) => page.getByText(name, { exact: true }).first();
 
 test.beforeAll(() => {
   required('BB_SITE_URL');
@@ -30,9 +26,9 @@ test('a brief item removed before approval reaches neither agent', async ({ page
 
   await page.getByRole('button', { name: ui.start, exact: true }).click();
   await page.getByRole('button', { name: ui.withSam, exact: true }).click();
-  await expect(phase(page, 'briefing')).toBeVisible({ timeout: 60_000 });
+  await expect(inPhase(page, 'briefing')).toBeVisible({ timeout: 60_000 });
 
-  const items = page.getByRole('list', { name: ui.brief, exact: true }).getByRole('listitem');
+  const items = briefList(page).getByRole('listitem');
   await expect(items.first()).toContainText(workItemKey);
   expect(await items.count()).toBeLessThanOrEqual(9);
   for (const item of await items.all()) {
@@ -43,11 +39,8 @@ test('a brief item removed before approval reaches neither agent', async ({ page
 
   await page.getByRole('button', { name: ui.remove(removed), exact: true }).click();
   await page.getByRole('button', { name: ui.approve, exact: true }).click();
-  const revealed = phase(page, 'reviewing')
-    .or(phase(page, 'escalated'))
-    .or(phase(page, 'recording'))
-    .or(phase(page, 'closed'));
-  await expect(revealed.first()).toBeVisible({ timeout: 480_000 });
+  const revealed = inPhase(page, 'reviewing', 'escalated', 'recording', 'closed');
+  await expect(revealed).toBeVisible({ timeout: 480_000 });
 
   for (const [seat, name] of [
     ['A', 'Alex'],

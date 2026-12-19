@@ -1,31 +1,24 @@
 import { expect, test } from '@playwright/test';
 import type { Browser, Locator, Page } from '@playwright/test';
-import { openIssuePanel, required, watchAppErrors } from './site';
+import {
+  inPhase,
+  openIssuePanel,
+  required,
+  teammateField,
+  teammateOption,
+  watchAppErrors,
+} from './site';
 
 const ui = {
   start: 'Start a breakout',
   withTeammate: 'With a teammate',
-  teammate: 'Teammate',
   invite: 'Invite',
   accept: 'Accept',
   approve: 'Approve brief',
-  heading: 'Breakout Bubble',
   couldSee: (name: string) => `What ${name} could see (position)`,
 };
 
 const seenLine = /^(work_item|page|comment|card|memory): /;
-
-const header = (page: Page): Locator =>
-  page
-    .locator('div')
-    .filter({ has: page.getByRole('heading', { name: ui.heading, exact: true }) })
-    .last();
-
-const inPhase = (page: Page, ...phases: readonly string[]): Locator => {
-  const [first, ...rest] = phases.map((name) => header(page).getByText(name, { exact: true }));
-  if (first === undefined) throw new Error('inPhase needs a phase');
-  return rest.reduce((either, next) => either.or(next), first).first();
-};
 
 const afterReveal = (page: Page): Locator =>
   inPhase(page, 'reviewing', 'escalated', 'recording', 'closed');
@@ -52,8 +45,8 @@ const realBreakoutLens = async (page: Page, browser: Browser): Promise<string[]>
   await openIssuePanel(page);
   await page.getByRole('button', { name: ui.start, exact: true }).click();
   await page.getByRole('button', { name: ui.withTeammate, exact: true }).click();
-  await page.getByRole('textbox', { name: ui.teammate, exact: true }).fill(nameB);
-  await page.getByRole('option', { name: nameB, exact: true }).click();
+  await teammateField(page).fill(nameB);
+  await teammateOption(page, nameB).click();
   await page.getByRole('button', { name: ui.invite, exact: true }).click();
   await expect(inPhase(page, 'invited')).toBeVisible({ timeout: 60_000 });
 

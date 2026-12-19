@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { openIssuePanel, required, watchAppErrors } from './site';
+import { decideOpenAs, inPhase, openIssuePanel, required, watchAppErrors } from './site';
 
 test.beforeAll(() => {
   required('BB_SITE_URL');
@@ -22,23 +22,12 @@ test('non-decider reopens a closed decision with a reason and updates the same C
   await openIssuePanel(page);
   await page.getByRole('button', { name: 'Start a breakout', exact: true }).click();
   await page.getByRole('button', { name: 'With Sam', exact: true }).click();
-  await expect(page.getByText('briefing', { exact: true }).first()).toBeVisible({
-    timeout: 60_000,
-  });
+  await expect(inPhase(page, 'briefing')).toBeVisible({ timeout: 60_000 });
   await page.getByRole('button', { name: 'Approve brief', exact: true }).click();
-  await expect(page.getByText('escalated', { exact: true }).first()).toBeVisible({
-    timeout: 240_000,
-  });
+  await expect(inPhase(page, 'escalated')).toBeVisible({ timeout: 240_000 });
 
-  for (const seat of ['A', 'B'] as const) {
-    await page.getByRole('button', { name: `Act as seat ${seat}`, exact: true }).click();
-    const pick = page.getByRole('button', { name: /^Pick .+ \(A\)$/ });
-    while ((await pick.count()) > 0) {
-      await pick.first().click();
-      await page.getByRole('button', { name: 'Confirm decision', exact: true }).first().click();
-    }
-  }
-  await expect(page.getByText('closed', { exact: true }).first()).toBeVisible({ timeout: 120_000 });
+  for (const seat of ['A', 'B'] as const) await decideOpenAs(page, seat, 'A');
+  await expect(inPhase(page, 'closed')).toBeVisible({ timeout: 120_000 });
   const initialLink = page.getByRole('link', {
     name: 'Open Confluence decision page (v1)',
     exact: true,
@@ -52,9 +41,7 @@ test('non-decider reopens a closed decision with a reason and updates the same C
     .getByRole('textbox', { name: 'Reason for reopening', exact: true })
     .fill('Staging load test showed higher write amplification.');
   await page.getByRole('button', { name: 'Reopen decision', exact: true }).click();
-  await expect(page.getByText('escalated', { exact: true }).first()).toBeVisible({
-    timeout: 60_000,
-  });
+  await expect(inPhase(page, 'escalated')).toBeVisible({ timeout: 60_000 });
 
   await page.getByRole('button', { name: 'Act as seat A', exact: true }).click();
   await page
@@ -62,7 +49,7 @@ test('non-decider reopens a closed decision with a reason and updates the same C
     .first()
     .click();
   await page.getByRole('button', { name: 'Confirm decision', exact: true }).first().click();
-  await expect(page.getByText('closed', { exact: true }).first()).toBeVisible({ timeout: 120_000 });
+  await expect(inPhase(page, 'closed')).toBeVisible({ timeout: 120_000 });
 
   const updatedLink = page.getByRole('link', {
     name: 'Open Confluence decision page (v2)',
