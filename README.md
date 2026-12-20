@@ -461,6 +461,35 @@ These are known and not fixed for the Codegeist submission.
 - The Rovo agent, its actions and the `rovo:skill` were not checked live: the development site has no Rovo chat in Jira. The MCP seat and its panel badge were not checked live either: that needs an org admin to turn on the app's tools for the site.
 - The app sends prompts to Cloudflare Workers AI and Groq, so it is not eligible for the Runs on Atlassian badge.
 
+## Privacy
+
+Last updated 20 December 2026. This section is the app's privacy policy: it says what Breakout Bubble stores, where it sends data and how to remove it.
+
+### What the app stores
+
+The app stores its data in Forge SQL, inside Atlassian's Forge hosting for the site it is installed on. Data from one site is never visible to another site.
+
+- For each person in a breakout, a decision owner or the work item's assignee: their Atlassian account id and display name.
+- For each breakout: the work item key, the positions, claims, reviews and answers that the agents wrote, the share and decline choices each person made, the decisions and who made them, and an audit log of these steps.
+- For each Jira, Confluence or Teamwork Graph object an agent read during a breakout: its id, title, a short excerpt, its link, and whether it was restricted. Each object is stored only for the seat that could read it, and the other seat never sees it unless its owner shares a claim that cites it.
+- Daily counts of breakouts started and model tokens used per site.
+
+The app stores no email addresses, passwords or API tokens of users, and no prompt text.
+
+### Where data goes
+
+To write a position, review or answer, the app sends a prompt to the open-weight model gpt-oss-120b on Cloudflare Workers AI, or on Groq when Cloudflare is unavailable or out of quota. A prompt holds the work item's text and the titles and excerpts of the objects that the seat's own person can read. Each person's Jira and Confluence content is read only after they join the breakout. Cloudflare states it does not train on or keep prompts. Groq states it does not train on them and may keep logs for up to 30 days. An outside MCP client that a person connects to a seat reads that seat's view, as that person. The app sends data nowhere else, has no analytics and shows no ads.
+
+The decision page the app writes to Confluence stays on your site under your site's own permissions.
+
+### How to remove data
+
+Uninstalling the app from a site removes the app's Forge SQL data for that site. Atlassian keeps a soft-deleted copy for 28 days so the installation can be recovered, then destroys it, under its Forge data lifecycle. Decision pages and demo items written to Jira and Confluence stay until you delete them there.
+
+### Contact
+
+Questions about this policy or the app go to [the repository's issues](https://github.com/RennyMatis2000/Breakout-Bubble/issues).
+
 ## Documents
 
 - [Decision summary](docs/decisions/README.md): the goal, the features and the decision records.
