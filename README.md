@@ -6,6 +6,8 @@
 
 Breakout Bubble is an Atlassian Forge app for Jira and Confluence, entered in Codegeist 2026 (Apps for Software Teams). On a Jira work item, two people's AI agents each write a sealed position from their own person's context, review each other's, and send every judgement call to the person who owns it, with the outcome recorded on a Confluence page.
 
+[![Watch the Breakout Bubble demo video on YouTube](https://img.youtube.com/vi/iVdESY991M0/maxresdefault.jpg)](https://youtu.be/iVdESY991M0)
+
 Software work stalls where it crosses owners: a product manager needs a change the back-end lead owns, or two leads must call go or no-go on a release. The usual fix is a meeting: people book it, wait, brief each other and often leave without one person who decides. Connecting every AI agent to one shared company brain is faster, but agents with the same context fall into groupthink and miss the same risks, and an assistant that reads everyone's data can show one person's private items to another.
 
 Each person gets an agent that argues from what they can see, and a private item reaches the other side only with its owner's consent. The team gets gaps caught before work continues, each decision made by its owner, and a decision page linked from the work item, without booking a meeting. In 30 measured runs, one agent given both people's context found as many planted gaps for about a quarter of the tokens. What Breakout Bubble adds is the separate lenses, the consent, an owner for each call and the record.
