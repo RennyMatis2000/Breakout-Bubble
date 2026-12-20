@@ -28,7 +28,7 @@
   "dependencies": {
     "@forge/api": "^8.5.1",
     "@forge/bridge": "^7.4.0",
-    "@forge/events": "^3.0.11",
+    "@forge/events": "^3.0.12",
     "@forge/react": "^12.6.0",
     "@forge/realtime": "^1.0.3",
     "@forge/resolver": "^2.0.2",
