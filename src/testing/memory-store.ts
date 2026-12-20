@@ -9,6 +9,7 @@ import type {
   Position,
   Review,
   Route,
+  Seat,
   SiteUsage,
   UtcDay,
 } from '../domain';
@@ -128,6 +129,12 @@ export class InMemoryStore implements CollabStore {
           .sort((a, b) => (a.at === b.at ? a.id - b.id : a.at < b.at ? -1 : 1)),
       ),
     });
+  }
+
+  findSeats(collabIds: readonly CollabId[]): Promise<readonly Seat[]> {
+    return Promise.resolve(
+      structuredClone(this.tables.seat.filter((seat) => collabIds.includes(seat.collabId))),
+    );
   }
 
   findCollabs(filter: CollabFilter): Promise<readonly Collab[]> {

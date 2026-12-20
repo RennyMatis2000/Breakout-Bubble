@@ -56,3 +56,27 @@ export const actionableHeldAnswers = (gaps: readonly GapView[]): number =>
       sum + gap.answers.filter((answer) => answer.hold?.canShare || answer.hold?.canDecline).length,
     0,
   );
+
+const tableRule = /^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)*\|?\s*$/;
+
+/** A model's text as plain sentences for the panel, which shows no markdown: drops headings' hashes, the stars around bold text, code ticks, line breaks and table rules, and turns the cells of a table row (a line that starts and ends with a pipe) into a run separated by semicolons. Pipes and underscores elsewhere stay, so `a || b` and `__init__` read as written. */
+export const plainText = (text: string): string =>
+  text
+    .replace(/<br\s*\/?>/gi, ' ')
+    .split('\n')
+    .filter((line) => !tableRule.test(line))
+    .map((line) =>
+      line
+        .replace(/^\s*#{1,6}\s+/, '')
+        .replace(/^\s*\|(.*)\|\s*$/, (_, cells: string) =>
+          cells
+            .trim()
+            .split(/\s*\|\s*/)
+            .join('; '),
+        )
+        .replace(/\*\*(\S(?:.*?\S)?)\*\*/g, '$1')
+        .replace(/`/g, ''),
+    )
+    .join(' ')
+    .replace(/\s+/g, ' ')
+    .trim();

@@ -65,6 +65,7 @@ interface FakeSiteOptions {
   readonly commentTotalOverride?: number;
   readonly labelPageSize?: number;
   readonly createIssueGate?: () => Promise<void>;
+  readonly spaceCreateStatus?: number;
   readonly spaces?: readonly {
     readonly id: string;
     readonly key: string;
@@ -108,7 +109,7 @@ const createFakeSite = (options: FakeSiteOptions = {}) => {
     options.spaces !== undefined
       ? [...options.spaces]
       : confluenceMode === 'connected'
-        ? [{ id: '100', key: 'KAN', name: 'Kanban Docs', type: 'global', status: 'current' }]
+        ? [{ id: '100', key: 'BBDEMO', name: 'Breakout Bubble', type: 'global', status: 'current' }]
         : [];
   const calls: { readonly method: string; readonly product: string; readonly path: string }[] = [];
   const reconcileCalls: (readonly number[])[] = [];
@@ -136,9 +137,19 @@ const createFakeSite = (options: FakeSiteOptions = {}) => {
       if (confluenceMode === 'error-500') return { status: 500, body: null };
 
       if (call.method === 'GET' && path === '/wiki/api/v2/spaces') {
-        return { status: 200, body: { results: spaces, _links: baseLinks() } };
+        const keys = query.get('keys')?.split(',');
+        const type = query.get('type');
+        const results = spaces.filter(
+          (space) =>
+            (keys === undefined || keys.includes(space.key)) &&
+            (type === null || space.type === type),
+        );
+        return { status: 200, body: { results, _links: baseLinks() } };
       }
       if (call.method === 'POST' && path === '/wiki/api/v2/spaces') {
+        if (options.spaceCreateStatus !== undefined) {
+          return { status: options.spaceCreateStatus, body: null };
+        }
         const body = call.body as { readonly key: string; readonly name: string };
         const created = {
           id: '200',
@@ -1353,26 +1364,79 @@ describe('seedDemo', () => {
     expect(site.issues.get('KAN-1')?.tag?.readers).toEqual(['alex', 'sam']);
   });
 
-  it('skips personal Confluence spaces when picking a target space', async () => {
-    const site = createFakeSite({
-      spaces: [
-        { id: '1', key: '~personal', name: 'Personal', type: 'personal', status: 'current' },
-        { id: '2', key: 'TEAM', name: 'Team Space', type: 'global', status: 'current' },
-      ],
+  it('finds the demo space by key, whatever its type, and never picks another shared space', async () => {
+    const personal = {
+      id: '1',
+      key: '~personal',
+      name: 'Personal',
+      type: 'personal',
+      status: 'current',
+    };
+    const team = { id: '2', key: 'TEAM', name: 'Team Space', type: 'global', status: 'current' };
+    const handMade = {
+      id: '3',
+      key: 'BB',
+      name: 'Breakout Bubble',
+      type: 'collaboration',
+      status: 'current',
+    };
+    const withHandMade = createFakeSite({ spaces: [personal, team, handMade] });
+    expect(await checkConfluence(withHandMade.request, silentLogger())).toMatchObject({
+      status: 'connected',
+      spaceId: '3',
     });
-    const probe = await checkConfluence(site.request, silentLogger());
-    expect(probe).toMatchObject({ status: 'connected', spaceId: '2' });
 
-    const personalOnly = createFakeSite({
-      spaces: [
-        { id: '1', key: '~personal', name: 'Personal', type: 'personal', status: 'current' },
-      ],
-    });
-    expect(await checkConfluence(personalOnly.request, silentLogger())).toMatchObject({
+    const withoutDemoSpace = createFakeSite({ spaces: [personal, team] });
+    expect(await checkConfluence(withoutDemoSpace.request, silentLogger())).toMatchObject({
       status: 'connected',
       spaceId: null,
     });
   });
+
+  it('creates the demo space on a site whose other spaces the person may not read', async () => {
+    const team = { id: '2', key: 'TEAM', name: 'Team Space', type: 'global', status: 'current' };
+    const site = createFakeSite({ spaces: [team] });
+    const result = await seedDemo({
+      request: site.request,
+      scenarios: [syncScenario],
+      logger: silentLogger(),
+      now: '2026-12-06T03:00:00.000Z',
+    });
+    expect(result.confluence).toBe('connected');
+    expect(site.spaces.map((space) => space.key)).toEqual(['TEAM', 'BBDEMO']);
+    const created = site.spaces.find((space) => space.key === 'BBDEMO');
+    expect([...site.pages.values()].every((page) => page.spaceId === created?.id)).toBe(true);
+  });
+
+  it('falls back to a shared space only when the app may not create the demo space', async () => {
+    const team = { id: '2', key: 'TEAM', name: 'Team Space', type: 'global', status: 'current' };
+    const site = createFakeSite({ spaces: [team], spaceCreateStatus: 403 });
+    const result = await seedDemo({
+      request: site.request,
+      scenarios: [syncScenario],
+      logger: silentLogger(),
+      now: '2026-12-06T03:00:00.000Z',
+    });
+    expect(result.confluence).toBe('connected');
+    expect(site.spaces).toHaveLength(1);
+    expect([...site.pages.values()].every((page) => page.spaceId === '2')).toBe(true);
+  });
+
+  it.each([429, 503])(
+    'reports an error and writes no page when the demo space create fails with %i, so a second click retries it',
+    async (status) => {
+      const team = { id: '2', key: 'TEAM', name: 'Team Space', type: 'global', status: 'current' };
+      const site = createFakeSite({ spaces: [team], spaceCreateStatus: status });
+      const result = await seedDemo({
+        request: site.request,
+        scenarios: [syncScenario],
+        logger: silentLogger(),
+        now: '2026-12-06T03:00:00.000Z',
+      });
+      expect(result.confluence).toBe('error');
+      expect([...site.pages.values()]).toEqual([]);
+    },
+  );
 
   it('waits for in-flight sibling scenario writes before releasing the lock on failure', async () => {
     const site = createFakeSite();

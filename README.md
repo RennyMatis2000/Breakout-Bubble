@@ -348,12 +348,12 @@ This table shows the status on `main` on 11 December 2026. The [plan](docs/decis
 
 ## Try it on a test site
 
-These steps are for judges and anyone else who wants to run the demo without building the app. You need a Jira and Confluence Cloud site where you are an org admin.
+These steps are for judges and anyone else who wants to run the demo without building the app. You need a Jira and Confluence Cloud site where you are an org admin. The site needs a Jira software project. The setup puts the demo work items in a project with key KAN if there is one, and otherwise in the first project it finds. It puts the demo pages in its own Confluence space, Breakout Bubble (key BBDEMO), which it creates when the site has none.
 
-1. Open the sharing link and install the app: `[TBD: production sharing link]`. Select both Jira and Confluence. Confluence is optional in the manifest, but the demo needs it: Alex's seeded pages and the decision pages are in Confluence. Install as an org admin.
-2. In Jira, open Settings, then Apps, then **Breakout Bubble setup**. Click **Set up demo**. The setup report shows `Confluence: connected` and the work item key of each of the three scenarios. It must show `Active check set: none`.
+1. Open the [installation link](https://developer.atlassian.com/console/install/84ef0db4-1683-48c0-92b9-f91c99262da1?signature=AYABeDnvavBjgRCSeWaZ4wpRhskAAAADAAdhd3Mta21zAEthcm46YXdzOmttczp1cy13ZXN0LTI6NzA5NTg3ODM1MjQzOmtleS83MDVlZDY3MC1mNTdjLTQxYjUtOWY5Yi1lM2YyZGNjMTQ2ZTcAuAECAQB4CxqLTo9l4lqXuFjNim1xJM%2Bp%2F3TVP9xHS2BrU5DRRucBj7UhzwM4ZUS5bYhaCb0AcwAAAH4wfAYJKoZIhvcNAQcGoG8wbQIBADBoBgkqhkiG9w0BBwEwHgYJYIZIAWUDBAEuMBEEDNJGk8czTmM9Mb6dlQIBEIA7DIwOsg8fTNt1%2BKVEs32gdK0jt1GlktGYM%2BslO9jvoDtzaxhLmjDDcDd4XQSj8ptymOzQJgrI3%2BB8yzwAB2F3cy1rbXMAS2Fybjphd3M6a21zOmV1LXdlc3QtMTo3MDk1ODc4MzUyNDM6a2V5LzQ2MzBjZTZiLTAwYzMtNGRlMi04NzdiLTYyN2UyMDYwZTVjYwC4AQICAHi9bVMAkme4qVQX1fQHo6ePw3H40A7cGfz7yrmSfBWMXgHMZJk9oL%2B9BrYfaIziFHcmAAAAfjB8BgkqhkiG9w0BBwagbzBtAgEAMGgGCSqGSIb3DQEHATAeBglghkgBZQMEAS4wEQQMWWUNkgIENyQwoyYXAgEQgDuIVS9l4iq3xTcc85ITPWQV5KAhiRWfgI198UeTAQ8fC3%2FelAEHeMj7V5lxDwLbDL6JxjKM1klHEf3FXwAHYXdzLWttcwBLYXJuOmF3czprbXM6dXMtZWFzdC0xOjcwOTU4NzgzNTI0MzprZXkvNmMxMjBiYTAtNGNkNS00OTg1LWI4MmUtNDBhMDQ5NTJjYzU3ALgBAgIAeDYASx0XCjkny4iLV6vz%2BKtEGSGT6kdt0QRpkn6D%2FlVEAdzqOJct2L5UWY0mlNHdIMkAAAB%2BMHwGCSqGSIb3DQEHBqBvMG0CAQAwaAYJKoZIhvcNAQcBMB4GCWCGSAFlAwQBLjARBAwfnsyiOvbiM5p%2BcwkCARCAO56WCsbBlRKvLWzxX4ZqgNJ4zctblYH2VOKQDBemzkIEDXUR%2FFNtbiR8pjJPFl%2FcUe4sBN4e0alJPtuZAgAAAAAMAAAQAAAAAAAAAAAAAAAAAPAu9ccNBiyhuKGniU7Xuev%2F%2F%2F%2F%2FAAAAAQAAAAAAAAAAAAAAAQAAADLslCcIjTDkOP1vPHiKzXdA6mesvJNuxVdpXQCNoro%2BVB%2B9ehIffEg6i4p5dWXxvCGAlpwBosv%2Fz3T0dHFhdhGUC30%3D&product=jira&product=confluence) and install the app. Select both Jira and Confluence. Confluence is optional in the manifest, but the demo needs it: Alex's seeded pages and the decision pages are in Confluence. Install as an org admin.
+2. In Jira, open Settings, then Apps, then **Breakout Bubble setup**. Click **Set up demo**. If the page shows an error after about 25 seconds, click **Set up demo** again: the first run may outlast Forge's time limit, and a second run picks up where it stopped. The setup report shows `Confluence: connected` and the work item key of each of the three scenarios. It must show `Active check set: none`.
 3. Click **Set up demo** again. Each scenario now shows 0 created and 10 existing. This confirms the seed is complete and that a second run makes no duplicates.
-4. Open the Settings sync work item from the setup report. If the Breakout Bubble panel is not on the work item, open **View app actions** in the work item's title row and select **Breakout Bubble**.
+4. Open the Settings sync work item from the setup report. If the Breakout Bubble panel is not on the work item, open **View app actions** in the work item's title row and select **Breakout Bubble**. In a service project, click the **Breakout Bubble** button under the title.
 5. Click **Start a breakout**, then **With Sam**. Approve the brief as Alex, then follow the breakout. Use **Act as seat A** and **Act as seat B** to play Alex and Sam with one account: share or decline held items, and decide each decision as its owner. The breakout ends with a Confluence decision page that the work item links to.
 
 Each site can start 3 breakouts per UTC day, and a Retry of a failed breakout takes one of them. The count resets at 00:00 UTC. When the free model quota runs out during a demo breakout, the panel offers **Watch a recorded run**.
@@ -460,6 +460,35 @@ These are known and not fixed for the Codegeist submission.
 - The list of breakouts on a work item labels each button with its phase only, so several closed breakouts show identical `closed` buttons with no date or partner.
 - The Rovo agent, its actions and the `rovo:skill` were not checked live: the development site has no Rovo chat in Jira. The MCP seat and its panel badge were not checked live either: that needs an org admin to turn on the app's tools for the site.
 - The app sends prompts to Cloudflare Workers AI and Groq, so it is not eligible for the Runs on Atlassian badge.
+
+## Privacy
+
+Last updated 20 December 2026. This section is the app's privacy policy: it says what Breakout Bubble stores, where it sends data and how to remove it.
+
+### What the app stores
+
+The app stores its data in Forge SQL, inside Atlassian's Forge hosting for the site it is installed on. Data from one site is never visible to another site.
+
+- For each person in a breakout, a decision owner or the work item's assignee: their Atlassian account id and display name.
+- For each breakout: the work item key, the positions, claims, reviews and answers that the agents wrote, the share and decline choices each person made, the decisions and who made them, and an audit log of these steps.
+- For each Jira, Confluence or Teamwork Graph object an agent read during a breakout: its id, title, a short excerpt, its link, and whether it was restricted. Each object is stored only for the seat that could read it, and the other seat never sees it unless its owner shares a claim that cites it.
+- Daily counts of breakouts started and model tokens used per site.
+
+The app stores no email addresses, passwords or API tokens of users, and no prompt text.
+
+### Where data goes
+
+To write a position, review or answer, the app sends a prompt to the open-weight model gpt-oss-120b on Cloudflare Workers AI, or on Groq when Cloudflare is unavailable or out of quota. A prompt holds the work item's text and the titles and excerpts of the objects that the seat's own person can read. Each person's Jira and Confluence content is read only after they join the breakout. Cloudflare states it does not train on or keep prompts. Groq states it does not train on them and may keep logs for up to 30 days. An outside MCP client that a person connects to a seat reads that seat's view, as that person. The app sends data nowhere else, has no analytics and shows no ads.
+
+The decision page the app writes to Confluence stays on your site under your site's own permissions.
+
+### How to remove data
+
+Uninstalling the app from a site removes the app's Forge SQL data for that site. Atlassian keeps a soft-deleted copy for 28 days so the installation can be recovered, then destroys it, under its Forge data lifecycle. Decision pages and demo items written to Jira and Confluence stay until you delete them there.
+
+### Contact
+
+Questions about this policy or the app go to [the repository's issues](https://github.com/RennyMatis2000/Breakout-Bubble/issues).
 
 ## Documents
 

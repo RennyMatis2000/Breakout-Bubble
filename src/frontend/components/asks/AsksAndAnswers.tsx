@@ -21,7 +21,7 @@ import type {
 } from '../../../domain';
 import { HoldCard } from '../decision/HoldCard';
 import { holdAppearance } from '../panel/format';
-import { answersForDecision, answersForGap, askStatusAppearance } from './format';
+import { answersForDecision, answersForGap, askStatusAppearance, plainText } from './format';
 import type { AttachedAskAnswer } from './format';
 
 const cardStyles = xcss({
@@ -112,7 +112,7 @@ const AttachedAnswersBlock = ({
                     <Text size="small" weight="medium">
                       {`A (${responder}):`}
                     </Text>
-                    <Text size="small">{answer.text}</Text>
+                    <Text size="small">{plainText(answer.text)}</Text>
                     {answer.hold !== null ? (
                       <Lozenge appearance={holdAppearance(answer.hold.status)}>
                         {answer.hold.status}

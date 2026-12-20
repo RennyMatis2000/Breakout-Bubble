@@ -4,6 +4,9 @@ import type { PersonaId, ScenarioId } from './types';
 /** The key of the seeder's tag: an entity property on every seeded Jira work item and comment, and a content property on every seeded Confluence page, agent cards included. Letters, digits and underscores under the app's prefix, because Confluence needs a globally unique key. */
 export const seedTagKey = 'breakoutbubble_seed';
 
+/** The keys of the Confluence space that holds the demo's pages and decision pages, in order of preference: the space the seeder creates, then one an admin made by hand. Looked up by key, whatever the space's type, so the seeder and the publisher never fall back to a space the person may not be able to read while one of these exists. */
+export const demoSpaceKeys = ['BBDEMO', 'BB'] as const;
+
 /** The tag's JSON value: the seeder (PR-4) writes it and the persona lens source (PR-3) reads it. */
 export interface SeedTag {
   readonly scenarioId: ScenarioId;

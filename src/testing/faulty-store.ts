@@ -7,6 +7,7 @@ import type {
   Position,
   Review,
   Route,
+  Seat,
   SiteUsage,
   UtcDay,
 } from '../domain';
@@ -110,6 +111,12 @@ export class FaultyStore implements CollabStore {
   findCollabs(filter: CollabFilter): Promise<readonly Collab[]> {
     return this.run({ method: 'findCollabs', table: 'collab', args: [filter] }, () =>
       this.inner.findCollabs(filter),
+    );
+  }
+
+  findSeats(collabIds: readonly CollabId[]): Promise<readonly Seat[]> {
+    return this.run({ method: 'findSeats', table: 'seat', args: [collabIds] }, () =>
+      this.inner.findSeats(collabIds),
     );
   }
 

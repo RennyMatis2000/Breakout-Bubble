@@ -1,5 +1,5 @@
 import { route } from '@forge/api';
-import { cardLabel, seedTagAliases, seedTagKey } from '../domain';
+import { cardLabel, demoSpaceKeys, seedTagAliases, seedTagKey } from '../domain';
 import type {
   ConnectivityView,
   IsoTime,
@@ -141,7 +141,7 @@ const numericIdPattern = /^[1-9][0-9]{0,18}$/;
 const pageIdPattern = /(?:pageId=|\/pages\/)([1-9][0-9]{0,18})(?:\D|$)/;
 const commentSelfIssuePattern = /\/rest\/api\/[23]\/issue\/([1-9][0-9]{0,18})\/comment\//;
 const appRemoteLinkPrefix = 'breakoutbubble:seed:';
-const defaultSpaceKey = 'BBDEMO';
+const defaultSpaceKey = demoSpaceKeys[0];
 const defaultSpaceName = 'Breakout Bubble';
 const preferredProject = 'KAN';
 const preferredLinkType = 'Relates';
@@ -319,31 +319,34 @@ const normalizeStorageHtml = (html: string): string =>
     .replace(/&quot;/g, '"')
     .replace(/\r\n/g, '\n');
 
-const pickSpace = (results: readonly unknown[]): string | null => {
-  const candidates = results.flatMap((entry) => {
+interface SpaceEntry {
+  readonly id: string;
+  readonly key: string;
+  readonly type: string;
+  readonly status: string;
+}
+
+const usableSpacesOf = (results: readonly unknown[]): readonly SpaceEntry[] =>
+  results.flatMap((entry) => {
     const id = asText(field(entry, 'id'));
     if (id === null || id === '') return [];
-    return [
-      {
-        id,
-        key: asText(field(entry, 'key')) ?? '',
-        name: asText(field(entry, 'name')) ?? '',
-        type: asText(field(entry, 'type')) ?? '',
-        status: asText(field(entry, 'status')) ?? '',
-      },
-    ];
+    const space = {
+      id,
+      key: asText(field(entry, 'key')) ?? '',
+      type: asText(field(entry, 'type')) ?? '',
+      status: asText(field(entry, 'status')) ?? '',
+    };
+    const current = space.status === '' || space.status === 'current';
+    return space.type !== 'personal' && current ? [space] : [];
   });
-  const active = candidates.filter((space) => space.status === '' || space.status === 'current');
-  const pool = active.length > 0 ? active : candidates;
-  const preferred = pool.find(
-    (space) =>
-      space.key.toUpperCase() === defaultSpaceKey ||
-      space.key.toUpperCase() === 'BB' ||
-      space.name.toLowerCase() === defaultSpaceName.toLowerCase(),
-  );
-  if (preferred !== undefined) return preferred.id;
-  const globalSpace = pool.find((space) => space.type === 'global');
-  return globalSpace?.id ?? pool[0]?.id ?? null;
+
+const pickDemoSpace = (results: readonly unknown[]): string | null => {
+  const usable = usableSpacesOf(results);
+  for (const key of demoSpaceKeys) {
+    const match = usable.find((space) => space.key.toUpperCase() === key);
+    if (match !== undefined) return match.id;
+  }
+  return null;
 };
 
 /** Checks whether the signed-in caller holds Jira `ADMINISTER` permission. */
@@ -375,14 +378,45 @@ const nextCursorOf = (body: unknown): string | null => {
   return nextQuery === undefined ? null : new URLSearchParams(nextQuery).get('cursor');
 };
 
-/** Checks whether Confluence is reachable on the site and selects an existing global space when available. */
+/** Checks whether Confluence is reachable on the site and finds the demo space by its key (`demoSpaceKeys`), whatever the space's type; `spaceId` is null when the site has none yet. */
 export const checkConfluence = async (
   request: SeedRequest,
   logger: Logger,
 ): Promise<ConfluenceProbe> => {
-  const collected: unknown[] = [];
+  const query = new URLSearchParams({
+    keys: demoSpaceKeys.join(','),
+    status: 'current',
+    limit: String(demoSpaceKeys.length),
+  });
+  let response: SeedResponse;
+  try {
+    response = await request({
+      product: 'confluence',
+      as: 'app',
+      method: 'GET',
+      route: route`/wiki/api/v2/spaces?${query}`,
+    });
+  } catch {
+    logger.warn('seed.confluence-absent', { errorCode: 'request-rejected' });
+    return { status: 'not-installed', spaceId: null, baseUrl: null };
+  }
+  if (!isOk(response.status)) {
+    const status = absentStatuses.has(response.status) ? 'not-installed' : 'error';
+    logger.warn('seed.confluence-unavailable', {
+      status,
+      errorCode: `http-${String(response.status)}`,
+    });
+    return { status, spaceId: null, baseUrl: null };
+  }
+  return {
+    status: 'connected',
+    spaceId: pickDemoSpace(asList(field(response.body, 'results'))),
+    baseUrl: normalizeBaseUrl(asText(field(field(response.body, '_links'), 'base'))),
+  };
+};
+
+const firstSharedSpace = async (request: SeedRequest): Promise<string | null> => {
   let cursor: string | null = null;
-  let baseUrl: string | null = null;
   for (let page = 0; page < maxSearchPages; page += 1) {
     const query = new URLSearchParams({
       type: 'global',
@@ -390,35 +424,19 @@ export const checkConfluence = async (
       limit: String(pageSize),
       ...(cursor === null ? {} : { cursor }),
     });
-    let response: SeedResponse;
-    try {
-      response = await request({
-        product: 'confluence',
-        as: 'app',
-        method: 'GET',
-        route: route`/wiki/api/v2/spaces?${query}`,
-      });
-    } catch {
-      logger.warn('seed.confluence-absent', { errorCode: 'request-rejected' });
-      return { status: 'not-installed', spaceId: null, baseUrl: null };
-    }
-    if (!isOk(response.status)) {
-      const status = absentStatuses.has(response.status) ? 'not-installed' : 'error';
-      logger.warn('seed.confluence-unavailable', {
-        status,
-        errorCode: `http-${String(response.status)}`,
-      });
-      return { status, spaceId: null, baseUrl: null };
-    }
-    collected.push(...asList(field(response.body, 'results')));
-    baseUrl ??= normalizeBaseUrl(asText(field(field(response.body, '_links'), 'base')));
+    const response = await request({
+      product: 'confluence',
+      as: 'app',
+      method: 'GET',
+      route: route`/wiki/api/v2/spaces?${query}`,
+    });
+    if (!isOk(response.status)) return null;
+    const first = usableSpacesOf(asList(field(response.body, 'results')))[0];
+    if (first !== undefined) return first.id;
     cursor = nextCursorOf(response.body);
-    if (cursor === null) break;
+    if (cursor === null) return null;
   }
-  const spaceId = pickSpace(
-    collected.filter((entry) => (asText(field(entry, 'type')) ?? 'global') === 'global'),
-  );
-  return { status: 'connected', spaceId, baseUrl };
+  return null;
 };
 
 const ensureConfluenceSpace = async (
@@ -427,31 +445,37 @@ const ensureConfluenceSpace = async (
 ): Promise<ConfluenceProbe> => {
   const probe = await checkConfluence(request, logger);
   if (probe.status !== 'connected' || probe.spaceId !== null) return probe;
-  let response: SeedResponse;
+  let errorCode: string;
+  let refused = false;
   try {
-    response = await request({
+    const response = await request({
       product: 'confluence',
       as: 'app',
       method: 'POST',
       route: route`/wiki/api/v2/spaces`,
       body: { key: defaultSpaceKey, name: defaultSpaceName },
     });
+    if (isOk(response.status)) {
+      const spaceId = asText(field(response.body, 'id'));
+      const baseUrl =
+        normalizeBaseUrl(asText(field(field(response.body, '_links'), 'base'))) ?? probe.baseUrl;
+      return spaceId === null
+        ? { status: 'error', spaceId: null, baseUrl }
+        : { status: 'connected', spaceId, baseUrl };
+    }
+    errorCode = `http-${String(response.status)}`;
+    refused =
+      response.status >= 400 && response.status < 500 && ![408, 429].includes(response.status);
   } catch {
-    logger.warn('seed.confluence-space-create-failed', { errorCode: 'request-rejected' });
-    return { status: 'error', spaceId: null, baseUrl: probe.baseUrl };
+    errorCode = 'request-rejected';
   }
-  if (!isOk(response.status)) {
-    logger.warn('seed.confluence-space-create-failed', {
-      errorCode: `http-${String(response.status)}`,
-    });
-    return { status: 'error', spaceId: null, baseUrl: probe.baseUrl };
+  const fallback = refused ? await firstSharedSpace(request).catch(() => null) : null;
+  if (fallback !== null) {
+    logger.warn('seed.confluence-space-fallback', { errorCode });
+    return { status: 'connected', spaceId: fallback, baseUrl: probe.baseUrl };
   }
-  const spaceId = asText(field(response.body, 'id'));
-  const baseUrl =
-    normalizeBaseUrl(asText(field(field(response.body, '_links'), 'base'))) ?? probe.baseUrl;
-  return spaceId === null
-    ? { status: 'error', spaceId: null, baseUrl }
-    : { status: 'connected', spaceId, baseUrl };
+  logger.warn('seed.confluence-space-create-failed', { errorCode });
+  return { status: 'error', spaceId: null, baseUrl: probe.baseUrl };
 };
 
 const listLiveProjects = async (request: SeedRequest): Promise<readonly string[]> => {

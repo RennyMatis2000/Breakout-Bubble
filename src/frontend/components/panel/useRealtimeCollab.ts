@@ -3,6 +3,9 @@ import { realtime } from '@forge/bridge';
 import type { CollabId, Phase, QueryResult, RealtimeSubscription, SeatId } from '../../../domain';
 import { parseRealtimeNotice, refreshDelayMs, shouldSubscribePhase } from './format';
 
+/** How long after a subscription goes live the panel reads once more, since `subscribeGlobal` resolves before the server holds the subscription. */
+export const subscribeSettleMs = 5_000;
+
 /** Live connection status rendered quietly in the panel header. */
 export type RealtimeState = 'idle' | 'connecting' | 'live' | 'offline';
 
@@ -29,8 +32,10 @@ export const useRealtimeCollab = ({
   const [state, setState] = useState<RealtimeState>('idle');
   const onNoticeRef = useRef(onNotice);
   const fetchSubRef = useRef(fetchSubscription);
+  const actAsRef = useRef(actAs);
   onNoticeRef.current = onNotice;
   fetchSubRef.current = fetchSubscription;
+  actAsRef.current = actAs;
 
   const active = collabId !== null && shouldSubscribePhase(phase);
 
@@ -43,11 +48,16 @@ export const useRealtimeCollab = ({
     let cancelled = false;
     let activeUnsubscribe: (() => Promise<void>) | null = null;
     let refreshTimer: ReturnType<typeof setTimeout> | null = null;
+    let settleTimer: ReturnType<typeof setTimeout> | null = null;
 
     const cleanupSubscription = () => {
       if (refreshTimer !== null) {
         clearTimeout(refreshTimer);
         refreshTimer = null;
+      }
+      if (settleTimer !== null) {
+        clearTimeout(settleTimer);
+        settleTimer = null;
       }
       if (activeUnsubscribe !== null) {
         const stop = activeUnsubscribe;
@@ -63,7 +73,7 @@ export const useRealtimeCollab = ({
 
       let result: QueryResult<RealtimeSubscription>;
       try {
-        result = await fetchSubRef.current({ collabId, actAs });
+        result = await fetchSubRef.current({ collabId, actAs: actAsRef.current });
       } catch {
         if (!cancelled) setState('offline');
         return;
@@ -97,6 +107,16 @@ export const useRealtimeCollab = ({
         }
         activeUnsubscribe = () => subscription.unsubscribe();
         setState('live');
+        // GOTCHA(@forge/bridge realtime): publishGlobal drops a notice sent while the channel
+        // has no subscriber, replaySeconds does not bring it back, and subscribeGlobal resolves
+        // about 2 s before the server holds the subscription. So the panel reads now and again
+        // once that window has passed, and a notice lost at a first subscribe or a token refresh
+        // still reaches it.
+        onNoticeRef.current();
+        settleTimer = setTimeout(() => {
+          settleTimer = null;
+          if (!cancelled) onNoticeRef.current();
+        }, subscribeSettleMs);
         refreshTimer = setTimeout(
           () => {
             void connect();
@@ -114,7 +134,7 @@ export const useRealtimeCollab = ({
       cancelled = true;
       cleanupSubscription();
     };
-  }, [active, collabId, actAs]);
+  }, [active, collabId]);
 
   return state;
 };

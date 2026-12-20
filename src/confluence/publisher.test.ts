@@ -19,6 +19,7 @@ const samplePage = (overrides: Partial<DecisionPage> = {}): DecisionPage => ({
   collabVersion: 5,
   pageId: null,
   replayed: false,
+  demo: true,
   positions: {
     A: {
       seatName: 'Alex',
@@ -255,6 +256,69 @@ describe('src/confluence', () => {
       url: 'https://bb-jim-dev.atlassian.net/wiki/spaces/KAN/pages/505',
     });
   });
+
+  it.each([
+    { demo: true, keys: 'BBDEMO,BB,KAN', spaceId: '9' },
+    { demo: false, keys: 'KAN', spaceId: '2' },
+  ])(
+    'writes a demo page to the demo space found by key whatever its type, and a real one to the project space (demo $demo)',
+    async ({ demo, keys: expectedKeys, spaceId }) => {
+      const spaceQueries: string[] = [];
+      const request: PublisherRequest = (call) => {
+        const [path = '', query = ''] = String(call.route.value).split('?');
+        if (call.product === 'confluence' && path === '/wiki/api/v2/spaces') {
+          spaceQueries.push(query);
+          const all = [
+            { id: '2', key: 'KAN', type: 'global', status: 'current' },
+            { id: '9', key: 'BB', type: 'collaboration', status: 'current' },
+          ];
+          const keys = new URLSearchParams(query).get('keys')?.split(',');
+          return Promise.resolve({
+            status: 200,
+            body: {
+              results: all.filter((space) => keys === undefined || keys.includes(space.key)),
+            },
+          });
+        }
+        if (call.product === 'confluence' && path === `/wiki/api/v2/spaces/${spaceId}/pages`) {
+          return Promise.resolve({
+            status: 200,
+            body: {
+              results: [
+                {
+                  id: '909',
+                  title: samplePage().title,
+                  version: { number: 1 },
+                  _links: { webui: '/spaces/BB/pages/909' },
+                },
+              ],
+            },
+          });
+        }
+        if (
+          call.product === 'jira' &&
+          call.method === 'GET' &&
+          path === '/rest/api/3/issue/KAN-1'
+        ) {
+          return Promise.resolve({
+            status: 200,
+            body: { self: 'https://bb-jim-dev.atlassian.net/rest/api/3/issue/10001' },
+          });
+        }
+        if (call.product === 'jira' && path === '/rest/api/3/issue/KAN-1/remotelink') {
+          return Promise.resolve({ status: 200, body: { id: 1 } });
+        }
+        return Promise.resolve({ status: 404, body: null });
+      };
+
+      const outcome = await createDecisionPublisher({ request, logger: silentLogger() }).publish(
+        samplePage({ demo }),
+      );
+      expect(outcome).toMatchObject({ status: 'published', pageId: '909' });
+      expect(spaceQueries).toHaveLength(1);
+      expect(new URLSearchParams(spaceQueries[0]).get('keys')).toBe(expectedKeys);
+    },
+  );
 
   it('reports skipped when Confluence is absent or has only personal spaces', async () => {
     const absent = createDecisionPublisher({

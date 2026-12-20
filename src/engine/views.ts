@@ -41,6 +41,7 @@ import type {
   PhaseSummary,
   PositionView,
   RevealedBase,
+  Seat,
   SeatId,
   SeatView,
   StanceView,
@@ -85,19 +86,20 @@ export interface Queries {
   }): Promise<readonly WaitingDecisionSummary[]>;
 }
 
-const seatNamesOf = (state: CollabState): Readonly<Record<SeatId, string>> => ({
-  A: state.seats.find((row) => row.seat === 'A')?.displayName ?? '',
-  B: state.seats.find((row) => row.seat === 'B')?.displayName ?? '',
-});
+const seatNamesOf = (collab: Collab, seats: readonly Seat[]): Readonly<Record<SeatId, string>> => {
+  const nameOf = (seat: SeatId): string =>
+    seats.find((row) => row.collabId === collab.id && row.seat === seat)?.displayName ?? '';
+  return { A: nameOf('A'), B: nameOf('B') };
+};
 
-const summaryOf = (state: CollabState): BreakoutSummary => ({
-  collabId: state.collab.id,
-  phase: state.collab.phase,
-  version: state.collab.version,
-  kind: state.collab.kind,
-  replayed: state.collab.replayed,
-  seatNames: seatNamesOf(state),
-  createdAt: state.collab.createdAt,
+const summaryOf = (collab: Collab, seats: readonly Seat[]): BreakoutSummary => ({
+  collabId: collab.id,
+  phase: collab.phase,
+  version: collab.version,
+  kind: collab.kind,
+  replayed: collab.replayed,
+  seatNames: seatNamesOf(collab, seats),
+  createdAt: collab.createdAt,
 });
 
 const turnViewOf = (
@@ -450,13 +452,14 @@ export const createQueries = (core: Core): Queries => {
 
   const panel: Queries['panel'] = async ({ workItemKey, collabId, actor }) => {
     const budget = await core.budget();
-    const states = (await loadAll(await viewerCollabs(actor.accountId, { workItemKey }))).toSorted(
-      (left, right) => left.collab.createdAt.localeCompare(right.collab.createdAt),
+    const collabs = (await viewerCollabs(actor.accountId, { workItemKey })).toSorted(
+      (left, right) => left.createdAt.localeCompare(right.createdAt),
     );
+    const seats = await store.findSeats(collabs.map((collab) => collab.id));
     const base: PanelBase = {
       workItemKey,
       viewer: { accountId: actor.accountId, actingAs: null },
-      breakouts: states.map(summaryOf),
+      breakouts: collabs.map((collab) => summaryOf(collab, seats)),
       budget: {
         startsPerDay: budget.startsPerDay,
         startsLeft: budget.startsLeft,
@@ -487,19 +490,20 @@ export const createQueries = (core: Core): Queries => {
     return collabView(state, actor, base, budget);
   };
 
-  const phase: Queries['phase'] = async ({ workItemKey, accountId }) =>
-    (await loadAll(await store.findCollabs({ participant: accountId, workItemKey }))).map(
-      (state) => ({
-        collabId: state.collab.id,
-        workItemKey,
-        phase: state.collab.phase,
-        version: state.collab.version,
-        kind: state.collab.kind,
-        replayed: state.collab.replayed,
-        seatNames: seatNamesOf(state),
-        next: phaseTable[state.collab.phase].next,
-      }),
-    );
+  const phase: Queries['phase'] = async ({ workItemKey, accountId }) => {
+    const collabs = await store.findCollabs({ participant: accountId, workItemKey });
+    const seats = await store.findSeats(collabs.map((collab) => collab.id));
+    return collabs.map((collab) => ({
+      collabId: collab.id,
+      workItemKey,
+      phase: collab.phase,
+      version: collab.version,
+      kind: collab.kind,
+      replayed: collab.replayed,
+      seatNames: seatNamesOf(collab, seats),
+      next: phaseTable[collab.phase].next,
+    }));
+  };
 
   const waitingDecisions: Queries['waitingDecisions'] = async ({ accountId }) => {
     const states = await loadAll(await viewerCollabs(accountId, { phases: ['escalated'] }));

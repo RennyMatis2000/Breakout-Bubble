@@ -165,6 +165,7 @@ export const decisionPage = (state: CollabState): DecisionPage => {
     collabVersion: collab.version,
     pageId: collab.pageId,
     replayed: collab.replayed,
+    demo: collab.kind === 'demo',
     positions: { A: positionOf('A'), B: positionOf('B') },
     gaps,
     decisions: state.decisions
