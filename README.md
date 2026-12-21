@@ -100,7 +100,7 @@ It stores no email addresses, passwords, API tokens or prompt text.
 
 To write a position, review or answer, the app sends a prompt to `gpt-oss-120b` on Cloudflare Workers AI, or on Groq when Cloudflare is unavailable or out of quota. A prompt holds the work item's text and the titles and excerpts of objects the seat's own person can read, and each person's content is read only after they join the breakout. Cloudflare states it does not train on or keep prompts. Groq states it does not train on them and may keep logs for up to 30 days. An outside MCP client that a person connects to a seat reads that seat's view as that person. The app sends data nowhere else, has no analytics and shows no ads. The decision page stays in your Confluence under your site's permissions.
 
-Uninstalling the app removes its Forge SQL data for the site. Atlassian keeps a soft-deleted copy for 28 days so the install can be recovered, then destroys it. Decision pages and demo items in Jira and Confluence stay until you delete them there. Questions about this policy or the app go to [the repository's issues](https://github.com/RennyMatis2000/Breakout-Bubble/issues).
+Uninstalling the app removes its Forge SQL data for the site. Atlassian keeps a soft-deleted copy for 28 days so the install can be recovered, then destroys it. Decision pages and demo items in Jira and Confluence stay until you delete them there. Questions about this policy or the app go to [the repository's issues](https://github.com/RennyMatis2000/Breakout-Bubble-public/issues).
 
 ## More
 
