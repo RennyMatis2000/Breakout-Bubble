@@ -140,17 +140,26 @@ export class InMemoryStore implements CollabStore {
   findCollabs(filter: CollabFilter): Promise<readonly Collab[]> {
     const workItemKey = 'workItemKey' in filter ? filter.workItemKey : undefined;
     const phases = 'phases' in filter ? filter.phases : undefined;
+    const viewerSeats = new Set(
+      'viewer' in filter
+        ? this.tables.seat
+            .filter((seat) => seat.accountId === filter.viewer)
+            .map((seat) => seat.collabId)
+        : [],
+    );
     const found = this.tables.collab
       .filter((collab) => {
         if (workItemKey !== undefined && collab.workItemKey !== workItemKey) return false;
         if (phases !== undefined && !phases.includes(collab.phase)) return false;
         if ('activeKey' in filter) return collab.activeKey === filter.activeKey;
-        if ('decisionOwner' in filter) {
+        if ('decisionOwner' in filter || 'viewer' in filter) {
+          if (viewerSeats.has(collab.id)) return true;
+          const accountId = 'viewer' in filter ? filter.viewer : filter.decisionOwner;
           return this.tables.decision.some(
             (decision) =>
               decision.collabId === collab.id &&
               'accountId' in decision.owner &&
-              decision.owner.accountId === filter.decisionOwner,
+              decision.owner.accountId === accountId,
           );
         }
         if ('participant' in filter) {
@@ -160,7 +169,11 @@ export class InMemoryStore implements CollabStore {
         }
         return true;
       })
-      .toSorted((left, right) => left.createdAt.localeCompare(right.createdAt));
+      .toSorted(
+        (left, right) =>
+          Number(viewerSeats.has(right.id)) - Number(viewerSeats.has(left.id)) ||
+          left.createdAt.localeCompare(right.createdAt),
+      );
     return Promise.resolve(structuredClone(found));
   }
 

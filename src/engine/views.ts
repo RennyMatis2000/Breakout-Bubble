@@ -49,7 +49,6 @@ import type {
   WaitingDecisionSummary,
 } from '../domain';
 import type { Actor } from './api';
-import type { CollabNarrowing } from './contract';
 import type { Core, DayBudget } from './core';
 import { decisionOfGap, deciderName, ownerName } from './decision';
 import { objectsFor, seenBy } from './log';
@@ -332,16 +331,6 @@ export const createQueries = (core: Core): Queries => {
     return states.filter((state): state is CollabState => state !== null);
   };
 
-  const viewerCollabs = async (
-    accountId: AccountId,
-    narrowing: CollabNarrowing,
-  ): Promise<readonly Collab[]> => {
-    const participating = await store.findCollabs({ participant: accountId, ...narrowing });
-    const owned = await store.findCollabs({ decisionOwner: accountId, ...narrowing });
-    const known = new Set(participating.map((collab) => collab.id));
-    return [...participating, ...owned.filter((collab) => !known.has(collab.id))];
-  };
-
   const collabView = (
     state: CollabState,
     actor: Actor,
@@ -452,7 +441,7 @@ export const createQueries = (core: Core): Queries => {
 
   const panel: Queries['panel'] = async ({ workItemKey, collabId, actor }) => {
     const budget = await core.budget();
-    const collabs = (await viewerCollabs(actor.accountId, { workItemKey })).toSorted(
+    const collabs = (await store.findCollabs({ viewer: actor.accountId, workItemKey })).toSorted(
       (left, right) => left.createdAt.localeCompare(right.createdAt),
     );
     const seats = await store.findSeats(collabs.map((collab) => collab.id));
@@ -475,7 +464,7 @@ export const createQueries = (core: Core): Queries => {
         personas,
       },
     };
-    if (collabId === null) return none;
+    if (collabId === null || !collabs.some((collab) => collab.id === collabId)) return none;
     let state = await store.load(collabId);
     if (
       state === null ||
@@ -506,7 +495,9 @@ export const createQueries = (core: Core): Queries => {
   };
 
   const waitingDecisions: Queries['waitingDecisions'] = async ({ accountId }) => {
-    const states = await loadAll(await viewerCollabs(accountId, { phases: ['escalated'] }));
+    const states = await loadAll(
+      await store.findCollabs({ viewer: accountId, phases: ['escalated'] }),
+    );
     const seen = new Set<string>();
     return states.flatMap((state) =>
       state.decisions

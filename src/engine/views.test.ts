@@ -8,15 +8,21 @@ import {
   RecordingPublisher,
   ScriptedModel,
 } from '../testing';
-import type { Ports } from './ports';
+import type { CollabFilter, Ports } from './ports';
 import { createEngine } from './ports';
 import { loadsAtOnce } from './views';
 
 class LoadCountingStore extends InMemoryStore {
   readonly loaded: CollabId[] = [];
+  readonly searches: CollabFilter[] = [];
   private inFlight = 0;
   maxInFlight = 0;
   seatReads = 0;
+
+  override findCollabs(filter: CollabFilter): Promise<readonly Collab[]> {
+    this.searches.push(filter);
+    return super.findCollabs(filter);
+  }
 
   override findSeats(collabIds: readonly CollabId[]): Promise<readonly Seat[]> {
     this.seatReads += 1;
@@ -149,6 +155,45 @@ describe('panel reads', () => {
     ]);
     expect(store.loaded).toEqual([]);
     expect(store.seatReads).toBe(1);
+    expect(store.searches).toEqual([{ viewer, workItemKey: 'KAN-1' }]);
+  });
+
+  it.each(['here-stranger', 'other-0', 'missing'])(
+    'skips loading %s outside the visible list',
+    async (collabId) => {
+      const { store, engine } = await setup();
+      const view = await engine.panel({
+        workItemKey: 'KAN-1',
+        collabId,
+        actor: { accountId: viewer, actAs: null },
+      });
+      expect(view.phase).toBe('none');
+      expect(view.breakouts).toHaveLength(3);
+      expect(store.loaded).toEqual([]);
+    },
+  );
+
+  it('keeps the panel chronological and the waiting list seat-first even when an owned decision is older', async () => {
+    const { store, engine } = await setup();
+    await store.insert('collab', [collabOf('earlier', 'KAN-1', 'escalated', 5)]);
+    await store.insert('decision', [decisionOf('earlier', { accountId: viewer })]);
+    const view = await engine.panel({
+      workItemKey: 'KAN-1',
+      collabId: null,
+      actor: { accountId: viewer, actAs: null },
+    });
+    expect(view.breakouts.map(({ collabId }) => collabId)).toEqual([
+      'earlier',
+      'here-seat',
+      'here-both',
+      'here-owned',
+    ]);
+    const waiting = await engine.waitingDecisions({ accountId: viewer });
+    expect(waiting.slice(-3).map(({ collabId }) => collabId)).toEqual([
+      'here-both',
+      'earlier',
+      'here-owned',
+    ]);
   });
 
   it('loads only the breakout the viewer opened', async () => {
@@ -187,6 +232,7 @@ describe('panel reads', () => {
       'here-owned',
     ]);
     expect(store.loaded).toHaveLength(12);
+    expect(store.searches).toEqual([{ viewer, phases: ['escalated'] }]);
     expect(store.maxInFlight).toBe(loadsAtOnce);
   });
 });

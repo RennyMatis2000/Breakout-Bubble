@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { Logger } from '../log';
 import { migrations } from './index';
+import { createRequestBudgetTable } from './request-budget';
 import {
   createSeedLockTable,
   createSeedObjectTable,
@@ -376,12 +377,13 @@ describe('createSqlSeedRegistry schema step', () => {
 
 describe('seed registry migrations', () => {
   it('appends the two seed tables after the 13 collab tables, under new names', () => {
-    expect(migrations).toHaveLength(15);
+    expect(migrations).toHaveLength(16);
     expect(migrations[0]?.name).toBe('v001-01-create-collab');
     expect(migrations[12]?.name).toBe('v001-13-create-site_usage');
     expect(migrations.slice(13)).toEqual([
       { name: 'v002-01-create-seed_object', statement: createSeedObjectTable },
       { name: 'v002-02-create-seed_lock', statement: createSeedLockTable },
+      { name: 'v003-01-create-request_budget', statement: createRequestBudgetTable },
     ]);
     expect(createSeedObjectTable).toBe(
       'CREATE TABLE IF NOT EXISTS `seed_object` (\n  `kind` VARCHAR(16) NOT NULL,\n  `seed_key` VARCHAR(255) NOT NULL,\n  `object_id` VARCHAR(255) NULL,\n  `issue_key` VARCHAR(255) NULL,\n  PRIMARY KEY (`kind`, `seed_key`)\n)',

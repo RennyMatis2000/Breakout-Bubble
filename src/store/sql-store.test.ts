@@ -109,6 +109,18 @@ describe('findSeatsStatement', () => {
 });
 
 describe('findCollabsStatement', () => {
+  it('checks both ways to see a breakout in one scoped query and lists seat matches first', () => {
+    const { query, params } = findCollabsStatement({
+      viewer: 'acc-1',
+      workItemKey: 'KAN-1',
+      phases: ['reviewing', 'escalated'],
+    });
+    expect(query).toBe(
+      "SELECT * FROM (SELECT `collab`.*, EXISTS (SELECT 1 FROM `seat` WHERE `seat`.`collab_id` = `collab`.`id` AND `seat`.`account_id` = ?) AS has_seat, EXISTS (SELECT 1 FROM `decision` WHERE `decision`.`collab_id` = `collab`.`id` AND JSON_UNQUOTE(JSON_EXTRACT(`decision`.`owner`, '$.accountId')) = ?) AS owns_decision FROM `collab` WHERE `collab`.`work_item_key` = ? AND `collab`.`phase` IN (?, ?)) AS visible WHERE has_seat OR owns_decision ORDER BY has_seat DESC, `created_at`",
+    );
+    expect(params).toEqual(['acc-1', 'acc-1', 'KAN-1', 'reviewing', 'escalated']);
+  });
+
   it('builds one WHERE clause, its one parameter, and ORDER BY created_at for each single filter', () => {
     expect(findCollabsStatement({ workItemKey: 'KAN-1' })).toEqual({
       query: 'SELECT * FROM `collab` WHERE `collab`.`work_item_key` = ? ORDER BY `created_at`',

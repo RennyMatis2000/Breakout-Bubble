@@ -287,17 +287,20 @@ export type CollabQuery =
   | { readonly activeKey: string }
   | ({ readonly participant: string } & CollabQueryNarrowing)
   | ({ readonly decisionOwner: string } & CollabQueryNarrowing)
+  | ({ readonly viewer: string } & CollabQueryNarrowing)
   | { readonly phases: readonly Phase[] };
 
-/** The narrowing a `participant` or `decisionOwner` query takes; an empty `phases` finds nothing. */
+/** The narrowing an account query takes. An empty `phases` finds nothing. */
 export interface CollabQueryNarrowing {
   readonly workItemKey?: string;
   readonly phases?: readonly Phase[];
 }
 
-/** Selects the collabs a query finds, oldest first, with every narrowing in the one statement. */
+/** Selects matching collabs once, oldest first within each group. A viewer's own seats precede decision-only matches. */
 export const findCollabsStatement = (filter: CollabQuery): Statement => {
   const c = quote('collab');
+  const participant = `EXISTS (SELECT 1 FROM ${quote('seat')} WHERE ${quote('seat')}.${quote('collab_id')} = ${c}.${quote('id')} AND ${quote('seat')}.${quote('account_id')} = ?)`;
+  const decisionOwner = `EXISTS (SELECT 1 FROM ${quote('decision')} WHERE ${quote('decision')}.${quote('collab_id')} = ${c}.${quote('id')} AND JSON_UNQUOTE(JSON_EXTRACT(${quote('decision')}.${quote('owner')}, '$.accountId')) = ?)`;
   const clauses: string[] = [];
   const params: SqlValue[] = [];
   const where = (clause: string, values: readonly SqlValue[]): void => {
@@ -305,24 +308,22 @@ export const findCollabsStatement = (filter: CollabQuery): Statement => {
     params.push(...values);
   };
   if ('activeKey' in filter) where(`${c}.${quote('active_key')} = ?`, [filter.activeKey]);
-  if ('participant' in filter) {
-    where(
-      `EXISTS (SELECT 1 FROM ${quote('seat')} WHERE ${quote('seat')}.${quote('collab_id')} = ${c}.${quote('id')} AND ${quote('seat')}.${quote('account_id')} = ?)`,
-      [filter.participant],
-    );
-  }
-  if ('decisionOwner' in filter) {
-    where(
-      `EXISTS (SELECT 1 FROM ${quote('decision')} WHERE ${quote('decision')}.${quote('collab_id')} = ${c}.${quote('id')} AND JSON_UNQUOTE(JSON_EXTRACT(${quote('decision')}.${quote('owner')}, '$.accountId')) = ?)`,
-      [filter.decisionOwner],
-    );
-  }
+  if ('participant' in filter) where(participant, [filter.participant]);
+  if ('decisionOwner' in filter) where(decisionOwner, [filter.decisionOwner]);
   const workItemKey = 'workItemKey' in filter ? filter.workItemKey : undefined;
   if (workItemKey !== undefined) where(`${c}.${quote('work_item_key')} = ?`, [workItemKey]);
   const phases = 'phases' in filter ? filter.phases : undefined;
   if (phases !== undefined) {
     if (phases.length === 0) where('FALSE', []);
     else where(`${c}.${quote('phase')} IN (${phases.map(() => '?').join(', ')})`, phases);
+  }
+  if ('viewer' in filter) {
+    const narrowing = clauses.length === 0 ? '' : ` WHERE ${clauses.join(' AND ')}`;
+    const matches = `SELECT ${c}.*, ${participant} AS has_seat, ${decisionOwner} AS owns_decision FROM ${c}${narrowing}`;
+    return {
+      query: `SELECT * FROM (${matches}) AS visible WHERE has_seat OR owns_decision ORDER BY has_seat DESC, ${quote('created_at')}`,
+      params: [filter.viewer, filter.viewer, ...params],
+    };
   }
   return {
     query: `SELECT * FROM ${c} WHERE ${clauses.join(' AND ')} ORDER BY ${quote('created_at')}`,

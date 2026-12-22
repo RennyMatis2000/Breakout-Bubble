@@ -12,11 +12,14 @@ import { createAdminResolver, createPanelResolver } from './resolvers';
 import { createMcpActions, createRovoActions } from './rovo';
 import { recordedRuns, scenarios } from './seed';
 import {
+  admitSiteRequest,
+  createRequestGuards,
   createForgeSeedRegistry,
   createForgeStore,
   requestMigration,
   runMigrations,
 } from './store';
+
 import {
   createForgeTurnQueue,
   createForgeTurnsConsumer,
@@ -58,13 +61,15 @@ castLensScenarios(scenarios);
 const actions = createRovoActions(engine);
 const mcpActions = createMcpActions(engine);
 
+const guards = createRequestGuards(admitSiteRequest);
+
 /** The issue panel's resolver, on the real engine. */
-export const panelResolver = createPanelResolver(engine);
+export const panelResolver = guards.panel(createPanelResolver(engine));
 
 /** The admin page's resolver. */
-export const adminResolver = createAdminResolver(model, {
-  registry: createForgeSeedRegistry({ logger }),
-});
+export const adminResolver = guards.admin(
+  createAdminResolver(model, { registry: createForgeSeedRegistry({ logger }) }),
+);
 
 /** The turns queue consumer: one turn per event, on the real engine, model routes and decision publisher. */
 export const turnsConsumer = createForgeTurnsConsumer(
@@ -91,22 +96,22 @@ export const enqueueMigration = async (event: unknown): Promise<void> => {
 };
 
 /** The `start-breakout` Rovo action. */
-export const startBreakout = actions.startBreakout;
+export const startBreakout = guards.action(actions.startBreakout);
 
 /** The `get-breakout-phase` Rovo action. */
-export const getBreakoutPhase = actions.getBreakoutPhase;
+export const getBreakoutPhase = guards.action(actions.getBreakoutPhase);
 
 /** The `list-waiting-decisions` Rovo action. */
-export const listWaitingDecisions = actions.listWaitingDecisions;
+export const listWaitingDecisions = guards.action(actions.listWaitingDecisions);
 
 /** The `open-mcp-breakout` MCP tool: opens a real breakout with the caller's own seat as an `mcp` seat. */
-export const openMcpBreakout = mcpActions.openMcpBreakout;
+export const openMcpBreakout = guards.action(mcpActions.openMcpBreakout);
 
 /** The `accept-mcp-invite` MCP tool: accepts an invitation with the caller's seat as an `mcp` seat. */
-export const acceptMcpInvite = mcpActions.acceptMcpInvite;
+export const acceptMcpInvite = guards.action(mcpActions.acceptMcpInvite);
 
 /** The `get-seat-visible-view` MCP tool: what the caller's own `mcp` seat may cite while sealing. */
-export const getSeatVisibleView = mcpActions.getSeatVisibleView;
+export const getSeatVisibleView = guards.action(mcpActions.getSeatVisibleView);
 
 /** The `submit-seat-position` MCP tool: seals the caller's own `mcp` seat's position. */
-export const submitSeatPosition = mcpActions.submitSeatPosition;
+export const submitSeatPosition = guards.action(mcpActions.submitSeatPosition);

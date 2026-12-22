@@ -114,18 +114,19 @@ export type Patch<R> = {
   readonly [K in keyof R]?: R[K] | (R[K] extends number ? { readonly add: number } : never);
 };
 
-/** Narrows a `participant` or `decisionOwner` filter in the same query: to one work item, and to collabs in any of the listed phases (none listed finds none). */
+/** Narrows an account filter in the same query to one work item and to any of the listed phases (none listed finds none). */
 export interface CollabNarrowing {
   readonly workItemKey?: string;
   readonly phases?: readonly Phase[];
 }
 
-/** Which collabs to find, oldest first by `createdAt`: `participant`, where the account holds a seat; `decisionOwner`, where a decision is owned by the account itself, not by a seat, as when `routeOwner` falls back to the assignee or a decision is reassigned to a teammate. The panel reads both narrowed to its work item, and `waitingDecisions` both narrowed to `escalated`. `phases`, the collabs in any of those phases, which the lost-push sweep reads. */
+/** The viewer sees collabs where they hold a seat first, then those visible only through an account-owned decision. Each group is oldest first. Other filters return one group. */
 export type CollabFilter =
   | { readonly workItemKey: string }
   | { readonly activeKey: string }
   | ({ readonly participant: AccountId } & CollabNarrowing)
   | ({ readonly decisionOwner: AccountId } & CollabNarrowing)
+  | ({ readonly viewer: AccountId } & CollabNarrowing)
   | { readonly phases: readonly Phase[] };
 
 /**
@@ -311,6 +312,6 @@ export interface TurnWork {
   /** Hands a publish's outcome to the engine (`recordPublished`): a page written or skipped closes the collab, still in `recording` at the turn's version with no decision open, and marks the turn done; a rate limit (an HTTP 429) gives the attempt back, and any other error retries until the turn's last attempt fails it. */
   recordPublished(turn: ClaimedPublish, outcome: PublishOutcome): Promise<DeliveryOutcome>;
   ensureFollowUps(collabId: CollabId): Promise<void>;
-  /** Runs `ensureFollowUps` on every breakout whose stored state plans a step, so a push lost while nobody reads the panel is sent again; returns how many it ran. */
+  /** Checks a rotating batch of active breakouts for missed work and returns how many needed follow-ups. */
   sweep(): Promise<number>;
 }

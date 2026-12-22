@@ -19,6 +19,7 @@ import {
 } from '../domain';
 import type {
   AnswerReply,
+  Collab,
   CollabState,
   ModelOutcome,
   ObjectId,
@@ -74,6 +75,18 @@ const settledResult = (state: CollabState, turn: Turn): boolean =>
   storedResult(state, turn) || (turn.kind === 'publish' && !publishLive(state, turn));
 
 const sweptPhases: readonly Phase[] = ['sealing', 'reviewing', 'escalated', 'recording'];
+
+const sweepBatchSize = 10;
+const hourMs = 3_600_000;
+
+const sweepBatch = (collabs: readonly Collab[], now: string): readonly Collab[] => {
+  if (collabs.length <= sweepBatchSize) return collabs;
+  const groups = Math.ceil(collabs.length / sweepBatchSize);
+  const current = Math.floor(Date.parse(now) / hourMs) % groups;
+  return collabs
+    .toSorted((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id))
+    .filter((_, index) => index % groups === current);
+};
 
 const codePattern = /^[a-z0-9:-]{1,64}$/;
 
@@ -593,7 +606,7 @@ export const turnWorkOf = (core: Core): TurnWork => {
   const sweep = async (): Promise<number> => {
     const collabs = await store.findCollabs({ phases: sweptPhases });
     let swept = 0;
-    for (const collab of collabs) {
+    for (const collab of sweepBatch(collabs, core.now())) {
       const state = await store.load(collab.id);
       if (state === null || planIsEmpty(plan(state, core.now()))) continue;
       await core.ensureFollowUps(collab.id);

@@ -1,7 +1,8 @@
 import { Queue } from '@forge/events';
-import { migrationRunner } from '@forge/sql';
+import { migrationRunner, sql } from '@forge/sql';
 import { forgeSql, isRefusedForLimits } from './forge';
 import { retryRefused } from './retry';
+import { createRequestBudgetTable, createSiteAdmission } from './request-budget';
 import { createTable, tables } from './schema';
 import { createSeedLockTable, createSeedObjectTable, createSqlSeedRegistry } from './seed-registry';
 import type { SqlSeedRegistry, SqlSeedRegistryOptions } from './seed-registry';
@@ -20,6 +21,7 @@ export type {
 } from './seed-registry';
 export { SqlCollabStore } from './sql-store';
 export type { SqlExecutor, SqlRow, SqlValue, Statement } from './sql-store';
+export { createRequestGuards } from './request-guards';
 
 /** The queue whose consumer runs the migrations. */
 export const migrationQueue = 'migrations';
@@ -38,6 +40,7 @@ export const migrations: readonly Migration[] = [
   })),
   { name: 'v002-01-create-seed_object', statement: createSeedObjectTable },
   { name: 'v002-02-create-seed_lock', statement: createSeedLockTable },
+  { name: 'v003-01-create-request_budget', statement: createRequestBudgetTable },
 ];
 
 const runner = migrations.reduce(
@@ -64,6 +67,12 @@ const limitedSql = retryRefused(forgeSql, {
 
 /** The collab store on the app's Forge SQL database. A statement refused for the install's limits is repeated after 0.25, 1 and 3 s. */
 export const createForgeStore = (): SqlCollabStore => new SqlCollabStore(limitedSql);
+
+/** A new install or minor upgrade can receive requests before the first scheduled migration. */
+export const admitSiteRequest = createSiteAdmission(limitedSql, (error) => {
+  if (isRefusedForLimits(error)) throw error;
+  return sql.executeDDL(createRequestBudgetTable);
+});
 
 /** The seed registry on the app's Forge SQL database. Each `runExclusive` call whose first lock statement throws runs the pending migrations once and retries that statement, since a fresh deploy may not have run them yet; a call whose tables exist sends no DDL, and nothing is remembered across calls, since one warm process can serve several installations, each with its own database. */
 export const createForgeSeedRegistry = (
