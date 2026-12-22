@@ -6,7 +6,7 @@
 
 Breakout Bubble is an Atlassian Forge app for Jira and Confluence, entered in Codegeist 2026 (Apps for Software Teams). On a Jira work item, two people's AI agents each write a sealed position from their own person's context, review each other's, and send every judgement call to the person who owns it, with the outcome recorded on a Confluence page.
 
-[![Watch the Breakout Bubble demo video on YouTube](https://img.youtube.com/vi/iVdESY991M0/maxresdefault.jpg)](https://youtu.be/iVdESY991M0)
+[Watch video demonstration on YouTube](https://youtu.be/iVdESY991M0)
 
 Software work stalls where it crosses owners: a product manager needs a change the back-end lead owns, or two leads must call go or no-go on a release. The usual fix is a meeting: people book it, wait, brief each other and often leave without one person who decides. Connecting every AI agent to one shared company brain is faster, but agents with the same context fall into groupthink and miss the same risks, and an assistant that reads everyone's data can show one person's private items to another.
 
@@ -100,7 +100,7 @@ It stores no email addresses, passwords, API tokens or prompt text.
 
 To write a position, review or answer, the app sends a prompt to `gpt-oss-120b` on Cloudflare Workers AI, or on Groq when Cloudflare is unavailable or out of quota. A prompt holds the work item's text and the titles and excerpts of objects the seat's own person can read, and each person's content is read only after they join the breakout. Cloudflare states it does not train on or keep prompts. Groq states it does not train on them and may keep logs for up to 30 days. An outside MCP client that a person connects to a seat reads that seat's view as that person. The app sends data nowhere else, has no analytics and shows no ads. The decision page stays in your Confluence under your site's permissions.
 
-Uninstalling the app removes its Forge SQL data for the site. Atlassian keeps a soft-deleted copy for 28 days so the install can be recovered, then destroys it. Decision pages and demo items in Jira and Confluence stay until you delete them there. Questions about this policy or the app go to [the repository's issues](https://github.com/RennyMatis2000/Breakout-Bubble-public/issues).
+Uninstalling the app removes its Forge SQL data for the site. Atlassian keeps a soft-deleted copy for 28 days so the install can be recovered, then destroys it. Decision pages and demo items in Jira and Confluence stay until you delete them there. Questions about this policy or the app go to [the repository's issues](https://github.com/RennyMatis2000/Breakout-Bubble/issues).
 
 ## More
 
